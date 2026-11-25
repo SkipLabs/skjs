@@ -108,7 +108,7 @@ private fun enumFoldOfMemberValue(v: EnumMemberValue): EnumFold {
       }
     | None() -> EFNumUnknown()
     }
-  | EMVLiteral(TPrimString(Some(lits), _)) ->
+  | EMVLiteral(TPrimString(PDLits(lits), _)) ->
     lits.singleElt() match {
     | Some(lit) -> EFStr(lit.val)
     | None() -> EFNumUnknown()
@@ -564,7 +564,7 @@ extension base class TEnv {
           },
         )
       | TPrimValue(TNum(), None(), _) -> !numberFull = true
-      | TPrimString(Some(lits), _) ->
+      | TPrimString(PDLits(lits), _) ->
         for (lit in lits.values()) {
           !strings = strings.set(lit.val)
         }
@@ -578,7 +578,7 @@ extension base class TEnv {
       nums.each(lits -> stypes.push(TPrimValue(TNum(), Some(lits), pos)))
     };
     PrimLiterals::ofSet(strings, pos).each(lits ->
-      stypes.push(TPrimString(Some(lits), pos))
+      stypes.push(TPrimString(PDLits(lits), pos))
     );
     if (stypes.isEmpty()) {
       return TType::bottom(pos)

@@ -607,6 +607,10 @@ class TType private {
   // For TPrimValue full TBool (no literals): computes exact complement
   // (boolean - true = false) since the full set is {true, false}.
   // For TPrimValue full of other kinds: keeps unchanged (over-approximation).
+  // For a template literal pattern (PDMixed): the pattern is kept unchanged —
+  // pattern \ literal is not representable (an infinite non-pattern
+  // language), so diff over-approximates by keeping the pattern, exactly as
+  // the full-primitive arm does.
   static fun removeConstant(
     subst: mutable Subst,
     tenv: TEnv,
@@ -635,8 +639,20 @@ class TType private {
             TPrimValue(k2, Some(lits2), _),
           ) if (k1 == k2) ->
             lits1.diff(lits2).map(l -> TPrimValue(k1, Some(l), pos))
-          | (TPrimString(Some(lits1), pos), TPrimString(Some(lits2), _)) ->
-            lits1.diff(lits2).map(l -> TPrimString(Some(l), pos))
+          | (TPrimString(PDLits(lits1), pos), TPrimString(PDLits(lits2), _)) ->
+            lits1.diff(lits2).map(l -> TPrimString(PDLits(l), pos))
+          | (
+            TPrimString(PDMixed(lits1, pats), pos),
+            TPrimString(PDLits(lits2), _),
+          ) ->
+            // Subtract the literals; keep every pattern (over-approximation,
+            // see above).
+            Some(
+              TPrimString(
+                PDMixed(lits1.flatMap(l -> l.diff(lits2)), pats),
+                pos,
+              ),
+            )
           | (
             TPrimValue(k1 @ TBool _, None(), pos),
             TPrimValue(k2, Some(lits2), _),
@@ -735,10 +751,50 @@ class TType private {
                 ) if (k1 == k2) ->
                   lits1.diff(lits2).map(l -> TPrimValue(k1, Some(l), pos))
                 | (
-                  TPrimString(Some(lits1), pos),
-                  TPrimString(Some(lits2), _),
+                  TPrimString(PDLits(lits1), pos),
+                  TPrimString(PDLits(lits2), _),
                 ) ->
-                  lits1.diff(lits2).map(l -> TPrimString(Some(l), pos))
+                  lits1.diff(lits2).map(l -> TPrimString(PDLits(l), pos))
+                | (
+                  TPrimString(PDLits(lits1), pos),
+                  TPrimString(PDMixed(lits2, pats2), _),
+                ) ->
+                  lits1
+                    .filterLiterals(lit ->
+                      !(lits2.map(l2 -> l2.contains(lit.val)).default(false) ||
+                        pats2.anyMatches(lit.val))
+                    )
+                    .map(l -> TPrimString(PDLits(l), pos))
+                | (
+                  TPrimString(PDMixed(lits1, pats1), pos),
+                  TPrimString(PDLits(lits2), _),
+                ) ->
+                  Some(
+                    TPrimString(
+                      PDMixed(lits1.flatMap(l -> l.diff(lits2)), pats1),
+                      pos,
+                    ),
+                  )
+                | (
+                  TPrimString(PDMixed(lits1, pats1), pos),
+                  TPrimString(PDMixed(lits2, pats2), _),
+                ) ->
+                  remLits = lits1.flatMap(l1 ->
+                    l1.filterLiterals(lit ->
+                      !(lits2.map(l2 -> l2.contains(lit.val)).default(false) ||
+                        pats2.anyMatches(lit.val))
+                    )
+                  );
+                  remPats = mutable Vector<TemplatePattern>[];
+                  for (p1 in pats1.values()) {
+                    if (!pats2.values().any(q -> p1.isSubPattern(q))) {
+                      remPats.push(p1)
+                    }
+                  };
+                  TemplatePats::create(remPats) match {
+                  | Some(ps) -> Some(TPrimString(PDMixed(remLits, ps), pos))
+                  | None() -> remLits.map(l -> TPrimString(PDLits(l), pos))
+                  }
                 | (
                   TPrimValue(k1 @ TBool _, None(), pos),
                   TPrimValue(k2, Some(lits2), _),
@@ -2569,7 +2625,7 @@ base class FieldKey {
 
   static fun ofSType(pos: PosRange, stype: SType): ?FieldKey {
     stype match {
-    | TPrimString(Some(lits), _) ->
+    | TPrimString(PDLits(lits), _) ->
       lits.singleElt().map(lit -> FKName(Name(pos, lit.val), TString()))
     | TPrimValue(k @ TNum(), Some(lits), _) ->
       lits.singleElt().map(lit -> FKName(Name(pos, lit.val), k))
@@ -2582,7 +2638,7 @@ base class FieldKey {
   // Like ofSType but returns all literals, not just when there's exactly one.
   static fun allOfSType(pos: PosRange, stype: SType): Array<FieldKey> {
     stype match {
-    | TPrimString(Some(lits), _) ->
+    | TPrimString(PDLits(lits), _) ->
       lits
         .values()
         .map(lit -> FKName(Name(pos, lit.val), TString()))
@@ -2732,7 +2788,7 @@ base class SType private (
     | TPrimValue(TSymbol(), _, _) ->
       SFValues(FZero(), true)
     | TPrimValue(TBool(), None(), _)
-    | TPrimString(None(), _)
+    | TPrimString(PDFull(), _)
     | TPrimValue(TBigInt(), None(), _) ->
       // boolean has only `false`, string only `""`, bigint only `0n`.
       SFValues(FOne(), true)
@@ -2740,7 +2796,24 @@ base class SType private (
       // number ranges over the falsy values 0, -0 and NaN (i.e. more than one).
       SFValues(FMany(), true)
     | TPrimValue(kind, Some(lits), _) -> this.litsFalsiness(kind, lits)
-    | TPrimString(Some(lits), _) -> this.litsFalsiness(TString(), lits)
+    | TPrimString(PDLits(lits), _) -> this.litsFalsiness(TString(), lits)
+    | TPrimString(PDMixed(lits, pats), _) ->
+      // A pattern's language is infinite, so it always has a truthy value;
+      // its only possible falsy value is "" (no pattern matches "": the
+      // degenerate all-empty pattern is canonicalized to full `string`).
+      falsyCount = lits match {
+      | Some(ls) ->
+        count: FalsyCount = FZero();
+        for (lit in ls.values()) {
+          if (TString().mayBeFalsy(lit.val)) !count = count.plus(FOne())
+        };
+        count
+      | None() -> FZero()
+      };
+      if (pats.values().any(pat -> pat.matchesLiteral(""))) {
+        !falsyCount = falsyCount.plus(FOne())
+      };
+      SFValues(falsyCount, true)
     }
   }
 
@@ -2785,7 +2858,7 @@ base class SType private (
     | TObject _
     | TPrimValue(TSymbol(), _, _) ->
       if (target) Some(this) else None()
-    | TPrimString(None(), _)
+    | TPrimString(PDFull(), _)
     | TPrimValue(TNum(), None(), _)
     | TPrimValue(TBigInt(), None(), _) ->
       Some(this)
@@ -2799,14 +2872,28 @@ base class SType private (
           if (target) kind.mayBeTruthy(lit.val) else kind.mayBeFalsy(lit.val)
         )
         .map(l -> TPrimValue(kind, Some(l), pos))
-    | TPrimString(Some(lits), pos) ->
+    | TPrimString(PDLits(lits), pos) ->
       lits
         .filterLiterals(lit ->
           if (target) TString().mayBeTruthy(lit.val) else {
             TString().mayBeFalsy(lit.val)
           }
         )
-        .map(l -> TPrimString(Some(l), pos))
+        .map(l -> TPrimString(PDLits(l), pos))
+    | TPrimString(PDMixed(lits, _pats), pos) ->
+      // A pattern cannot be split by truthiness: the truthy side keeps the
+      // whole type (as tsc does), and the falsy side can only be "" — which no
+      // pattern matches — so the patterns drop out and only the literals that
+      // may be falsy remain.
+      if (target) {
+        Some(this)
+      } else {
+        lits
+          .flatMap(ls ->
+            ls.filterLiterals(lit -> TString().mayBeFalsy(lit.val))
+          )
+          .map(l -> TPrimString(PDLits(l), pos))
+      }
     }
   }
 
@@ -2821,7 +2908,7 @@ base class SType private (
   // `NaN`). All other cases are shared with `truthinessResidue`.
   fun truthinessValueResidue(target: Bool): ?SType {
     this match {
-    | TPrimString(None(), pos) if (!target) ->
+    | TPrimString(PDFull(), pos) if (!target) ->
       Some(TPrimString::single("", pos))
     | TPrimValue(TBigInt(), None(), pos) if (!target) ->
       Some(TPrimValue::single(TBigInt(), "0n", pos))
@@ -2842,14 +2929,23 @@ base class TPrim extends SType {
     internal_error("asPrimValueKind called on a unit prim")
   }
 
-  // The literal set of a value prim (None = the full primitive).
+  // The literal set of a value prim (None = the full primitive or a
+  // pattern-only string).
   overridable fun primLiterals(): ?PrimLiterals {
     None()
   }
 
-  // This prim with a different literal set.
-  overridable fun withPrimLiterals(_literals: ?PrimLiterals): TPrim {
-    internal_error("withPrimLiterals called on a unit prim")
+  // Whether this value prim is purely a finite literal set (neither the full
+  // primitive nor carrying template literal patterns).
+  overridable fun hasOnlyLits(): Bool {
+    this.primLiterals().isSome()
+  }
+
+  // This prim with its literal part replaced by `literals` (None = no literals),
+  // preserving patterns on a mixed string. Returns None when a literal-only
+  // prim has no remaining literals.
+  overridable fun withRemainingLiterals(_literals: ?PrimLiterals): ?TPrim {
+    internal_error("withRemainingLiterals called on a unit prim")
   }
 
   fun sameConstant(other: TPrim): Bool {
@@ -2857,7 +2953,7 @@ base class TPrim extends SType {
     | (TPrimUnit(k1, _), TPrimUnit(k2, _)) -> k1 == k2
     | (TPrimValue(k1, Some(l1), _), TPrimValue(k2, Some(l2), _)) ->
       k1 == k2 && l1.size() == 1 && l1 == l2
-    | (TPrimString(Some(l1), _), TPrimString(Some(l2), _)) ->
+    | (TPrimString(PDLits(l1), _), TPrimString(PDLits(l2), _)) ->
       l1.size() == 1 && l1 == l2
     | _ -> false
     }
@@ -2918,22 +3014,29 @@ class TPrimValue(
     this.literals
   }
 
-  fun withPrimLiterals(literals: ?PrimLiterals): TPrim {
-    this with {literals => literals}
+  fun hasOnlyLits(): Bool {
+    this.literals.isSome()
+  }
+
+  fun withRemainingLiterals(literals: ?PrimLiterals): ?TPrim {
+    this.literals match {
+    | None() -> Some(this)
+    | Some _ -> literals.map(l -> this with {literals => Some(l)})
+    }
   }
 }
 
-// The string primitive: either the full `string` (`literals == None()`) or a
-// finite set of string literals. Split out of TPrimValue (which keeps the
-// other kinds: number, boolean, bigint, symbol) so that template literal
-// pattern types (issue #897) can extend the string side only.
-class TPrimString(literals: ?PrimLiterals) extends SType {
+// The string primitive: full `string` (`PDFull`), a finite set of string
+// literals (`PDLits`), or a mixed disjunction of literals and template literal
+// patterns (`PDMixed`, issue #897). Split out of TPrimValue (which keeps the
+// other kinds: number, boolean, bigint, symbol).
+class TPrimString(dom: PrimDomain) extends SType {
   static fun single(value: String, pos: PosRange): TPrimString {
-    TPrimString(Some(PrimLiterals::single(PrimLiteral(pos, value))), pos)
+    TPrimString(PDLits(PrimLiterals::single(PrimLiteral(pos, value))), pos)
   }
 
   static fun full(pos: PosRange): TPrimString {
-    TPrimString(None(), pos)
+    TPrimString(PDFull(), pos)
   }
 
   fun asClassName(): Name {
@@ -2945,11 +3048,39 @@ class TPrimString(literals: ?PrimLiterals) extends SType {
   }
 
   fun primLiterals(): ?PrimLiterals {
-    this.literals
+    this.dom match {
+    | PDFull() -> None()
+    | PDLits(l) -> Some(l)
+    | PDMixed(l, _) -> l
+    }
   }
 
-  fun withPrimLiterals(literals: ?PrimLiterals): TPrim {
-    this with {literals => literals}
+  fun hasOnlyLits(): Bool {
+    this.dom is PDLits _
+  }
+
+  fun pats(): ?TemplatePats {
+    this.dom match {
+    | PDFull() -> None()
+    | PDLits _ -> None()
+    | PDMixed(_, p) -> Some(p)
+    }
+  }
+
+  fun keyLits(): ?PrimLiterals {
+    this.dom match {
+    | PDFull() -> None()
+    | PDLits(l) -> Some(l)
+    | PDMixed _ -> None()
+    }
+  }
+
+  fun withRemainingLiterals(literals: ?PrimLiterals): ?TPrim {
+    this.dom match {
+    | PDFull() -> Some(this)
+    | PDLits _ -> literals.map(l -> TPrimString(PDLits(l), this.pos))
+    | PDMixed(_, pats) -> Some(TPrimString(PDMixed(literals, pats), this.pos))
+    }
   }
 }
 
@@ -4651,7 +4782,7 @@ class STypes private (
 
   fun getConstantString(): ?PrimLiteral {
     this.singleElt() match {
-    | Some(TPrimString(Some(lits), _)) -> lits.singleElt()
+    | Some(TPrimString(PDLits(lits), _)) -> lits.singleElt()
     | _ -> None()
     }
   }
@@ -4660,7 +4791,7 @@ class STypes private (
     this.singleElt().flatMap(stype ->
       stype match {
       | prim @ TPrimValue(_, Some(lits), _) if (lits.size() == 1) -> Some(prim)
-      | prim @ TPrimString(Some(lits), _) if (lits.size() == 1) -> Some(prim)
+      | prim @ TPrimString(PDLits(lits), _) if (lits.size() == 1) -> Some(prim)
       | prim @ TPrimUnit _ -> Some(prim)
       | _ -> None()
       }
@@ -4710,7 +4841,7 @@ class STypes private (
   fun staticValue(): ?String {
     this.singleElt() match {
     | Some(TPrimValue(_, Some(lits), _)) -> lits.singleElt().map(lit -> lit.val)
-    | Some(TPrimString(Some(lits), _)) -> lits.singleElt().map(lit -> lit.val)
+    | Some(TPrimString(PDLits(lits), _)) -> lits.singleElt().map(lit -> lit.val)
     | _ -> None()
     }
   }

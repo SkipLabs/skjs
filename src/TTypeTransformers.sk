@@ -385,7 +385,7 @@ mutable class MaterializeScratchType(
                   stype match {
                   | TPrimValue(k, Some _, primPos) ->
                     TPrimValue::full(k, primPos)
-                  | TPrimString(Some _, primPos) -> TPrimString::full(primPos)
+                  | TPrimString(_, primPos) -> TPrimString::full(primPos)
                   | _ -> stype
                   }
                 )
