@@ -1667,6 +1667,9 @@ extension class STypes {
         (sty1, sty2) match {
         | (TPrimUnit _, TPrimUnit _) -> STOk()
 
+        | (prim1 @ TPrimBool _, prim2 @ TPrimBool _) ->
+          TPrimBool::isSub(prim1, prim2)
+
         | (prim1 @ TPrimValue _, prim2 @ TPrimValue _) ->
           TPrimValue::isSub(prim1, prim2)
 
@@ -2803,6 +2806,18 @@ extension class TType {
       };
       subst.restore(savedSubst);
       STRecTypeWithHint(err, hints, orig1, orig2)
+    }
+  }
+}
+
+extension class TPrimBool {
+  static fun isSub(prim1: TPrimBool, prim2: TPrimBool): STResult<TPrim> {
+    (prim1.val, prim2.val) match {
+    | (_, None()) -> STOk()
+    | (None(), Some _) -> STPrimValueFullSpecific(prim1, prim2)
+    | (Some(b1), Some(b2)) if (b1 == b2) -> STOk()
+    | (Some(b1), Some _) ->
+      STPrimMissingValue(PrimLiteral(prim1.pos, b1.toString()), prim1, prim2)
     }
   }
 }

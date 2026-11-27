@@ -85,6 +85,7 @@ mutable base class ApplyType(
   overridable deferred mutable fun stype(env: this::Env, stype: SType): SType {
     stype match {
     | x @ TPrimUnit _
+    | x @ TPrimBool _
     | x @ TPrimValue _
     | x @ TPrimString _ ->
       x
