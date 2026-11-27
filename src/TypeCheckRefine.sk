@@ -363,10 +363,7 @@ extension class TypeChecker {
         TPrimValue::bigint(typePos),
       )
     | "boolean" ->
-      narrowPrim(
-        x -> x is TPrimValue(TBool(), _, _),
-        TPrimValue::boolean(typePos),
-      )
+      narrowPrim(x -> x is TPrimBool _, TPrimBool::full(typePos))
     | "undefined" ->
       filter = x ->
         if (
@@ -473,7 +470,7 @@ extension class TypeChecker {
         | "string" -> Some(TType::single(TPrimString::full(typePos)))
         | "number" -> Some(TType::single(TPrimValue::number(typePos)))
         | "bigint" -> Some(TType::single(TPrimValue::bigint(typePos)))
-        | "boolean" -> Some(TType::single(TPrimValue::boolean(typePos)))
+        | "boolean" -> Some(TType::single(TPrimBool::full(typePos)))
         | "undefined" -> Some(TType::single(TPrimUnit(TUndefined(), typePos)))
         | "function" ->
           Some(
@@ -1224,10 +1221,7 @@ extension class TypeChecker {
       };
       filterMapSType = stype ~>
         stype match {
-        | TPrimUnit _
-        | TPrimValue _
-        | TPrimString _ ->
-          if (target) None() else Some(stype)
+        | TPrim _ -> if (target) None() else Some(stype)
         | tObj @ TObject(_, _, _pos) ->
           singleKey match {
           | None() -> Some(stype)

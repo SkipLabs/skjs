@@ -1900,7 +1900,7 @@ base class TEnv{
       };
       target = this.normalize(tcenvb, rhs);
       (
-        TType::single(TPrimValue::boolean(rty.pos)),
+        TType::single(TPrimBool::full(rty.pos)),
         None(),
         Some(TypePred(subject, target)),
       )
@@ -3088,7 +3088,7 @@ base class TEnv{
       TType::single(
         kind match {
         | TPKNull() -> TPrimUnit(TNull(), pos)
-        | TPKBool() -> TPrimValue::boolean(pos)
+        | TPKBool() -> TPrimBool::full(pos)
         | TPKNum() -> TPrimValue::number(pos)
         | TPKString() -> TPrimString::full(pos)
         | TPKBigInt() -> TPrimValue::bigint(pos)
@@ -3171,7 +3171,7 @@ base class TEnv{
           TSCode(2315),
         )
       };
-      TType::single(TPrimValue::single(TBool(), x, pos))
+      TType::single(TPrimBool::single(x == "true", pos))
     | TAInst(Name(closedPos, "SKJS_Closed"), targs) if (targs.size() == 1) ->
       // SKJS_Closed<T>: the closed-object operator — every key not named in
       // T is provably absent. The SKJS_-prefixed name is reserved for the
@@ -3699,11 +3699,10 @@ base class TEnv{
         | Some(stypes) ->
           for (stype in stypes) {
             stype match {
-            | TPrimString(PDLits(lits), _)
-            | TPrimValue(TBool(), Some(lits), _) ->
-              // A string literal's value is already cooked, and a boolean's is
-              // its runtime spelling, so both are used verbatim.
+            | TPrimString(PDLits(lits), _) ->
+              // A string literal's value is already cooked, so it is used verbatim.
               for (lit in lits.values()) values.push(lit.val)
+            | TPrimBool(Some(b), _) -> values.push(b.toString())
             | TPrimValue(TNum(), Some(lits), _) ->
               for (lit in lits.values()) {
                 // A number literal's name is the ECMAScript String() form of
@@ -3720,9 +3719,7 @@ base class TEnv{
               // Exact at any magnitude, unlike a number: only the `n` suffix,
               // which the runtime string lacks, has to come off.
               for (lit in lits.values()) values.push(lit.val.stripSuffix("n"))
-            | TPrimValue(TBool(), None(), _) ->
-              // `boolean` is the saturated two-literal set, which union
-              // normalizes to None().
+            | TPrimBool(None(), _) ->
               values.push("false");
               values.push("true")
             | TPrimString(PDFull(), _) ->
@@ -4255,16 +4252,8 @@ base class TEnv{
     | Unop(UOExclamationMark(), subE) ->
       this.pureConstInitType(subE).flatMap(ty ->
         ty.getSingleConstant() match {
-        | Some(TPrimValue(TBool(), Some(lits), _)) ->
-          lits.singleElt().flatMap(lit ->
-            lit.val match {
-            | "true" ->
-              Some(TType::single(TPrimValue::single(TBool(), "false", pos)))
-            | "false" ->
-              Some(TType::single(TPrimValue::single(TBool(), "true", pos)))
-            | _ -> None()
-            }
-          )
+        | Some(TPrimBool(Some(b), _)) ->
+          Some(TType::single(TPrimBool::single(!b, pos)))
         | _ -> None()
         }
       )
@@ -4881,6 +4870,7 @@ base class TEnv{
                 }
               );
             }
+          | prim @ TPrimBool _
           | prim @ TPrimValue _
           | prim @ TPrimString _ ->
             work.push(boxedClass(prim.asClassName()))
@@ -7392,6 +7382,7 @@ base class TEnv{
               symbols,
             );
           }
+        | prim @ TPrimBool _
         | prim @ TPrimValue _
         | prim @ TPrimString _ ->
           obj = boxedClass(prim.asClassName());
@@ -8046,6 +8037,7 @@ base class TEnv{
                   }
                 }
               }
+            | prim @ TPrimBool _
             | prim @ TPrimValue _
             | prim @ TPrimString _ ->
               stypes.push(boxedClass(prim.asClassName()))
@@ -8104,6 +8096,7 @@ base class TEnv{
                   }
                 }
               }
+            | prim @ TPrimBool _
             | prim @ TPrimValue _
             | prim @ TPrimString _ ->
               stypes.push(boxedClass(prim.asClassName()))
@@ -8204,6 +8197,7 @@ base class TEnv{
               }
             }
           }
+        | prim @ TPrimBool _
         | prim @ TPrimValue _
         | prim @ TPrimString _ ->
           expanded = boxedClass(prim.asClassName());

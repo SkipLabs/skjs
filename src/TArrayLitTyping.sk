@@ -257,6 +257,7 @@ class ArrayLitTyping() {
     | Some(stypes) ->
       stypes.any(stype ->
         stype match {
+        | TPrimBool(Some _, _)
         | TPrimValue(_, Some _, _)
         | TPrimString(PDLits _, _)
         | TPrimString(PDMixed _, _) ->

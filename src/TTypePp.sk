@@ -421,6 +421,8 @@ mutable class TypePp{
         this.object(level, margin, fields)
       }
     | TPrimUnit(k, _) -> this.out(level, margin, k.toString())
+    | TPrimBool(None(), _) -> this.out(level, margin, TBool().toString())
+    | TPrimBool(Some(b), _) -> this.out(level, margin, b.toString())
     | TPrimValue(k, None(), _) -> this.out(level, margin, k.toString())
     | TPrimString(PDFull(), _) -> this.out(level, margin, TString().toString())
     | TPrimValue(k, Some(arr), _) ->
@@ -1368,6 +1370,7 @@ mutable class TypePp{
       arr.size() > 1
     | TPrimString(PDMixed(lits, pats), _) ->
       lits.map(l -> l.size()).default(0) + pats.size() > 1
+    | TPrimBool _
     | TPrimValue(_, None(), _)
     | TPrimString(PDFull(), _)
     | TPrimUnit _ ->

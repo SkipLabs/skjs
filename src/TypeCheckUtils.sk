@@ -194,7 +194,7 @@ extension class TypeChecker {
         pos,
         siteMsg,
         ty,
-        TType::single(TPrimValue::boolean(pos)),
+        TType::single(TPrimBool::full(pos)),
         ESLintCode("@typescript-eslint/strict-boolean-expressions"),
       )
     // `safe` and `typescript` share the always-truthy-function-ref check
@@ -270,7 +270,7 @@ extension class TypeChecker {
         | TPrimString(_, _) -> true
         | TPrimValue(TNum(), _, _) -> true
         | TPrimValue(TBigInt(), _, _) -> true
-        | TPrimValue(TBool(), _, _) -> true
+        | TPrimBool _ -> true
         | TPrimUnit(TNull(), _) -> true
         | TPrimUnit(TUndefined(), _) -> true
         | TPrimUnit(TVoid(), _) -> false
@@ -320,7 +320,7 @@ extension class TypeChecker {
     pos: PosRange,
     msg: String,
     ty: TType,
-  ): TPrimNonStringKind {
+  ): TPrimValueOnlyKind {
     ty.getSTypes(tcenv.subst, this, Covariant()).flatMap(stypes ~>
       stypes.singleElt()
     ) match {
