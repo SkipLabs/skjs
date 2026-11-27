@@ -101,6 +101,7 @@ function validChecks(
   } else if (typeof u === "object") {
     return 7;
   }
+  // @skjs-expect-error Unreachable code detected
   return 0;
 }
 
@@ -244,5 +245,6 @@ function narrowedLastBranchRecheck(x: number | string): number {
   } else if (typeof x === "string") {
     return x.length;
   }
+  // @skjs-expect-error Unreachable code detected
   return 0;
 }
