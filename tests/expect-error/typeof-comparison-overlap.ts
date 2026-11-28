@@ -161,12 +161,15 @@ function structuralObjectTypeof(o: { a: number }): boolean {
   return maybeObj && maybeFn && neverNum;
 }
 
-// Soundness with boxed primitives: `{}` and `{ length: number }` can be inhabited
-// by primitive values (`"abc"` satisfies `{ length: number }`, any non-nullish
-// primitive satisfies `{}`), so those checks MUST stay silent.
+// Soundness with boxed primitives: `{}` and `{ readonly length: number }` can
+// be inhabited by primitive values (`"abc"` satisfies `{ readonly length: number }`,
+// any non-nullish primitive satisfies `{}`), so those checks MUST stay silent.
+// Mutable `{ length: number }` is NOT inhabited by `string` (since `string.length`
+// is readonly at runtime; #982), so `typeof mutableLength === "string"` warns.
 function boxedPrimitiveSoundness(
   empty: {},
-  hasLength: { length: number },
+  hasLength: { readonly length: number },
+  mutableLength: { length: number },
   hasToFixed: { toFixed(digits?: number): string },
 ): boolean {
   const eStr = typeof empty === "string";
@@ -180,10 +183,14 @@ function boxedPrimitiveSoundness(
   // @skjs-expect-warning This comparison is always false because the operand types do not overlap
   const eUndef = typeof empty === "undefined";
 
-  // `"hi"` has `.length: number`, so `"string"` is possible; `"number"` is not.
+  // `"hi"` has `readonly length: number`, so `"string"` is possible; `"number"` is not.
   const lStr = typeof hasLength === "string";
   // @skjs-expect-warning This comparison is always false because the operand types do not overlap
   const lNum = typeof hasLength === "number";
+
+  // Mutable `{ length: number }` cannot be inhabited by `string`.
+  // @skjs-expect-warning This comparison is always false because the operand types do not overlap
+  const mStr = typeof mutableLength === "string";
 
   // `1` has `.toFixed()`, so `"number"` is possible; `"boolean"` is not.
   const fNum = typeof hasToFixed === "number";
@@ -201,6 +208,7 @@ function boxedPrimitiveSoundness(
     eUndef &&
     lStr &&
     lNum &&
+    mStr &&
     fNum &&
     fBool
   );

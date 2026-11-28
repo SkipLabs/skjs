@@ -587,7 +587,11 @@ mutable class TypeReadContext private {
         this.expandInstance(inst, Some(Covariant()), useSitePos),
       stypes ->
         stypes.map(types ->
-          types.filterMap(stype -> stype.truthinessResidue(target))
+          types.filterMap(stype ->
+            stype.truthinessResidue(target, f ->
+              this.fieldsAdmitsFalsyPrimitive(f)
+            )
+          )
         )
       ,
     )
@@ -986,12 +990,70 @@ mutable class TypeReadContext private {
     Clauses::isSubWith(
       left,
       right,
-      (a, b) -> STypes::isSubWith(a, b, (x, y) -> context.objectSubtype(x, y)),
+      (a, b) ->
+        STypes::isSubWith(
+          a,
+          b,
+          (x, y) -> context.objectSubtype(x, y),
+          (prim, obj2) -> context.primSubtypeObject(prim, obj2),
+        ),
       (a, b) -> context.subtype(a, b),
     ) match {
     | STOk() -> STOk()
     | err @ STErrorOnClauses _ -> STRecType(err, orig1, orig2)
     }
+  }
+
+  private mutable fun primSubtypeObject(prim: TPrim, obj2: TObject): Bool {
+    if (obj2.admitsPrimitives()) return true;
+    obj2.mapOpt(b ->
+      if (b.mayBeInhabitedByPrimitive()) Some(b) else None()
+    ) match {
+    | None() -> false
+    | Some(boxable) ->
+      className = prim.asClassName();
+      resolvedName = if (className.pos.fileName == FPath::nil) {
+        Name(PosRange::inFile(this.tenv.defMap.builtinsFile()), className.value)
+      } else {
+        className
+      };
+      this.isSubtype(
+        TType::inst(resolvedName, TArgs(Array[])),
+        TType::single(boxable),
+      )
+    }
+  }
+
+  private mutable fun fieldsAdmitsPrimitiveKind(
+    fields: TFields,
+    className: Name,
+  ): Bool {
+    if (fields.admitsPrimitives()) return true;
+    if (!fields.mayBeInhabitedByPrimitive()) return false;
+    this.isSubtype(
+      TType::inst(className, TArgs(Array[])),
+      TType::single(
+        TObject::createSingleBranch(fields, None(), PosRange::none),
+      ),
+    )
+  }
+
+  private mutable fun fieldsAdmitsAnyPrimitive(fields: TFields): Bool {
+    if (fields.admitsPrimitives()) return true;
+    if (!fields.mayBeInhabitedByPrimitive()) return false;
+    builtinPos = PosRange::inFile(this.tenv.defMap.builtinsFile());
+    fields.candidatePrimitiveClassNames(false).any(name ->
+      this.fieldsAdmitsPrimitiveKind(fields, Name(builtinPos, name))
+    )
+  }
+
+  private mutable fun fieldsAdmitsFalsyPrimitive(fields: TFields): Bool {
+    if (fields.admitsPrimitives()) return true;
+    if (!fields.mayBeInhabitedByPrimitive()) return false;
+    builtinPos = PosRange::inFile(this.tenv.defMap.builtinsFile());
+    fields.candidatePrimitiveClassNames(true).any(name ->
+      this.fieldsAdmitsPrimitiveKind(fields, Name(builtinPos, name))
+    )
   }
 
   private mutable fun objectSubtype(
@@ -1037,17 +1099,22 @@ mutable class TypeReadContext private {
       left,
       right,
       (a, b) ->
-        STypes::isSubWith(a, b, (x, y) ->
-          TObject::isSubWith(x, y, (f, g) ->
-            TFields::isSubWith(
-              f,
-              g,
-              (l, r) -> this.subtype(l, r),
-              (l, r) -> this.subtype(l, r),
-              (l, r) -> this.funsSubtype(l, r, carrier),
-              (pos, name) -> this.symbolId(pos, name),
-            )
-          )
+        STypes::isSubWith(
+          a,
+          b,
+          (x, y) ->
+            TObject::isSubWith(x, y, (f, g) ->
+              TFields::isSubWith(
+                f,
+                g,
+                (l, r) -> this.subtype(l, r),
+                (l, r) -> this.subtype(l, r),
+                (l, r) -> this.funsSubtype(l, r, carrier),
+                (pos, name) -> this.symbolId(pos, name),
+                branch -> this.fieldsAdmitsAnyPrimitive(branch),
+              )
+            ),
+          (prim, obj2) -> this.primSubtypeObject(prim, obj2),
         ),
       (l, r) -> this.subtype(l, r),
     ) match {
@@ -1068,6 +1135,7 @@ mutable class TypeReadContext private {
       (a, b) -> this.memberGetterSubtype(a, b, carrier),
       (a, b) -> this.funsSubtype(a, b),
       (pos, name) -> this.symbolId(pos, name),
+      branch -> this.fieldsAdmitsAnyPrimitive(branch),
     )
   }
 
@@ -1168,14 +1236,24 @@ mutable class TypeReadContext private {
     b = context.expandClauses(right, Covariant());
     b.getObjectClause() match {
     | Some((vars, obj)) ->
-      boxableOpt = obj.mapOpt(f -> if (f.isNonPrimitive) None() else Some(f));
+      boxableOpt = obj.mapOpt(f ->
+        if (f.mayBeInhabitedByPrimitive()) Some(f) else None()
+      );
       a.intersectPrimWithObject(
         obj,
         name ->
           boxableOpt match {
           | Some(boxable) ->
+            resolved = if (name.pos.fileName == FPath::nil) {
+              Name(
+                PosRange::inFile(this.tenv.defMap.builtinsFile()),
+                name.value,
+              )
+            } else {
+              name
+            };
             context.isSubtype(
-              TType::inst(name, TArgs(Array[])),
+              TType::inst(resolved, TArgs(Array[])),
               TType::single(boxable),
             )
           | None() -> false
@@ -1190,14 +1268,24 @@ mutable class TypeReadContext private {
     };
     a.getObjectClause() match {
     | Some((vars, obj)) ->
-      boxableOpt = obj.mapOpt(f -> if (f.isNonPrimitive) None() else Some(f));
+      boxableOpt = obj.mapOpt(f ->
+        if (f.mayBeInhabitedByPrimitive()) Some(f) else None()
+      );
       b.intersectPrimWithObject(
         obj,
         name ->
           boxableOpt match {
           | Some(boxable) ->
+            resolved = if (name.pos.fileName == FPath::nil) {
+              Name(
+                PosRange::inFile(this.tenv.defMap.builtinsFile()),
+                name.value,
+              )
+            } else {
+              name
+            };
             context.isSubtype(
-              TType::inst(name, TArgs(Array[])),
+              TType::inst(resolved, TArgs(Array[])),
               TType::single(boxable),
             )
           | None() -> false
@@ -1212,8 +1300,11 @@ mutable class TypeReadContext private {
     };
     TType::ofClauses(
       left.pos,
-      Clauses::interWith(a, b, (f, g) ->
-        context.intersectFields(f, g, narrowing)
+      Clauses::interWith(
+        a,
+        b,
+        (f, g) -> context.intersectFields(f, g, narrowing),
+        (prim, obj) -> context.primSubtypeObject(prim, obj),
       ),
     )
   }

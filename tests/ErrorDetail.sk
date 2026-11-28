@@ -618,7 +618,7 @@ fun testMissingTParamInterErrorDetail(): void {
     "): Inter<string, T> {\n" +
     "  return s;\n" +
     "}\n";
-  aliasHint = "'T' could be instantiated with a subtype of constraint '{ readonly length: number; }' which could be unrelated to 'string'";
+  aliasHint = "'string' is assignable to the constraint of type 'T', but 'T' could be instantiated with a different subtype of constraint '{ readonly length: number; }'";
   SKTest.expectEq(
     renderSingleSubtypingErrorAt(aliasSource, SKJS.STErrorDetail::default),
     Array[
@@ -697,7 +697,7 @@ fun testMissingTParamInterErrorDetail(): void {
     Array[
       "Type 'string'",
       "is not assignable to type 'Inter<string, T extends HasLen>'",
-      "'T' could be instantiated with a subtype of constraint 'HasLen' which could be unrelated to 'string'",
+      "'string' is assignable to the constraint of type 'T', but 'T' could be instantiated with a different subtype of constraint 'HasLen'",
     ],
     "named constraint default detail",
   );

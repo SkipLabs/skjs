@@ -236,10 +236,19 @@ function testUnionAndNarrowing(x: UserId | number): string {
   return n.toString();
 }
 
-// Non-brand intersection: string & { length: number } still simplifies to string
+// Non-brand intersection: string & { readonly length: number } still simplifies
+// to string, whereas mutable `length: number` collapses to never (string.length
+// is readonly at runtime; #982).
 function testBoxedMemberIntersection(s: string): string {
-  const x: string & { length: number } = s;
+  const x: string & { readonly length: number } = s;
   return x;
+}
+
+function testMutableBoxedMemberIntersectionIsNever(
+  s: string,
+): string & { length: number } {
+  // @skjs-expect-error This 'as' cast is unsound: the source type is not assignable to the target type
+  return s as string & { length: number };
 }
 
 // Non-brand mutable object intersection still collapses to never
