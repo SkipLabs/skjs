@@ -100,7 +100,8 @@ base class Exportable extends Declarable {
     // True when declared in a `.d.ts` file or under a `declare` block
     // (`declare class`, `declare namespace`/`module`/`global`). Used to decide
     // whether a freshly constructed `new C()` has a fully-known exact field
-    // set (no ambient class or ambient base can contribute undeclared fields).
+    // set (no ambient class or ambient base can contribute undeclared fields)
+    // and whether `new C()` is guaranteed to allocate a fresh identity.
     isAmbient: Bool = false,
   }
   // `isAmbient` records whether the enum is under a `declare` — its
@@ -478,6 +479,49 @@ extension class Expr(pos: PosRange, value: Expr_) extends Def_ {
       | _ -> false
       }
     | _ -> false
+    }
+  }
+
+  // Whether this expression syntactically evaluates to a freshly allocated
+  // object/function identity that cannot alias any previously existing value
+  // (object literal, array literal, closure / async closure, regexp literal, or
+  // `new` expression — looked through transparent type wrappers `as`,
+  // `as const`, `satisfies`, and conditional expressions where both branches
+  // allocate fresh objects).
+  fun isFreshObject(): Bool {
+    this.value match {
+    | Object _
+    | EArray _
+    | Closure _
+    | Async(Expr(_, Closure _))
+    | Regexp _
+    | New _ ->
+      true
+    | As(inner, _)
+    | AsConst(inner)
+    | Satisfies(inner, _) ->
+      inner.isFreshObject()
+    | EIf(_, thenE, elseE) -> thenE.isFreshObject() && elseE.isFreshObject()
+    | Number _
+    | BigInt _
+    | Var _
+    | Spread _
+    | EString _
+    | TypeOf _
+    | VoidOp _
+    | Await _
+    | Dot _
+    | Get _
+    | Unop _
+    | PostOp _
+    | Binop _
+    | Call _
+    | Params _
+    | In _
+    | InstanceOf _
+    | Async _
+    | TemplateLiteral _ ->
+      false
     }
   }
 }
