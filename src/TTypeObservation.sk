@@ -1152,8 +1152,8 @@ mutable class TypeReadContext private {
     context = this with {tenv};
     a = context.expandClauses(left, Covariant());
     b = context.expandClauses(right, Covariant());
-    b.getObject() match {
-    | Some(obj) ->
+    b.getObjectClause() match {
+    | Some((vars, obj)) ->
       a.intersectPrimWithObject(
         obj,
         name ->
@@ -1163,14 +1163,14 @@ mutable class TypeReadContext private {
           ),
         !narrowing,
       ) match {
-      | Some((_, true)) -> return left
-      | Some((res, false)) -> return TType::ofClauses(left.pos, res)
+      | Some((_, true)) if (vars.isEmpty()) -> return left
+      | Some((res, _)) -> return TType::ofClauses(left.pos, res.withVars(vars))
       | None() -> void
       }
     | None() -> void
     };
-    a.getObject() match {
-    | Some(obj) ->
+    a.getObjectClause() match {
+    | Some((vars, obj)) ->
       b.intersectPrimWithObject(
         obj,
         name ->
@@ -1180,8 +1180,8 @@ mutable class TypeReadContext private {
           ),
         !narrowing,
       ) match {
-      | Some((_, true)) -> return right
-      | Some((res, false)) -> return TType::ofClauses(right.pos, res)
+      | Some((_, true)) if (vars.isEmpty()) -> return right
+      | Some((res, _)) -> return TType::ofClauses(right.pos, res.withVars(vars))
       | None() -> void
       }
     | None() -> void
