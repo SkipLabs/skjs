@@ -52,6 +52,13 @@ value class LocalRef(
   invalidation: ?NarrowingInvalidation = None(),
   isLiteralConst: Bool = false,
   provenTruthy: Bool = false,
+  // Types proven NOT to be inhabited by this binding on the current control
+  // path (e.g., `string` after `typeof x !== "string"`, or `Cat` after
+  // `!(x instanceof Cat)` for a nominal class without custom
+  // `[Symbol.hasInstance]`). Used by bodied type predicate false-branch
+  // verification when `type` itself cannot represent a complement such as
+  // `unknown \ string`.
+  excludedTypes: Array<TType> = Array[],
 ) {
   // Only a binding carrying transient field facts needs contract projection.
   fun stableContentsType(
@@ -307,8 +314,9 @@ mutable class Scope{
 
   // Look up the current `LocalRef` for a specific binding identified by
   // `(name, bindingPos)`, skipping any inner scope that shadowed `name` with
-  // a different declaration. Used by bodied assertion verification so an inner
-  // `const x = "hi"` cannot masquerade as the asserted parameter `x`.
+  // a different declaration. Used by bodied assertion and type predicate
+  // verification so an inner `const x = "hi"` cannot masquerade as the subject
+  // parameter `x`.
   readonly fun maybeGetRefForBinding(
     name: String,
     bindingPos: PosRange,
@@ -505,6 +513,33 @@ mutable class Scope{
     }
   }
 
+  // Record a type proven NOT to be inhabited by `name` on the current path.
+  // Only records when `name` is in local scope (matches `setLocalFilterMap`).
+  mutable fun addExcludedType(name: Name, excluded: TType): void {
+    this.maybeGetRef(name.value) match {
+    | Some((_, ref)) ->
+      if (!ref.excludedTypes.contains(excluded)) {
+        this.!refs[name.value] = ref with {
+          excludedTypes => ref.excludedTypes.concat(Array[excluded]),
+        }
+      }
+    | None() -> void
+    }
+  }
+
+  // Intersect two `excludedTypes` arrays when merging control-flow paths:
+  // a negative fact holds after a merge only if it held on BOTH incoming
+  // paths.
+  private static fun intersectExcludedTypes(
+    a: Array<TType>,
+    b: Array<TType>,
+  ): Array<TType> {
+    if (a.isEmpty() || b.isEmpty()) {
+      Array[]
+    } else {
+      a.filter(t -> b.contains(t))
+    }
+  }
   readonly fun hasFieldRefinement(name: Name): Bool {
     this.maybeGetRef(name.value)
       .map(pair -> pair.i1.hasFieldRefinement)
@@ -605,6 +640,11 @@ mutable class Scope{
           this.!refs[entry.i0] = ref with {
             type => restored,
             invalidation => nextInvalidation,
+            // Field mutations can invalidate field-based exclusions (e.g.
+            // `!(this.isReady())` where `ReadyBox` constrains mutable fields),
+            // so drop non-field-free excluded types while keeping primitive /
+            // nominal-class exclusions that field writes cannot falsify.
+            excludedTypes => ref.excludedTypes.filter(t -> t.isFieldFree()),
           };
           onForget(name, restored)
         }
@@ -654,6 +694,7 @@ mutable class Scope{
           type => ref.declaredType,
           invalidation => nextInvalidation,
           provenTruthy => false,
+          excludedTypes => Array[],
         }
       }
     };
@@ -843,6 +884,7 @@ mutable class Scope{
       nextInvalidation,
       upRef.isLiteralConst,
       if (runtimeWrite) false else upRef.provenTruthy,
+      if (runtimeWrite) Array[] else upRef.excludedTypes,
     );
   }
 
@@ -882,7 +924,8 @@ mutable class Scope{
 
   // True when any escaping binding in this scope was narrowed to bottom
   // (`never`), proving that the branch is statically unreachable (for example,
-  // the `else` branch of `if (kind === "str")` when `kind: "str"`).
+  // the `else` branch of `if (kind === "str")` when `kind: "str"`, or an
+  // untaken branch of an overload compatibility trial).
   readonly fun hasBottomNarrowing(subst: mutable Subst, tenv: TEnv): Bool {
     this.escapingRefs().any(nameRef ->
       nameRef.ref.type.expand(subst, tenv, None()).isBottom()
@@ -935,6 +978,10 @@ mutable class Scope{
         ),
         curRef.isLiteralConst,
         nameRef.ref.provenTruthy && curRef.provenTruthy,
+        static::intersectExcludedTypes(
+          nameRef.ref.excludedTypes,
+          curRef.excludedTypes,
+        ),
       )
     }
   }
@@ -1044,7 +1091,8 @@ mutable class Scope{
           old.hasDeclaredContract != kv.i1.hasDeclaredContract ||
           old.isInitialized != kv.i1.isInitialized ||
           old.hasFieldRefinement != kv.i1.hasFieldRefinement ||
-          old.provenTruthy != kv.i1.provenTruthy
+          old.provenTruthy != kv.i1.provenTruthy ||
+          old.excludedTypes != kv.i1.excludedTypes
       };
       if (changed) {
         !acc = acc.set(kv.i0, kv.i1)
@@ -1097,20 +1145,27 @@ mutable class Scope{
         static::mergeInvalidation(edgeRef.invalidation, curRef.invalidation),
         curRef.isLiteralConst,
         edgeRef.provenTruthy && curRef.provenTruthy,
+        static::intersectExcludedTypes(
+          edgeRef.excludedTypes,
+          curRef.excludedTypes,
+        ),
       )
     };
     // The edge speaks for every binding, not only the ones it mentions: one it
     // does not was left at the state above this scope, since the jump touched
     // nothing below its baseline for it. The exit merge already unions the
-    // parent's value on that account; the initialization and provenTruthy bits
-    // are this scope's to keep honest — a binding this scope's own paths
-    // assigned or narrowed is not assigned/proven on the edge's path unless it
-    // already was above (SkipLabs/skjs#969: a `continue` past the assignment
-    // must not leave the for-increment reading the binding as assigned).
+    // parent's value on that account; the initialization, provenTruthy, and
+    // excludedTypes fields are this scope's to keep honest — a binding this
+    // scope's own paths assigned or narrowed is not assigned/proven/excluded on
+    // the edge's path unless it already was above (SkipLabs/skjs#969: a
+    // `continue` past the assignment must not leave the for-increment reading
+    // the binding as assigned).
     for (nameRef in this.escapingRefs()) {
       ownerPos = this.bindingPosOf(nameRef.name).fromSome();
       if (
-        (nameRef.ref.isInitialized || nameRef.ref.provenTruthy) &&
+        (nameRef.ref.isInitialized ||
+          nameRef.ref.provenTruthy ||
+          !nameRef.ref.excludedTypes.isEmpty()) &&
         !snap.containsKey(ownerPos)
       ) {
         this.up.fromSome().maybeGetRef(nameRef.name) match {
@@ -1118,7 +1173,8 @@ mutable class Scope{
           (_, upRef),
         ) if (
           (nameRef.ref.isInitialized && !upRef.isInitialized) ||
-          (nameRef.ref.provenTruthy && !upRef.provenTruthy)
+          (nameRef.ref.provenTruthy && !upRef.provenTruthy) ||
+          nameRef.ref.excludedTypes != upRef.excludedTypes
         ) ->
           this.!refs[nameRef.name] = LocalRef(
             nameRef.ref.type,
@@ -1130,6 +1186,10 @@ mutable class Scope{
             nameRef.ref.invalidation,
             nameRef.ref.isLiteralConst,
             nameRef.ref.provenTruthy && upRef.provenTruthy,
+            static::intersectExcludedTypes(
+              nameRef.ref.excludedTypes,
+              upRef.excludedTypes,
+            ),
           )
         | _ -> void
         }
@@ -1205,6 +1265,10 @@ mutable class Scope{
           static::mergeInvalidation(nameRef.ref.invalidation, cur.invalidation),
           cur.isLiteralConst,
           cur.provenTruthy && nameRef.ref.provenTruthy,
+          static::intersectExcludedTypes(
+            cur.excludedTypes,
+            nameRef.ref.excludedTypes,
+          ),
         ),
       )
     }
@@ -1261,6 +1325,7 @@ mutable class Scope{
       hasFieldRefinement = false;
       invalidation: ?NarrowingInvalidation = None();
       provenTruthy = true;
+      excludedOpt: ?Array<TType> = None();
       for (scope in scopes) {
         scope.escapingRef(name) match {
         | Some(ref) ->
@@ -1281,13 +1346,21 @@ mutable class Scope{
             invalidation,
             ref.invalidation,
           );
-          !provenTruthy = provenTruthy && ref.provenTruthy
+          !provenTruthy = provenTruthy && ref.provenTruthy;
+          !excludedOpt = Some(
+            excludedOpt match {
+            | None() -> ref.excludedTypes
+            | Some(acc) ->
+              static::intersectExcludedTypes(acc, ref.excludedTypes)
+            },
+          )
         | None() -> !untouched = true
         }
       };
       // `name` is here because it escapes at least one scope, so the fold above
       // ran at least once.
       ty = tyOpt.fromSome();
+      excludedTypes = excludedOpt.default(Array[]);
       if (untouched) {
         !ty = TType::union(subst, tenv, ty, upRef.type);
         !hasFieldRefinement = hasFieldRefinement || upRef.hasFieldRefinement;
@@ -1296,7 +1369,11 @@ mutable class Scope{
           invalidation,
           upRef.invalidation,
         );
-        !provenTruthy = provenTruthy && upRef.provenTruthy
+        !provenTruthy = provenTruthy && upRef.provenTruthy;
+        !excludedTypes = static::intersectExcludedTypes(
+          excludedTypes,
+          upRef.excludedTypes,
+        )
       };
       this.!refs[name] = LocalRef(
         ty,
@@ -1308,6 +1385,7 @@ mutable class Scope{
         invalidation,
         upRef.isLiteralConst,
         provenTruthy,
+        excludedTypes,
       )
     }
   }
@@ -1346,6 +1424,10 @@ mutable class Scope{
           ),
           upRef.isLiteralConst,
           upRef.provenTruthy && nameRef.ref.provenTruthy,
+          static::intersectExcludedTypes(
+            upRef.excludedTypes,
+            nameRef.ref.excludedTypes,
+          ),
         )
       | Both(nameRef1, nameRef2) ->
         // Value contracts belong to the binding. Copy provenance may have
@@ -1372,6 +1454,10 @@ mutable class Scope{
           ),
           upRef.isLiteralConst,
           nameRef1.ref.provenTruthy && nameRef2.ref.provenTruthy,
+          static::intersectExcludedTypes(
+            nameRef1.ref.excludedTypes,
+            nameRef2.ref.excludedTypes,
+          ),
         )
       }
     })
@@ -1401,6 +1487,10 @@ mutable class Scope{
         static::mergeInvalidation(nameRef.ref.invalidation, upRef.invalidation),
         upRef.isLiteralConst,
         upRef.provenTruthy && nameRef.ref.provenTruthy,
+        static::intersectExcludedTypes(
+          upRef.excludedTypes,
+          nameRef.ref.excludedTypes,
+        ),
       )
     }
   }

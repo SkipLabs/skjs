@@ -73,6 +73,7 @@ extension class TypeChecker {
           void
         }
       } else {
+        errCountBefore = tcenv.results.errors.size();
         this.checkSubType(
           tcenv,
           epos,
@@ -82,7 +83,10 @@ extension class TypeChecker {
           TSCode(2322),
           trailing,
         );
-        this.checkActiveAssert(tcenv, tcenv.scope, pos)
+        this.checkActiveAssert(tcenv, tcenv.scope, pos);
+        if (tcenv.results.errors.size() == errCountBefore) {
+          this.checkActiveTypePred(tcenv, eOpt, etype, pos)
+        }
       };
       StmtTermination::exprOpt(eOpt).then(StmtTermination::return_)
 
@@ -176,10 +180,18 @@ extension class TypeChecker {
       // narrowing (#970). After the `if`, a call from either branch may have
       // run, so the epoch advances to the branches' maximum.
       guardEpoch = tcenv.effectEpoch;
-      (scope1, term1) = this.block(tcenv, block1, Some((e, true)));
+      (scope1, term1, thenEntered) = this.blockIfReachable(
+        tcenv,
+        block1,
+        (e, true),
+      );
       thenEpoch = tcenv.effectEpoch;
       tcenv.!effectEpoch = guardEpoch;
-      (scope2, term2) = this.block(tcenv, block2, Some((e, false)));
+      (scope2, term2, elseEntered) = this.blockIfReachable(
+        tcenv,
+        block2,
+        (e, false),
+      );
       elseEpoch = tcenv.effectEpoch;
       tcenv.!effectEpoch = if (thenEpoch > elseEpoch) thenEpoch else elseEpoch;
       // A branch that cannot complete normally is not a path out of the `if`:
@@ -189,9 +201,11 @@ extension class TypeChecker {
       // jump to that merge. Similarly, a branch whose guard narrowed an outer
       // binding to `never` is statically unreachable and cannot fall through.
       thenReachable =
+        thenEntered &&
         term1.mayFallthrough &&
         !scope1.hasBottomNarrowing(tcenv.subst, this);
       elseReachable =
+        elseEntered &&
         term2.mayFallthrough &&
         !scope2.hasBottomNarrowing(tcenv.subst, this);
       (thenReachable, elseReachable) match {
@@ -201,7 +215,12 @@ extension class TypeChecker {
       | (true, false) -> tcenv.popScopeReplace(scope1)
       | (true, true) -> tcenv.mergeScope(this, scope1, scope2)
       };
-      StmtTermination::cond(e).if_(() -> term1, () -> term2)
+      (thenEntered, elseEntered) match {
+      | (true, true) -> StmtTermination::cond(e).if_(() -> term1, () -> term2)
+      | (true, false) -> StmtTermination::expr(e).then(term1)
+      | (false, true) -> StmtTermination::expr(e).then(term2)
+      | (false, false) -> StmtTermination::expr(e)
+      }
 
     | For(initStmt, cond, incr, block) ->
       scopeCopy = tcenv.scope;
@@ -478,8 +497,8 @@ extension class TypeChecker {
       edgeMarks = tcenv.jumpEdgeMarks();
       // If `finally` may write fields or invoke calls, a `return` inside `try`
       // or `catch` will execute `finally` before leaving the function, which
-      // can invalidate transient mutable-field refinements on an asserted
-      // subject (e.g. `this.value = null`).
+      // can invalidate transient mutable-field refinements on an asserted or
+      // type-predicate subject (e.g. `this.value = null`).
       finallyHasEffects = finallyBlock match {
       | None() -> false
       | Some(finallyStmts) ->
