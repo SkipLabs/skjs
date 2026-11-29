@@ -145,6 +145,115 @@ function testNonVoidToVoid(): void {
   const acceptsVoid: () => void = returnsNumber;
 }
 
+// Test 16b: Non-void to void edge cases (pinned before fix)
+type VoidAlias = void;
+
+interface VoidMethodIface {
+  run(): void;
+}
+
+// @skjs-expect-error This class incorrectly implements 'VoidMethodIface'
+class NumberMethodImpl implements VoidMethodIface {
+  run(): number {
+    return 1;
+  }
+}
+
+class VoidMethodBase {
+  run(): void {}
+}
+
+// @skjs-expect-error This class incorrectly extends its base class
+class NumberMethodSub extends VoidMethodBase {
+  run(): number {
+    return 1;
+  }
+}
+
+interface CtorReturnsNum {
+  new (): number;
+}
+interface CtorReturnsVoid {
+  new (): void;
+}
+
+function testNonVoidToVoidEdgeCases(arr: number[], cn: CtorReturnsNum): void {
+  const returnsNumber: () => number = () => 42;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  const viaArrowExpr: () => void = () => 42;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  const viaArrowBlock: () => void = () => {
+    return 42;
+  };
+  const viaEmptyArrow: () => void = () => {};
+  // @skjs-expect-error Argument is not assignable to the parameter's type
+  arr.forEach((x: number) => x + 1);
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  const viaAlias: () => VoidAlias = returnsNumber;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  const viaInter: () => void & void = returnsNumber;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  const asyncToVoid: () => void = async () => 42;
+  const genericId: <T>(x: T) => T = <T>(x: T) => x;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  const genericVoid: <T>(x: T) => void = genericId;
+  const takesVoidCb: (cb: () => void) => void = (_cb: () => void) => {};
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  const takesNumCb: (cb: () => number) => void = takesVoidCb;
+  const roObj: { readonly f: () => number } = { f: returnsNumber };
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  const roVoidObj: { readonly f: () => void } = roObj;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  const cv: CtorReturnsVoid = cn;
+}
+
+// Test 16c: Non-void to void — cases that must STAY rejected
+function explicitVoidDecl(): void {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return 1;
+}
+
+function testNonVoidToVoidRejected<T extends void>(
+  returnsNumber: () => number,
+  returnsPromiseNum: () => Promise<number>,
+  mutObj: { f: () => number },
+): void {
+  // Explicit `: void` on the arrow itself rejects returning a non-void value
+  const badArrowExpr = (): void =>
+    // @skjs-expect-error Type of the callback's returned value is not assignable to the expected return type
+    42;
+  const badArrowBlock = (): void => {
+    // @skjs-expect-error Type of returned value is not assignable to the function's return type
+    return 42;
+  };
+  // Promise<number> is not assignable to Promise<void>
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  const badPromise: () => Promise<void> = returnsPromiseNum;
+  // Union containing void is not pure void
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  const badVoidOrString: () => void | string = returnsNumber;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  const badVoidOrUndefined: () => void | undefined = returnsNumber;
+  // Type parameter constrained to void is not concrete void
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  const badGenericTarget: () => T = returnsNumber;
+  // Mutable object field stays invariant
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  const badMutObj: { f: () => void } = mutObj;
+}
+
+// Test 16d: Generic inference with void must not erase open return type variables
+function wrapReturn<R>(cb: () => R): () => R {
+  return cb;
+}
+function testGenericReturnInferenceWithVoid(): void {
+  const returnsNumber: () => number = () => 42;
+  const inferred = wrapReturn(returnsNumber);
+  const n: number = inferred();
+  // @skjs-expect-error Argument is not assignable to the parameter's type
+  const explicitVoid: () => void = wrapReturn<void>(returnsNumber);
+}
+
 // Test 17: Void to non-void fails (negative test)
 function testVoidToNonVoidFails(): void {
   const returnsVoid: () => void = () => {};
