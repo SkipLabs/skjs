@@ -2697,6 +2697,7 @@ extension class TType {
     savedSubst = subst.save();
     // grow TVars in u2 from u1, preserving any failed constraint check for
     // hint extraction if the overall subtyping check also fails.
+    versionBeforeGrow = subst.inferenceVersion();
     constraintErr = static::growTVars(subst, tenv, u1, u2, Contravariant());
     // seal TVars in u1 from u2 (its constraint-check hints are not relevant)
     _ = static::growTVars(subst, tenv, u2, u1, Covariant());
@@ -2716,6 +2717,33 @@ extension class TType {
       u1,
       Some(Contravariant()),
     );
+    // If growTVars or literal-form establishment bumped inferenceVersion, the
+    // recursive premises registered above were tagged with the pre-growth
+    // version. Register them at the post-growth version too so recursive
+    // members checked inside `isSubClauses` hit `seenSub`/`seenNamedSub`
+    // instead of re-expanding the entire enclosing type a second time.
+    if (subst.inferenceVersion() != versionBeforeGrow) {
+      curVer = subst.inferenceVersion();
+      !tenv.seenSub = tenv.seenSub.set((curVer, orig1, orig2));
+      subst.introduceTypeQueryAssumption(TQSubtype(curVer, orig1, orig2));
+      if (u1 != orig1 || u2 != orig2) {
+        !tenv.seenSub = tenv.seenSub.set((curVer, u1, u2));
+        subst.introduceTypeQueryAssumption(TQSubtype(curVer, u1, u2));
+      };
+      (u1.getSingleInst(), u2.getSingleInst()) match {
+      | (Some(inst1), Some(inst2)) ->
+        namedPair = (
+          curVer,
+          tenv.expansionCacheKey(subst, inst1.name, inst1.targs),
+          tenv.expansionCacheKey(subst, inst2.name, inst2.targs),
+        );
+        !tenv.seenNamedSub = tenv.seenNamedSub.set(namedPair);
+        subst.introduceTypeQueryAssumption(
+          TQNamedSubtype(namedPair.i0, namedPair.i1, namedPair.i2),
+        )
+      | _ -> void
+      }
+    };
     clauses1 = u1.expandToClauses(subst, tenv, Covariant());
     clauses2 = u2.expandToClauses(subst, tenv, Contravariant());
 
