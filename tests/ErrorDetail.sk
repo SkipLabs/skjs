@@ -162,6 +162,64 @@ fun testClosedTargetMissingIndexErrorDetail(): void {
   );
 }
 
+@test
+fun testClosedExcessAndNeverIndexSubtypingDetail(): void {
+  // Excess string property against Closed<T>
+  excessStrSource =
+    "function f(): Closed<{ readonly a: number }> {\n" +
+    "  return { a: 1, b: 2 };\n" +
+    "}\n";
+  SKTest.expectEq(
+    renderSingleSubtypingErrorAt(excessStrSource, SKJS.STErrorDetail::default),
+    Array["Type '2'", "is not assignable to type 'never'"],
+    "default detail for excess property into Closed<T>",
+  );
+
+  // Excess symbol property against Closed<T>
+  excessSymSource =
+    "declare const sym: unique symbol;\n" +
+    "function f(): Closed<{ readonly a: number }> {\n" +
+    "  return { a: 1, [sym]: 2 };\n" +
+    "}\n";
+  SKTest.expectEq(
+    renderSingleSubtypingErrorAt(excessSymSource, SKJS.STErrorDetail::default),
+    Array["Type '2'", "is not assignable to type 'never'"],
+    "default detail for excess symbol property into Closed<T>",
+  );
+
+  // Open object against non-closed `{ [k: string]: never }`
+  partialNeverSource =
+    "function f(x: { readonly a: number }): { readonly a: number; readonly [k: string]: never } {\n" +
+    "  return x;\n" +
+    "}\n";
+  SKTest.expectEq(
+    renderSingleSubtypingErrorAt(
+      partialNeverSource,
+      SKJS.STErrorDetail::default,
+    ),
+    Array[
+      "Type '{ readonly a: number; }'",
+      "is not assignable to type '{ readonly a: number; readonly [k: string]: never; }'",
+      "The target is a closed object type: every unnamed key is provably absent, but the source is an open object type that may have unknown extra keys",
+    ],
+    "default detail for open object into partial never index",
+  );
+
+  // Indexed source against Closed<T>
+  indexedIntoClosedSource =
+    "function f(x: { readonly a: number; readonly [k: string]: number }): Closed<{ readonly a: number }> {\n" +
+    "  return x;\n" +
+    "}\n";
+  SKTest.expectEq(
+    renderSingleSubtypingErrorAt(
+      indexedIntoClosedSource,
+      SKJS.STErrorDetail::default,
+    ),
+    Array["Type 'number'", "is not assignable to type 'never'"],
+    "default detail for indexed source into Closed<T>",
+  );
+}
+
 fun singleErrorMessages(source: String): Array<String> {
   virtualPath = "/virtual/error-detail-test.ts";
   fs = SKJS.OverlayFs{
