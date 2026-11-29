@@ -264,6 +264,12 @@ base class TEnv{
   // surface at the user's call site rather than in the stub.
   instantiateAt: ?PosRange = None(),
 
+  // True while normalizing a mapped-type `as` clause (`[P in K as NameType]`).
+  // Enables concrete conditional type evaluation (`Check extends Ext ? T : F`)
+  // inside key-remapping expressions without opening general conditional types
+  // elsewhere.
+  allowConcreteConditional: Bool = false,
+
   // Mirrors the `--verbose` CLI flag. Read by the pretty-printer to opt out
   // of hiding internal-only details: the synthetic index name on object
   // literals (see kSyntheticIndexName and TypePp::renderObjectMembers) and
@@ -829,6 +835,84 @@ base class TEnv{
           visited,
           typeofVisited,
         )
+    // Template literal types reduce immediately to concrete string literals,
+    // so every interpolated type is immediate.
+    | TATemplate(_, types) ->
+      types.any(t ->
+        this.requiresTypeDef(
+          context,
+          target,
+          t,
+          shadowed,
+          visited,
+          typeofVisited,
+        )
+      )
+    // Conditional types (used in mapped-type `as` clauses) evaluate immediately.
+    | TAExtendsQuestion(checkTy, extTy, trueTy, falseTy) ->
+      this.requiresTypeDef(
+        context,
+        target,
+        checkTy,
+        shadowed,
+        visited,
+        typeofVisited,
+      ) ||
+        this.requiresTypeDef(
+          context,
+          target,
+          extTy,
+          shadowed,
+          visited,
+          typeofVisited,
+        ) ||
+        this.requiresTypeDef(
+          context,
+          target,
+          trueTy,
+          shadowed,
+          visited,
+          typeofVisited,
+        ) ||
+        this.requiresTypeDef(
+          context,
+          target,
+          falseTy,
+          shadowed,
+          visited,
+          typeofVisited,
+        )
+    // Object members defer, EXCEPT mapped-type key constraints and `as`
+    // clauses (`{ [K in Constraint as NameType]: ValueType }`), which are
+    // evaluated immediately to determine the object's keys. `ValueType` still
+    // defers so `type R = { [K in "a" as "next"]?: R }` stays legal.
+    | TAObject(fields) ->
+      fields.any(field ->
+        field match {
+        | ObjectFieldValue{name => FNIn(boundName, kType, asOpt, _)} ->
+          this.requiresTypeDef(
+            context,
+            target,
+            kType,
+            shadowed,
+            visited,
+            typeofVisited,
+          ) ||
+            (asOpt match {
+            | Some(asTy) ->
+              this.requiresTypeDef(
+                context,
+                target,
+                asTy,
+                shadowed.set(boundName.value),
+                visited,
+                typeofVisited,
+              )
+            | None() -> false
+            })
+        | _ -> false
+        }
+      )
     // `typeof v` forces the declared type of the value `v`, so the alias is
     // reached whenever v's annotation reaches it — `type R = typeof v` with
     // `declare const v: R` is circular, exactly as `type R = R` is. The
@@ -980,6 +1064,28 @@ base class TEnv{
       walk(ty1) || walk(ty2)
     | TAKeyOf(operand) -> walk(operand)
     | TAGet(tyObj, tyKey) -> walk(tyObj) || walk(tyKey)
+    | TATemplate(_, types) -> types.any(walk)
+    | TAExtendsQuestion(checkTy, extTy, trueTy, falseTy) ->
+      walk(checkTy) || walk(extTy) || walk(trueTy) || walk(falseTy)
+    | TAObject(fields) ->
+      fields.any(field ->
+        field match {
+        | ObjectFieldValue{name => FNIn(boundName, kType, asOpt, _)} ->
+          walk(kType) ||
+            (asOpt match {
+            | Some(asTy) ->
+              this.typeReachesTypeDef(
+                context,
+                target,
+                asTy,
+                shadowed.set(boundName.value),
+                argGated,
+              )
+            | None() -> false
+            })
+        | _ -> false
+        }
+      )
     | TAReadonly(inner) -> walk(inner)
     | TAArray(elt) -> walk(elt)
     | TATuple(elts) ->
@@ -2718,16 +2824,27 @@ base class TEnv{
         ],
         SKJSCode(9020),
       )
-    | TAExtendsQuestion _ ->
-      fatalError(
-        Array[
-          (
-            pos,
-            "Conditional types ('T extends U ? X : Y') are not yet supported by SKJS",
-          ),
-        ],
-        SKJSCode(9020),
-      )
+    | TAExtendsQuestion(checkAst, extAst, trueAst, falseAst) ->
+      if (this.allowConcreteConditional) {
+        this.normalizeConcreteConditional(
+          tcenvb,
+          pos,
+          checkAst,
+          extAst,
+          trueAst,
+          falseAst,
+        )
+      } else {
+        fatalError(
+          Array[
+            (
+              pos,
+              "Conditional types ('T extends U ? X : Y') are not yet supported by SKJS",
+            ),
+          ],
+          SKJSCode(9020),
+        )
+      }
     | TATemplate(strings, types) ->
       this.normalizeTemplate(tcenvb, pos, strings, types)
     | TAStringLiteral(x) -> TType::single(TPrimString::single(x, pos))
@@ -4242,6 +4359,638 @@ base class TEnv{
     )
   }
 
+  // Extract per-key readonly and optional modifiers from the source type `T`
+  // of a homomorphic mapped type `{ [P in keyof T as ...]: V }`.
+  // Across union branches of `T`, a property is readonly if any branch marks
+  // it readonly and optional if any branch marks it optional (matching tsc).
+  private static fun homomorphicModifiersFrom(
+    expanded: ?(mutable Vector<TInst>, mutable Vector<Clause>),
+  ): HomomorphicSourceModifiers {
+    expanded match {
+    | None() -> HomomorphicSourceModifiers::empty()
+    | Some((_, clauses)) ->
+      named = mutable Map<String, HomomorphicMemberModifiers>[];
+      symbols = mutable Map<String, HomomorphicMemberModifiers>[];
+      stringIndexReadonly = false;
+      numberIndexReadonly = false;
+      symbolIndexReadonly = false;
+      mergeMod = (prev: ?HomomorphicMemberModifiers, ro: Bool, opt: Bool) ->
+        prev match {
+        | Some(p) ->
+          HomomorphicMemberModifiers(p.isReadonly || ro, p.isOptional || opt)
+        | None() -> HomomorphicMemberModifiers(ro, opt)
+        };
+      for (clause in clauses) {
+        clause.stypes.each(stypes -> {
+          for (stype in stypes) {
+            stype match {
+            | obj @ TObject _ ->
+              for (fields in obj.getAllFields()) {
+                for (field in fields.fields) {
+                  k = field.name.value;
+                  ro = field.set.isBottom();
+                  opt = field.isOptional;
+                  named![k] = mergeMod(named.maybeGet(k), ro, opt)
+                };
+                for (field in fields.symbolFields) {
+                  k = field.name.value;
+                  ro = field.set.isBottom();
+                  opt = field.isOptional;
+                  symbols![k] = mergeMod(symbols.maybeGet(k), ro, opt)
+                };
+                fields.stringIndex.each(idx ->
+                  if (!idx.get.isBottom() && idx.set.isBottom()) {
+                    !stringIndexReadonly = true
+                  }
+                );
+                fields.numberIndex.each(idx ->
+                  if (!idx.get.isBottom() && idx.set.isBottom()) {
+                    !numberIndexReadonly = true
+                  }
+                );
+                fields.symbolIndex.each(idx ->
+                  if (!idx.get.isBottom() && idx.set.isBottom()) {
+                    !symbolIndexReadonly = true
+                  }
+                )
+              }
+            | _ -> void
+            }
+          }
+        })
+      };
+      HomomorphicSourceModifiers(
+        SortedMap::createFromIterator(named.items()),
+        SortedMap::createFromIterator(symbols.items()),
+        stringIndexReadonly,
+        numberIndexReadonly,
+        symbolIndexReadonly,
+      )
+    }
+  }
+
+  // Syntactic check for `infer` inside an `extends` clause of a conditional
+  // type evaluated in a mapped-type `as` clause.
+  private static fun typeContainsInfer(ty: Type): Bool {
+    ty.value match {
+    | TAInfer _ -> true
+    | TAUnion(a, b)
+    | TAInter(a, b)
+    | TAGet(a, b) ->
+      static::typeContainsInfer(a) || static::typeContainsInfer(b)
+    | TAExtends(a, b) ->
+      static::typeContainsInfer(a) || static::typeContainsInfer(b)
+    | TAExtendsQuestion(a, b, c, d) ->
+      static::typeContainsInfer(a) ||
+        static::typeContainsInfer(b) ||
+        static::typeContainsInfer(c) ||
+        static::typeContainsInfer(d)
+    | TAKeyOf(inner)
+    | TAReadonly(inner)
+    | TAArray(inner) ->
+      static::typeContainsInfer(inner)
+    | TATemplate(_, types) -> types.any(static::typeContainsInfer)
+    | TATuple(elts) ->
+      elts.any(elt ->
+        elt match {
+        | TEType(_, _, t)
+        | TESpread(_, t) ->
+          static::typeContainsInfer(t)
+        }
+      )
+    | TAInst(_, targs) -> targs.any(static::typeContainsInfer)
+    | TAFun(_, _, params, retTy, _) ->
+      params.any(p -> p.type.map(static::typeContainsInfer).default(false)) ||
+        static::typeContainsInfer(retTy)
+    | TAObject(fields) ->
+      fields.any(f ->
+        f match {
+        | ObjectFieldValue{name, type} ->
+          (name match {
+          | FNIn(_, kType, asOpt, _) ->
+            static::typeContainsInfer(kType) ||
+              asOpt.map(static::typeContainsInfer).default(false)
+          | FNColon(_, idxTy) -> static::typeContainsInfer(idxTy)
+          | _ -> false
+          }) || type.map(static::typeContainsInfer).default(false)
+        | _ -> false
+        }
+      )
+    | _ -> false
+    }
+  }
+
+  // Whether `ty` expands to a type mentioning any unresolved type parameter
+  // or inference variable. Used as a soundness gate before deciding a
+  // conditional type (`Check extends Ext ? T : F`) in a mapped-type `as`
+  // clause: we must never eagerly treat `"a" extends Drop` as `false` when
+  // `Drop` is an abstract type parameter.
+  private fun isAbstractForConditional(
+    tcenvb: mutable TCEnvBase,
+    pos: PosRange,
+    ty: TType,
+  ): Bool {
+    this.materializeReadContext<Bool>(
+      tcenvb,
+      this.instantiateAt.default(pos),
+      context -> TEnv::expandedHasAbstract(context.expandVectors(ty, None())),
+      (scratch, readEnv) ->
+        TEnv::expandedHasAbstract(ty.expandToVectors(scratch, readEnv, None()))
+      ,
+    )
+  }
+
+  private static fun expandedHasAbstract(
+    expanded: ?(mutable Vector<TInst>, mutable Vector<Clause>),
+  ): Bool {
+    expanded match {
+    | None() -> false
+    | Some((insts, clauses)) ->
+      !insts.isEmpty() ||
+        clauses.any(c -> !c.vars.isEmpty() || c.stypes is None())
+    }
+  }
+
+  // Evaluate a concrete conditional type (`Check extends Ext ? True : False`)
+  // inside a mapped-type `as` clause. Soundness:
+  // - Rejects `infer` cleanly (`SKJSCode(9017)`).
+  // - Rejects abstract `Check` or `Ext` (`SKJSCode(9020)`) instead of eagerly
+  //   deciding `false`.
+  // - Distributes over a naked bound type parameter whose value is `never` or
+  //   a concrete union of key atoms; otherwise decides `Check <: Ext` directly
+  //   via `materializeSubtypeDecision` and normalizes only the taken branch.
+  private fun normalizeConcreteConditional(
+    tcenvb: mutable TCEnvBase,
+    pos: PosRange,
+    checkAst: Type,
+    extAst: Type,
+    trueAst: Type,
+    falseAst: Type,
+  ): TType {
+    if (static::typeContainsInfer(extAst)) {
+      fatalError(
+        Array[(extAst.pos, "The 'infer' keyword is not yet supported by SKJS")],
+        SKJSCode(9017),
+      )
+    };
+    errPos = this.instantiateAt.default(pos);
+    checkTy = this.normalize(tcenvb, checkAst);
+    extTy = this.normalize(tcenvb, extAst);
+    if (
+      this.isAbstractForConditional(tcenvb, pos, checkTy) ||
+      this.isAbstractForConditional(tcenvb, pos, extTy)
+    ) {
+      if (this.inTypeDefValidation) {
+        return TType::bottom(pos)
+      };
+      fatalError(
+        Array[
+          (
+            errPos,
+            "Conditional types with abstract operands in a mapped type 'as' clause are not yet supported by SKJS",
+          ),
+        ],
+        SKJSCode(9020),
+      )
+    };
+    // Naked type parameter in `Check` distributes over unions (and `never`
+    // yields `never`), matching TypeScript's distributive conditional types.
+    nakedParam = checkAst.value match {
+    | TAInst(
+      n,
+      targs,
+    ) if (targs.isEmpty() && this.bindings.containsKey(n.value)) ->
+      Some(n.value)
+    | _ -> None()
+    };
+    nakedParam match {
+    | Some(paramName) ->
+      checkShape = this.materializeReadContext<MappedKeyShape>(
+        tcenvb,
+        errPos,
+        context -> TEnv::mappedKeyFrom(context.expandVectors(checkTy, None())),
+        (scratch, readEnv) ->
+          TEnv::mappedKeyFrom(checkTy.expandToVectors(scratch, readEnv, None()))
+        ,
+      );
+      if (checkShape.valid && !checkShape.isAbstract) {
+        atoms = TEnv::keyAtomsFromShape(checkShape, checkAst.pos);
+        if (atoms.isEmpty()) {
+          // `never extends U ? X : Y` distributes to `never`.
+          return TType::bottom(pos)
+        };
+        if (atoms.size() > 1) {
+          results = mutable Vector<TType>[];
+          for (atom in atoms) {
+            branchEnv = this with {
+              bindings => this.bindings.set(paramName, atom),
+            };
+            branchTy = if (
+              branchEnv.materializeSubtypeDecision(tcenvb, pos, atom, extTy)
+            ) {
+              branchEnv.normalize(tcenvb, trueAst)
+            } else {
+              branchEnv.normalize(tcenvb, falseAst)
+            };
+            results.push(branchTy)
+          };
+          return TType::unionStructuralN(pos, results)
+        }
+      }
+    | None() -> void
+    };
+    if (this.materializeSubtypeDecision(tcenvb, pos, checkTy, extTy)) {
+      this.normalize(tcenvb, trueAst)
+    } else {
+      this.normalize(tcenvb, falseAst)
+    }
+  }
+
+  private static fun keyAtomsFromShape(
+    shape: MappedKeyShape,
+    pos: PosRange,
+  ): Array<TType> {
+    atoms = mutable Vector<TType>[];
+    if (shape.hasString) {
+      atoms.push(TType::single(TPrimString::full(pos)))
+    };
+    if (shape.hasNumber) {
+      atoms.push(TType::single(TPrimValue::number(pos)))
+    };
+    if (shape.hasSymbol) {
+      atoms.push(TType::single(TPrimValue::symbol(pos)))
+    };
+    for (s in shape.stringLiterals) {
+      atoms.push(TType::single(TPrimString::single(s, pos)))
+    };
+    for (n in shape.numberLiterals) {
+      atoms.push(TType::single(TPrimValue::single(TNum(), n, pos)))
+    };
+    for (sym in shape.symbolLiterals) {
+      atoms.push(TType::single(TPrimValue::single(TSymbol(), sym, pos)))
+    };
+    atoms.toArray()
+  }
+
+  // Merge two mapped-type output fields colliding on the same output key.
+  // Sound & order-independent:
+  // - value type is the union of contributing value types;
+  // - readonly if ANY contributor is readonly (`set` becomes bottom);
+  // - optional if ANY contributor is optional.
+  private static fun mergeMappedField(
+    prev: ?TField,
+    pos: PosRange,
+    name: String,
+    isOptional: Bool,
+    isReadonly: ?PosRange,
+    valType: TType,
+  ): TField {
+    prev match {
+    | None() ->
+      TField::create{
+        pos,
+        name,
+        isOptional,
+        isReadonly,
+        type => valType,
+        access => FAPublic(),
+      }
+    | Some(existing) ->
+      mergedVal = TType::unionStructural(existing.get, valType);
+      mergedReadonly = if (existing.set.isBottom()) {
+        Some(existing.set.pos)
+      } else {
+        isReadonly
+      };
+      TField::create{
+        pos => existing.pos,
+        name,
+        isOptional => existing.isOptional || isOptional,
+        isReadonly => mergedReadonly,
+        type => mergedVal,
+        access => FAPublic(),
+      }
+    }
+  }
+
+  // Merge mapped-type index-signature contributions of the same key kind
+  // (`string` / `number` / `symbol`) by unioning their value types (and
+  // keeping readonly if any contributor is readonly) before handing a single
+  // entry per kind to `TIndexes::create` (which intersects duplicate kinds).
+  private static fun mergeMappedIndex(
+    prev: ?(TType, ?PosRange),
+    valType: TType,
+    isReadonly: ?PosRange,
+  ): (TType, ?PosRange) {
+    prev match {
+    | None() -> (valType, isReadonly)
+    | Some((prevVal, prevRo)) ->
+      mergedVal = TType::unionStructural(prevVal, valType);
+      mergedRo = prevRo match {
+      | Some _ -> prevRo
+      | None() -> isReadonly
+      };
+      (mergedVal, mergedRo)
+    }
+  }
+
+  // Expand a mapped type with an `as` key-remapping clause:
+  //   { [readonly|+readonly|-readonly] [P in Constraint as NameType][?|+?|-?]: ValueType }
+  // Evaluates `NameType` for each concrete key atom in `Constraint`, dropping
+  // keys that remap to `never`, emitting remapped concrete or index keys with
+  // `ValueType` evaluated under the original `P`, preserving homomorphic
+  // modifiers when `Constraint` is `keyof T`, and merging colliding output
+  // keys soundly.
+  private fun populateMappedFieldsWithAs(
+    tcenvb: mutable TCEnvBase,
+    fd: ObjectFieldValue,
+    boundName: Name,
+    kType: Type,
+    asType: Type,
+    op: ?FNOp,
+    readonly_: ?ObjectFieldReadonly,
+    fieldTy: Type,
+    shape: MappedKeyShape,
+    fieldsMap: mutable Map<FieldNameString, TField>,
+    symbolFields: mutable Map<FieldNameString, TField>,
+    indexes: mutable Vector<(IndexKeyKinds, TField)>,
+  ): void {
+    errPos = this.instantiateAt.default(fd.pos);
+    homMods = kType.value match {
+    | TAKeyOf(srcAst) ->
+      srcType = this.normalize(tcenvb, srcAst);
+      this.materializeReadContext<HomomorphicSourceModifiers>(
+        tcenvb,
+        errPos,
+        context ->
+          TEnv::homomorphicModifiersFrom(
+            context.expandVectors(srcType, Some(Covariant())),
+          ),
+        (scratch, readEnv) ->
+          TEnv::homomorphicModifiersFrom(
+            srcType.expandToVectors(scratch, readEnv, Some(Covariant())),
+          )
+        ,
+      )
+    | _ -> HomomorphicSourceModifiers::empty()
+    };
+    isHomomorphic = kType.value is TAKeyOf _;
+
+    resolveModifiers = (srcRo: Bool, srcOpt: Bool) -> {
+      outRo: ?PosRange = readonly_ match {
+      | Some(OFReadonly(rPos)) -> Some(rPos)
+      | Some(OFRemoveReadonly _) -> None()
+      | None() -> if (isHomomorphic && srcRo) Some(fd.pos) else None()
+      };
+      outOpt: Bool = op match {
+      | Some(FNQuestion _)
+      | Some(FNAdd _) ->
+        true
+      | Some(FNRemove _) -> false
+      | None() -> if (isHomomorphic) srcOpt else false
+      };
+      (outRo, outOpt)
+    };
+
+    // Build list of (sourceKeyAtom, srcReadonly, srcOptional) entries.
+    // Note: in SKJS, `keyof { 0: T }` emits BOTH string literal `"0"` and
+    // number literal `0` (see `keyof.ts`), both mapping to named field `"0"`.
+    sourceKeys = mutable Vector<(TType, Bool, Bool)>[];
+    if (shape.hasString) {
+      sourceKeys.push(
+        (
+          TType::single(TPrimString::full(boundName.pos)),
+          homMods.stringIndexReadonly,
+          false,
+        ),
+      )
+    };
+    if (shape.hasNumber) {
+      sourceKeys.push(
+        (
+          TType::single(TPrimValue::number(boundName.pos)),
+          homMods.numberIndexReadonly,
+          false,
+        ),
+      )
+    };
+    if (shape.hasSymbol) {
+      sourceKeys.push(
+        (
+          TType::single(TPrimValue::symbol(boundName.pos)),
+          homMods.symbolIndexReadonly,
+          false,
+        ),
+      )
+    };
+    for (s in shape.stringLiterals) {
+      mod = homMods.named
+        .maybeGet(s)
+        .default(HomomorphicMemberModifiers(false, false));
+      sourceKeys.push(
+        (
+          TType::single(TPrimString::single(s, boundName.pos)),
+          mod.isReadonly,
+          mod.isOptional,
+        ),
+      )
+    };
+    for (n in shape.numberLiterals) {
+      mod = homMods.named
+        .maybeGet(n)
+        .default(HomomorphicMemberModifiers(false, false));
+      sourceKeys.push(
+        (
+          TType::single(TPrimValue::single(TNum(), n, boundName.pos)),
+          mod.isReadonly,
+          mod.isOptional,
+        ),
+      )
+    };
+    for (sym in shape.symbolLiterals) {
+      mod = homMods.symbols
+        .maybeGet(sym)
+        .default(HomomorphicMemberModifiers(false, false));
+      sourceKeys.push(
+        (
+          TType::single(TPrimValue::single(TSymbol(), sym, boundName.pos)),
+          mod.isReadonly,
+          mod.isOptional,
+        ),
+      )
+    };
+
+    // Accumulate index-signature remappings by kind so multiple source keys
+    // remapping to e.g. `as string` union their value types rather than
+    // intersecting in `TIndexes::create`.
+    remappedStrIdx: ?(TType, ?PosRange) = None();
+    remappedNumIdx: ?(TType, ?PosRange) = None();
+    remappedSymIdx: ?(TType, ?PosRange) = None();
+
+    for (entry in sourceKeys) {
+      (srcKeyTy, srcRo, srcOpt) = entry;
+      envForKey = this with {
+        bindings => this.bindings.set(boundName.value, srcKeyTy),
+      };
+      asEnv = envForKey with {allowConcreteConditional => true};
+      remappedTy = asEnv.normalize(tcenvb, asType);
+      asErrPos = this.instantiateAt.default(asType.pos);
+      remappedShape = asEnv.materializeReadContext<MappedKeyShape>(
+        tcenvb,
+        asErrPos,
+        context ->
+          TEnv::mappedKeyFrom(context.expandVectors(remappedTy, None())),
+        (scratch, readEnv) ->
+          TEnv::mappedKeyFrom(
+            remappedTy.expandToVectors(scratch, readEnv, None()),
+          )
+        ,
+      );
+      if (remappedShape.isAbstract) {
+        if (!this.inTypeDefValidation) {
+          tcenvb.error(
+            Array[
+              (
+                asErrPos,
+                "Mapped type 'as' clause produces an abstract key type, which is not yet supported by SKJS",
+              ),
+            ],
+            SKJSCode(9029),
+          )
+        };
+        continue
+      };
+      if (!remappedShape.valid) {
+        tcenvb.error(
+          Array[
+            (
+              asErrPos,
+              `Type ${quoteRenderedType(
+                this.describeDeclarationType(tcenvb, remappedTy),
+              )} is not assignable to type 'string | number | symbol'`,
+            ),
+          ],
+          TSCode(2322),
+        );
+        continue
+      };
+      remappedNamed = remappedShape.namedLiterals();
+      hasAnyTarget =
+        remappedShape.hasString ||
+        remappedShape.hasNumber ||
+        remappedShape.hasSymbol ||
+        !remappedNamed.isEmpty() ||
+        !remappedShape.symbolLiterals.isEmpty();
+      if (!hasAnyTarget) {
+        // Key remapped to `never` -> omit key.
+        continue
+      };
+      // In TypeScript, `ValueType` still sees the original `P`, NOT the
+      // remapped key name.
+      valType = envForKey.normalize(tcenvb, fieldTy);
+      (outRo, outOpt) = resolveModifiers(srcRo, srcOpt);
+
+      if (remappedShape.hasString) {
+        !remappedStrIdx = Some(
+          static::mergeMappedIndex(remappedStrIdx, valType, outRo),
+        )
+      };
+      if (remappedShape.hasNumber) {
+        !remappedNumIdx = Some(
+          static::mergeMappedIndex(remappedNumIdx, valType, outRo),
+        )
+      };
+      if (remappedShape.hasSymbol) {
+        !remappedSymIdx = Some(
+          static::mergeMappedIndex(remappedSymIdx, valType, outRo),
+        )
+      };
+      for (litVal in remappedNamed) {
+        key = FieldNameString(litVal);
+        fieldsMap![key] = static::mergeMappedField(
+          fieldsMap.maybeGet(key),
+          boundName.pos,
+          litVal,
+          outOpt,
+          outRo,
+          valType,
+        )
+      };
+      for (uniqueId in remappedShape.symbolLiterals) {
+        key = FieldNameString(uniqueId);
+        symbolFields![key] = static::mergeMappedField(
+          symbolFields.maybeGet(key),
+          boundName.pos,
+          uniqueId,
+          outOpt,
+          outRo,
+          valType,
+        )
+      }
+    };
+
+    remappedStrIdx.each(p ->
+      indexes.push(
+        (
+          IndexKeyKinds::create{
+            hasString => true,
+            hasNumber => false,
+            hasSymbol => false,
+          }.fromSome(),
+          TField::create{
+            pos => boundName.pos,
+            name => boundName.value,
+            isOptional => true,
+            isReadonly => p.i1,
+            type => p.i0,
+            access => FAPublic(),
+            mayBeOmittedByCopy => true,
+          },
+        ),
+      )
+    );
+    remappedNumIdx.each(p ->
+      indexes.push(
+        (
+          IndexKeyKinds::create{
+            hasString => false,
+            hasNumber => true,
+            hasSymbol => false,
+          }.fromSome(),
+          TField::create{
+            pos => boundName.pos,
+            name => boundName.value,
+            isOptional => true,
+            isReadonly => p.i1,
+            type => p.i0,
+            access => FAPublic(),
+            mayBeOmittedByCopy => true,
+          },
+        ),
+      )
+    );
+    remappedSymIdx.each(p ->
+      indexes.push(
+        (
+          IndexKeyKinds::create{
+            hasString => false,
+            hasNumber => false,
+            hasSymbol => true,
+          }.fromSome(),
+          TField::create{
+            pos => boundName.pos,
+            name => boundName.value,
+            isOptional => true,
+            isReadonly => p.i1,
+            type => p.i0,
+            access => FAPublic(),
+            mayBeOmittedByCopy => true,
+          },
+        ),
+      )
+    )
+  }
+
   // Append a signature to a call/construct signature set, preserving
   // declaration order (first-match-wins overload resolution).
   private static fun mergeSigSet(
@@ -4301,17 +5050,6 @@ base class TEnv{
         };
         fd.name match {
         | FNIn(boundName, kType, asOpt, op) ->
-          if (asOpt.isSome()) {
-            tcenvb.error(
-              Array[
-                (
-                  fd.pos,
-                  "Mapped type 'as' clauses are not yet supported by SKJS",
-                ),
-              ],
-              SKJSCode(9028),
-            )
-          };
           errPos = this.instantiateAt.default(fd.pos);
           // During generic type-alias validation (`inTypeDefValidation`),
           // `keyof T` on an abstract `T` approximates as `string | number` in
@@ -4370,182 +5108,205 @@ base class TEnv{
                   SKJSCode(9030),
                 )
               } else {
-                homomorphicMods = this.homomorphicTargetOfConstraint(
-                  tcenvb,
-                  kType,
-                ).map(targetTy ->
-                  this.materializeReadContext<HomomorphicSourceModifiers>(
+                asOpt match {
+                | Some(asType) ->
+                  this.populateMappedFieldsWithAs(
                     tcenvb,
-                    errPos,
-                    context -> context.homomorphicSourceModifiers(targetTy),
-                    (scratch, readEnv) ->
-                      TEnv::homomorphicSourceModifiersFromClauses(
-                        targetTy.expandToClauses(scratch, readEnv, Covariant()),
-                        name -> readEnv.newObject(scratch, name, Array[]),
-                      )
-                    ,
+                    fd,
+                    boundName,
+                    kType,
+                    asType,
+                    op,
+                    readonly_,
+                    fieldTy,
+                    shape,
+                    fieldsMap,
+                    symbolFields,
+                    indexes,
                   )
-                );
-                isHomomorphic = homomorphicMods.isSome();
-                resolveReadonly = (srcIsReadonly: Bool) ->
-                  readonly_ match {
-                  | Some(OFReadonly(rPos)) -> Some(rPos)
-                  | Some(OFRemoveReadonly _) -> None()
-                  | None() -> if (srcIsReadonly) Some(boundName.pos) else None()
+                | None() ->
+                  homomorphicMods = this.homomorphicTargetOfConstraint(
+                    tcenvb,
+                    kType,
+                  ).map(targetTy ->
+                    this.materializeReadContext<HomomorphicSourceModifiers>(
+                      tcenvb,
+                      errPos,
+                      context -> context.homomorphicSourceModifiers(targetTy),
+                      (scratch, readEnv) ->
+                        TEnv::homomorphicSourceModifiersFromClauses(
+                          targetTy.expandToClauses(
+                            scratch,
+                            readEnv,
+                            Covariant(),
+                          ),
+                          name -> readEnv.newObject(scratch, name, Array[]),
+                        )
+                      ,
+                    )
+                  );
+                  isHomomorphic = homomorphicMods.isSome();
+                  resolveReadonly = (srcIsReadonly: Bool) ->
+                    readonly_ match {
+                    | Some(OFReadonly(rPos)) -> Some(rPos)
+                    | Some(OFRemoveReadonly _) -> None()
+                    | None() ->
+                      if (srcIsReadonly) Some(boundName.pos) else None()
+                    };
+                  resolveOptional = (srcIsOptional: Bool) ->
+                    op match {
+                    | Some(FNQuestion _)
+                    | Some(FNAdd _) ->
+                      true
+                    | Some(FNRemove _) -> false
+                    | None() -> srcIsOptional
+                    };
+                  evalValueForKey = (keyTy: TType) -> {
+                    keyEnv = this with {exactHomomorphicValue => isHomomorphic};
+                    !keyEnv.bindings[boundName.value] = keyTy;
+                    !keyEnv.tparamKeyOfTargets = keyEnv.tparamKeyOfTargets.remove(
+                      boundName.value,
+                    );
+                    keyEnv.normalize(tcenvb, fieldTy)
                   };
-                resolveOptional = (srcIsOptional: Bool) ->
-                  op match {
-                  | Some(FNQuestion _)
-                  | Some(FNAdd _) ->
-                    true
-                  | Some(FNRemove _) -> false
-                  | None() -> srcIsOptional
+                  if (hasString) {
+                    srcIdxRo = homomorphicMods
+                      .map(m -> m.stringIndexReadonly)
+                      .default(false);
+                    valTy = evalValueForKey(
+                      TType::single(TPrimString::full(boundName.pos)),
+                    );
+                    indexes.push(
+                      (
+                        IndexKeyKinds::create{
+                          hasString => true,
+                          hasNumber => false,
+                          hasSymbol => false,
+                        }.fromSome(),
+                        TField::create{
+                          pos => boundName.pos,
+                          name => boundName.value,
+                          isOptional => true,
+                          isReadonly => resolveReadonly(srcIdxRo),
+                          type => valTy,
+                          access => FAPublic(),
+                          mayBeOmittedByCopy => true,
+                        },
+                      ),
+                    )
                   };
-                evalValueForKey = (keyTy: TType) -> {
-                  keyEnv = this with {exactHomomorphicValue => isHomomorphic};
-                  !keyEnv.bindings[boundName.value] = keyTy;
-                  !keyEnv.tparamKeyOfTargets = keyEnv.tparamKeyOfTargets.remove(
-                    boundName.value,
-                  );
-                  keyEnv.normalize(tcenvb, fieldTy)
-                };
-                if (hasString) {
-                  srcIdxRo = homomorphicMods
-                    .map(m -> m.stringIndexReadonly)
-                    .default(false);
-                  valTy = evalValueForKey(
-                    TType::single(TPrimString::full(boundName.pos)),
-                  );
-                  indexes.push(
-                    (
-                      IndexKeyKinds::create{
-                        hasString => true,
-                        hasNumber => false,
-                        hasSymbol => false,
-                      }.fromSome(),
-                      TField::create{
-                        pos => boundName.pos,
-                        name => boundName.value,
-                        isOptional => true,
-                        isReadonly => resolveReadonly(srcIdxRo),
-                        type => valTy,
-                        access => FAPublic(),
-                        mayBeOmittedByCopy => true,
-                      },
-                    ),
-                  )
-                };
-                if (hasNumber) {
-                  srcIdxRo = homomorphicMods
-                    .map(m -> m.numberIndexReadonly || m.stringIndexReadonly)
-                    .default(false);
-                  valTy = evalValueForKey(
-                    TType::single(TPrimValue::number(boundName.pos)),
-                  );
-                  indexes.push(
-                    (
-                      IndexKeyKinds::create{
-                        hasString => false,
-                        hasNumber => true,
-                        hasSymbol => false,
-                      }.fromSome(),
-                      TField::create{
-                        pos => boundName.pos,
-                        name => boundName.value,
-                        isOptional => true,
-                        isReadonly => resolveReadonly(srcIdxRo),
-                        type => valTy,
-                        access => FAPublic(),
-                        mayBeOmittedByCopy => true,
-                      },
-                    ),
-                  )
-                };
-                if (hasSymbol) {
-                  srcIdxRo = homomorphicMods
-                    .map(m -> m.symbolIndexReadonly)
-                    .default(false);
-                  valTy = evalValueForKey(
-                    TType::single(TPrimValue::symbol(boundName.pos)),
-                  );
-                  indexes.push(
-                    (
-                      IndexKeyKinds::create{
-                        hasString => false,
-                        hasNumber => false,
-                        hasSymbol => true,
-                      }.fromSome(),
-                      TField::create{
-                        pos => boundName.pos,
-                        name => boundName.value,
-                        isOptional => true,
-                        isReadonly => resolveReadonly(srcIdxRo),
-                        type => valTy,
-                        access => FAPublic(),
-                        mayBeOmittedByCopy => true,
-                      },
-                    ),
-                  )
-                };
-                emittedNamed = mutable Set<String>[];
-                for (litVal in stringLiterals) {
-                  if (emittedNamed.contains(litVal)) continue;
-                  emittedNamed.insert(litVal);
-                  srcMod = homomorphicMods
-                    .map(m -> m.namedModifiers(litVal))
-                    .default(HomomorphicMemberModifiers(false, false));
-                  valTy = evalValueForKey(
-                    TType::single(TPrimString::single(litVal, boundName.pos)),
-                  );
-                  field = TField::create{
-                    pos => boundName.pos,
-                    name => litVal,
-                    isOptional => resolveOptional(srcMod.isOptional),
-                    isReadonly => resolveReadonly(srcMod.isReadonly),
-                    type => valTy,
-                    access => FAPublic(),
+                  if (hasNumber) {
+                    srcIdxRo = homomorphicMods
+                      .map(m -> m.numberIndexReadonly || m.stringIndexReadonly)
+                      .default(false);
+                    valTy = evalValueForKey(
+                      TType::single(TPrimValue::number(boundName.pos)),
+                    );
+                    indexes.push(
+                      (
+                        IndexKeyKinds::create{
+                          hasString => false,
+                          hasNumber => true,
+                          hasSymbol => false,
+                        }.fromSome(),
+                        TField::create{
+                          pos => boundName.pos,
+                          name => boundName.value,
+                          isOptional => true,
+                          isReadonly => resolveReadonly(srcIdxRo),
+                          type => valTy,
+                          access => FAPublic(),
+                          mayBeOmittedByCopy => true,
+                        },
+                      ),
+                    )
                   };
-                  fieldsMap![field.name] = field
-                };
-                for (litVal in numberLiterals) {
-                  if (emittedNamed.contains(litVal)) continue;
-                  emittedNamed.insert(litVal);
-                  srcMod = homomorphicMods
-                    .map(m -> m.namedModifiers(litVal))
-                    .default(HomomorphicMemberModifiers(false, false));
-                  valTy = evalValueForKey(
-                    TType::single(
-                      TPrimValue::single(TNum(), litVal, boundName.pos),
-                    ),
-                  );
-                  field = TField::create{
-                    pos => boundName.pos,
-                    name => litVal,
-                    isOptional => resolveOptional(srcMod.isOptional),
-                    isReadonly => resolveReadonly(srcMod.isReadonly),
-                    type => valTy,
-                    access => FAPublic(),
+                  if (hasSymbol) {
+                    srcIdxRo = homomorphicMods
+                      .map(m -> m.symbolIndexReadonly)
+                      .default(false);
+                    valTy = evalValueForKey(
+                      TType::single(TPrimValue::symbol(boundName.pos)),
+                    );
+                    indexes.push(
+                      (
+                        IndexKeyKinds::create{
+                          hasString => false,
+                          hasNumber => false,
+                          hasSymbol => true,
+                        }.fromSome(),
+                        TField::create{
+                          pos => boundName.pos,
+                          name => boundName.value,
+                          isOptional => true,
+                          isReadonly => resolveReadonly(srcIdxRo),
+                          type => valTy,
+                          access => FAPublic(),
+                          mayBeOmittedByCopy => true,
+                        },
+                      ),
+                    )
                   };
-                  fieldsMap![field.name] = field
-                };
-                for (uniqueId in symbolLiterals) {
-                  srcMod = homomorphicMods
-                    .map(m -> m.symbolModifiers(uniqueId))
-                    .default(HomomorphicMemberModifiers(false, false));
-                  valTy = evalValueForKey(
-                    TType::single(
-                      TPrimValue::single(TSymbol(), uniqueId, boundName.pos),
-                    ),
-                  );
-                  field = TField::create{
-                    pos => boundName.pos,
-                    name => uniqueId,
-                    isOptional => resolveOptional(srcMod.isOptional),
-                    isReadonly => resolveReadonly(srcMod.isReadonly),
-                    type => valTy,
-                    access => FAPublic(),
+                  emittedNamed = mutable Set<String>[];
+                  for (litVal in stringLiterals) {
+                    if (emittedNamed.contains(litVal)) continue;
+                    emittedNamed.insert(litVal);
+                    srcMod = homomorphicMods
+                      .map(m -> m.namedModifiers(litVal))
+                      .default(HomomorphicMemberModifiers(false, false));
+                    valTy = evalValueForKey(
+                      TType::single(TPrimString::single(litVal, boundName.pos)),
+                    );
+                    field = TField::create{
+                      pos => boundName.pos,
+                      name => litVal,
+                      isOptional => resolveOptional(srcMod.isOptional),
+                      isReadonly => resolveReadonly(srcMod.isReadonly),
+                      type => valTy,
+                      access => FAPublic(),
+                    };
+                    fieldsMap![field.name] = field
                   };
-                  symbolFields![field.name] = field
+                  for (litVal in numberLiterals) {
+                    if (emittedNamed.contains(litVal)) continue;
+                    emittedNamed.insert(litVal);
+                    srcMod = homomorphicMods
+                      .map(m -> m.namedModifiers(litVal))
+                      .default(HomomorphicMemberModifiers(false, false));
+                    valTy = evalValueForKey(
+                      TType::single(
+                        TPrimValue::single(TNum(), litVal, boundName.pos),
+                      ),
+                    );
+                    field = TField::create{
+                      pos => boundName.pos,
+                      name => litVal,
+                      isOptional => resolveOptional(srcMod.isOptional),
+                      isReadonly => resolveReadonly(srcMod.isReadonly),
+                      type => valTy,
+                      access => FAPublic(),
+                    };
+                    fieldsMap![field.name] = field
+                  };
+                  for (uniqueId in symbolLiterals) {
+                    srcMod = homomorphicMods
+                      .map(m -> m.symbolModifiers(uniqueId))
+                      .default(HomomorphicMemberModifiers(false, false));
+                    valTy = evalValueForKey(
+                      TType::single(
+                        TPrimValue::single(TSymbol(), uniqueId, boundName.pos),
+                      ),
+                    );
+                    field = TField::create{
+                      pos => boundName.pos,
+                      name => uniqueId,
+                      isOptional => resolveOptional(srcMod.isOptional),
+                      isReadonly => resolveReadonly(srcMod.isReadonly),
+                      type => valTy,
+                      access => FAPublic(),
+                    };
+                    symbolFields![field.name] = field
+                  }
                 }
               }
             }
@@ -5042,13 +5803,9 @@ base class TEnv{
     | None() -> return None()
     };
     if (asOpt.isSome()) {
-      tcenvb.error(
-        Array[
-          (fd.pos, "Mapped type 'as' clauses are not yet supported by SKJS"),
-        ],
-        SKJSCode(9028),
-      );
-      return Some(TType::bottom(pos))
+      // In TypeScript, a mapped type with an `as` key-remapping clause does
+      // not preserve tuple/array structure — it always produces an object type.
+      return None()
     };
     fieldTy = fd.type match {
     | None() ->
