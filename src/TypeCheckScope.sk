@@ -15,7 +15,9 @@ module SKJS;
 // compatible bounds; a concrete contract is never replaced by a later flow type.
 // `isMutable` is false for a `const` binding and true for `let`, `var`, a
 // parameter, or a catch clause's variable; `this` is also not mutable, since
-// it cannot be reassigned.
+// it cannot be reassigned. `isLiteralConst` is true when a `const` binding was
+// directly initialized to a literal expression (used to recognize hoisted
+// discriminant constants in SKJS2074).
 // Why a binding's flow narrowing was discarded: points diagnostics at the call
 // or property write that may have mutated the binding or its fields.
 base class NarrowingInvalidation uses Equality {
@@ -44,6 +46,7 @@ value class LocalRef(
   isMutable: Bool,
   hasFieldRefinement: Bool = false,
   invalidation: ?NarrowingInvalidation = None(),
+  isLiteralConst: Bool = false,
 ) {
   // Only a binding carrying transient field facts needs contract projection.
   fun stableContentsType(
@@ -359,6 +362,7 @@ mutable class Scope{
     isInitialized: Bool,
     isMutable: Bool,
     pendingBindings: SortedSet<PosRange> = SortedSet[],
+    isLiteralConst: Bool = false,
   ): void {
     this.maybeGetLocal(name) match {
     | None() -> void
@@ -389,6 +393,9 @@ mutable class Scope{
       hasDeclaredContract,
       isInitialized,
       isMutable,
+      false,
+      None(),
+      isLiteralConst,
     )
   }
 
@@ -400,6 +407,7 @@ mutable class Scope{
     ty: TType,
     hasDeclaredContract: Bool = true,
     isInitialized: Bool = true,
+    isLiteralConst: Bool = false,
   ): void {
     ref = this.refs.get(name.value);
     this.!refs[name.value] = ref with {
@@ -407,6 +415,7 @@ mutable class Scope{
       declaredType => ty,
       isInitialized,
       hasDeclaredContract,
+      isLiteralConst,
     }
   }
 
@@ -468,6 +477,16 @@ mutable class Scope{
     this.maybeGetRef(name.value)
       .map(pair -> pair.i1.hasDeclaredContract)
       .default(false)
+  }
+
+  readonly fun isLiteralConst(name: Name): Bool {
+    this.maybeGetRef(name.value)
+      .map(pair -> pair.i1.isLiteralConst)
+      .default(false)
+  }
+
+  readonly fun declaredType(name: Name): ?TType {
+    this.maybeGetRef(name.value).map(pair -> pair.i1.declaredType)
   }
 
   // An annotated direct alias must promise stable contents, rather than
@@ -783,6 +802,7 @@ mutable class Scope{
       upRef.isMutable,
       upRef.hasFieldRefinement,
       nextInvalidation,
+      upRef.isLiteralConst,
     );
   }
 
@@ -864,6 +884,7 @@ mutable class Scope{
           nameRef.ref.invalidation,
           curRef.invalidation,
         ),
+        curRef.isLiteralConst,
       )
     }
   }
@@ -1023,6 +1044,7 @@ mutable class Scope{
         curRef.isMutable,
         curRef.hasFieldRefinement || edgeRef.hasFieldRefinement,
         static::mergeInvalidation(edgeRef.invalidation, curRef.invalidation),
+        curRef.isLiteralConst,
       )
     };
     // The edge speaks for every binding, not only the ones it mentions: one it
@@ -1046,6 +1068,7 @@ mutable class Scope{
             nameRef.ref.isMutable,
             nameRef.ref.hasFieldRefinement,
             nameRef.ref.invalidation,
+            nameRef.ref.isLiteralConst,
           )
         | _ -> void
         }
@@ -1075,6 +1098,7 @@ mutable class Scope{
           cur.isMutable,
           true, // The write log carries types without refinement provenance.
           cur.invalidation,
+          cur.isLiteralConst,
         )
       | None() -> void
       }
@@ -1117,6 +1141,7 @@ mutable class Scope{
           cur.isMutable,
           cur.hasFieldRefinement || nameRef.ref.hasFieldRefinement,
           static::mergeInvalidation(nameRef.ref.invalidation, cur.invalidation),
+          cur.isLiteralConst,
         ),
       )
     }
@@ -1215,6 +1240,7 @@ mutable class Scope{
         upRef.isMutable,
         hasFieldRefinement,
         invalidation,
+        upRef.isLiteralConst,
       )
     }
   }
@@ -1251,6 +1277,7 @@ mutable class Scope{
             nameRef.ref.invalidation,
             upRef.invalidation,
           ),
+          upRef.isLiteralConst,
         )
       | Both(nameRef1, nameRef2) ->
         // Value contracts belong to the binding. Copy provenance may have
@@ -1275,6 +1302,7 @@ mutable class Scope{
             nameRef1.ref.invalidation,
             nameRef2.ref.invalidation,
           ),
+          upRef.isLiteralConst,
         )
       }
     })
@@ -1302,6 +1330,7 @@ mutable class Scope{
         upRef.isMutable,
         upRef.hasFieldRefinement || nameRef.ref.hasFieldRefinement,
         static::mergeInvalidation(nameRef.ref.invalidation, upRef.invalidation),
+        upRef.isLiteralConst,
       )
     }
   }
