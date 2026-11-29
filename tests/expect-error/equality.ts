@@ -509,7 +509,9 @@ function freshNewInstance(f: FreshBox, b: FreshCtor): boolean {
   const r1 = f === new FreshBox();
   // @skjs-expect-warning This comparison is always false because a newly created object is never equal to any other value
   const r2 = b === new FreshCtor(1);
-  // @skjs-expect-warning This comparison is always true because a newly created object is never equal to any other value
+  // LHS `new FreshBox() !== f` stays silent: `new` on the LHS runs the
+  // constructor before `f` is read, so in general `new C() === x` can be true
+  // when `C`'s constructor publishes `this`.
   const r3 = new FreshBox() !== f;
   // @skjs-expect-warning This comparison is always false because a newly created object is never equal to any other value
   const r4 = new FreshBox() === new FreshBox();
@@ -598,21 +600,18 @@ class CallbackEscapingCtor {
   }
 }
 
-// Pinning pre-change behavior: LHS `new C(...)` currently warns "always false"
-// even when `C`'s constructor stores `this` into a location read by the RHS
-// (making `new EscapingCtor(box) === box.c` evaluate to `true` at runtime),
-// and a concrete subclass of an ambient class warns even though `super()` can
-// return an existing instance.
+// LHS `new C(...)` stays silent because evaluating the LHS runs `C`'s
+// constructor before the RHS is read, so `C` can publish `this` into a
+// location read by the RHS (making `new EscapingCtor(box) === box.c` evaluate
+// to `true` at runtime). A concrete subclass of an ambient class also stays
+// silent because `super()` can return an existing instance.
 function freshNewOnLhsCanEscape(box: { c: EscapingCtor | null }): boolean {
-  // @skjs-expect-warning This comparison is always false because a newly created object is never equal to any other value
   const a = new EscapingCtor(box) === box.c;
-  // @skjs-expect-warning This comparison is always true because a newly created object is never equal to any other value
   const b = new EscapingCtor(box) !== box.c;
   let saved: CallbackEscapingCtor | null = null;
   const reg = (self: CallbackEscapingCtor): void => {
     saved = self;
   };
-  // @skjs-expect-warning This comparison is always false because a newly created object is never equal to any other value
   const c = new CallbackEscapingCtor(reg) === saved;
   return a && b && c;
 }
@@ -627,7 +626,6 @@ function freshNewOnRhsEvaluatesLhsFirst(box: {
 }
 
 function freshNewSubclassOfAmbient(subAmb: ConcreteSubOfAmbient): boolean {
-  // @skjs-expect-warning This comparison is always false because a newly created object is never equal to any other value
   return subAmb === new ConcreteSubOfAmbient();
 }
 
