@@ -577,6 +577,60 @@ declare class AmbientFreshBox {
   constructor();
 }
 
+class ConcreteSubOfAmbient extends AmbientFreshBox {
+  y: number = 2;
+  constructor() {
+    super();
+  }
+}
+
+class EscapingCtor {
+  x: number = 1;
+  constructor(box: { c: EscapingCtor | null }) {
+    box.c = this;
+  }
+}
+
+class CallbackEscapingCtor {
+  x: number = 1;
+  constructor(register: (self: CallbackEscapingCtor) => void) {
+    register(this);
+  }
+}
+
+// Pinning pre-change behavior: LHS `new C(...)` currently warns "always false"
+// even when `C`'s constructor stores `this` into a location read by the RHS
+// (making `new EscapingCtor(box) === box.c` evaluate to `true` at runtime),
+// and a concrete subclass of an ambient class warns even though `super()` can
+// return an existing instance.
+function freshNewOnLhsCanEscape(box: { c: EscapingCtor | null }): boolean {
+  // @skjs-expect-warning This comparison is always false because a newly created object is never equal to any other value
+  const a = new EscapingCtor(box) === box.c;
+  // @skjs-expect-warning This comparison is always true because a newly created object is never equal to any other value
+  const b = new EscapingCtor(box) !== box.c;
+  let saved: CallbackEscapingCtor | null = null;
+  const reg = (self: CallbackEscapingCtor): void => {
+    saved = self;
+  };
+  // @skjs-expect-warning This comparison is always false because a newly created object is never equal to any other value
+  const c = new CallbackEscapingCtor(reg) === saved;
+  return a && b && c;
+}
+
+function freshNewOnRhsEvaluatesLhsFirst(box: {
+  c: EscapingCtor | null;
+}): boolean {
+  // Evaluating the LHS (`box.c`) completes before `new EscapingCtor(box)`
+  // allocates the new instance, so the old `box.c` cannot equal the new `this`.
+  // @skjs-expect-warning This comparison is always false because a newly created object is never equal to any other value
+  return box.c === new EscapingCtor(box);
+}
+
+function freshNewSubclassOfAmbient(subAmb: ConcreteSubOfAmbient): boolean {
+  // @skjs-expect-warning This comparison is always false because a newly created object is never equal to any other value
+  return subAmb === new ConcreteSubOfAmbient();
+}
+
 function notFreshNoWarning(
   x: { a: number },
   y: { a: number },
