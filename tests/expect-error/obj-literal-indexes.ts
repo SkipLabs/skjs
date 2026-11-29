@@ -188,6 +188,149 @@ function testAliasMutableSymbolOptionalThenIndex(): void {
 }
 
 // ============================================================================
+// Complementary pins for per-key / never-index local-object view soundness
+// (#678): index-then-optional, optional-then-never-index, named-named same-key
+// conflicts/widenings/upgrades, symbol-key analogs, and sound compatible views.
+// ============================================================================
+
+// `b` views `t` at a mutable number index; `c` then grants a conflicting
+// mutable string optional on `a` (writing "boom" through `c` corrupts `b["a"]`).
+function testAliasIndexThenConflictingOptional(): void {
+  const t = {};
+  const b: { [k: string]: number } = t;
+  // TODO(#678): still accepted — needs per-key check against prior index view.
+  const c: { a?: string } = t;
+}
+
+// `b` views `t` at a mutable number index; `c` widens `a` to `number | string`.
+function testAliasIndexThenWidenedOptional(): void {
+  const t = {};
+  const b: { [k: string]: number } = t;
+  // TODO(#678): still accepted — needs per-key check against prior index view.
+  const c: { a?: number | string } = t;
+}
+
+// `b` views `t` at a mutable number index; compatible same-type mutable or
+// wider readonly optional views on `a` are sound and stay accepted.
+function testAliasIndexThenCompatibleOptionals(): void {
+  const t = {};
+  const b: { [k: string]: number } = t;
+  const c: { a?: number } = t;
+  const d: { readonly a?: number | string } = t;
+}
+
+// `b` views `t` at a readonly number index; a mutable optional on `a` upgrades
+// readonly to mutable and must be rejected.
+function testAliasReadonlyIndexThenMutableOptional(): void {
+  const t = {};
+  const b: { readonly [k: string]: number } = t;
+  // TODO(#678): still accepted — needs per-key check against prior readonly index view.
+  const c: { a?: number } = t;
+}
+
+// `b` views `t` at a never index; a readonly optional on `a` only reads
+// absent keys (undefined), which is sound and stays accepted.
+function testAliasNeverIndexThenReadonlyOptional(): void {
+  const t = {};
+  const b: { [k: string]: never } = t;
+  const c: { readonly a?: number } = t;
+}
+
+// `f` grants a mutable `a?: number`; viewing `t` at a never index afterwards
+// claims all keys are absent even though `f.a = 1` can populate `a` — unsound.
+function testAliasMutableOptionalThenNeverIndex(): void {
+  const t = {};
+  const f: { a?: number } = t;
+  // TODO(#678): still accepted — annotHasIndex skips never indexes.
+  const g: { [k: string]: never } = t;
+}
+
+// `b` views `t` at a never index; a subsequent readonly index view is sound
+// (`never <: number`), whereas a mutable index view must be rejected.
+function testAliasNeverIndexThenReadonlyIndex(): void {
+  const t = {};
+  const b: { [k: string]: never } = t;
+  // TODO(#678): currently over-rejected because never-index was not recorded on LOUsed.
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  // @skjs-expect-error-line2 But this object has already been used here
+  const c: { readonly [k: string]: number } = t;
+}
+
+function testAliasNeverIndexThenMutableIndex(): void {
+  const t = {};
+  const b: { [k: string]: never } = t;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  // @skjs-expect-error-line2 But this object has already been used here
+  const d: { [k: string]: number } = t;
+}
+
+// Named-named same-key conflicting mutable optionals: `f` writes `number`,
+// `g` reads `string | undefined` — unsound.
+function testAliasSameKeyConflictingOptionals(): void {
+  const t = {};
+  const f: { a?: number } = t;
+  // TODO(#678): still accepted — named-named same-key conflict needs per-key recording.
+  const g: { a?: string } = t;
+}
+
+// Named-named readonly optional followed by mutable optional on the same key:
+// upgrading readonly to mutable on a previously-established readonly contract
+// lets `g.a = 1` violate a narrower readonly view (or a readonly-only view).
+function testAliasReadonlyOptionalThenMutableOptionalSameKey(): void {
+  const t = {};
+  const f: { readonly a?: number } = t;
+  // TODO(#678): still accepted — readonly->mutable same-key upgrade needs per-key recording.
+  const g: { a?: number } = t;
+}
+
+// Named-named compatible same-key optional views: identical repeat, mutable to
+// readonly, and covariant readonly widening are sound and stay accepted.
+function testAliasCompatibleSameKeyOptionals(): void {
+  const t = {};
+  const f: { a?: number } = t;
+  const g: { a?: number } = t;
+  const h: { readonly a?: number | string } = t;
+}
+
+// Accumulated disjoint named views: `f` claims `a`, `g` claims `b`, then a
+// third view conflicting on `b` (not just the first view `a`) must be caught,
+// while a compatible view of both `a` and `b` stays accepted.
+function testAliasAccumulatedDisjointOptionals(): void {
+  const t = {};
+  const f: { a?: number } = t;
+  const g: { b?: string } = t;
+  const ok: { a?: number; b?: string } = t;
+  // TODO(#678): still accepted — accumulated per-key recording must remember `g`'s `b`.
+  const bad: { b?: number } = t;
+}
+
+// Symbol-key analogs: never symbol index then mutable symbol optional, and
+// named-named same-symbol widening.
+function testAliasNeverSymbolIndexThenMutableSymbolOptional(): void {
+  const t = {};
+  const b: { [s: symbol]: never } = t;
+  // TODO(#678): still accepted — needs per-key check against prior symbol never-index.
+  const c: { [sk]?: number } = t;
+}
+
+function testAliasSameSymbolWidening(): void {
+  const t = {};
+  const f: { [sk]?: number } = t;
+  // TODO(#678): still accepted — named-named same-symbol widening needs per-key recording.
+  const g: { [sk]?: number | string } = t;
+}
+
+// Nullable-union index view: `a` views `t` through `{ [k: string]: number } | null`,
+// then `b` widens the index inside a union to `{ [k: string]: number | string } | null`.
+// Narrowing `b !== null` and writing a string corrupts `a["x"]`.
+function testAliasUnionIndexWidening(): void {
+  const t = {};
+  const a: { [k: string]: number } | null = t;
+  // TODO(#678): still accepted — annotHasIndex returned false on union with null.
+  const b: { [k: string]: number | string } | null = t;
+}
+
+// ============================================================================
 // Probes beyond the optional-field matrix: fresh-literal / local-object index
 // views the second-view gate must preserve or knowingly change.
 // ============================================================================
