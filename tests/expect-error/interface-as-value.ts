@@ -68,9 +68,6 @@ interface Unann {
 declare const Unann = 3;
 
 declare class UsesTypeofUnann {
-  // FIXME: tsc accepts (Unann has a value binding); SKJS does not resolve an
-  // unannotated const in this typeof position
-  // @skjs-expect-error Cannot find name 'Unann'
   f: typeof Unann;
 }
 
@@ -83,22 +80,16 @@ function readsUnannFieldExact(c: UsesTypeofUnann): 3 {
 }
 
 function readsUnannFieldWrong(c: UsesTypeofUnann): 4 {
-  // FIXME: once typeof Unann resolves to 3, returning c.f as 4 must be rejected
+  // @ts-expect-error Type of returned value is not assignable to the function's return type
   return c.f;
 }
 
-// FIXME: tsc accepts (type alias to typeof unannotated merged const)
-// @skjs-expect-error Cannot find name 'Unann'
 type UnannAlias = typeof Unann;
 
-// FIXME: tsc accepts (parameter annotated with typeof unannotated merged const)
-// @skjs-expect-error Cannot find name 'Unann'
 function paramTypeofUnann(x: typeof Unann): 3 {
   return x;
 }
 
-// FIXME: tsc accepts (value vs type namespace separation for merged unannotated const)
-// @skjs-expect-error Cannot find name 'Unann'
 function bothNamespacesUnann(i: Unann, v: typeof Unann): number {
   return i.a + v;
 }
@@ -107,19 +98,13 @@ function bothNamespacesUnann(i: Unann, v: typeof Unann): number {
 type MergedTypeUnann = { a: number };
 const MergedTypeUnann = "ok";
 
-// FIXME: tsc accepts (type alias to typeof merged type + unannotated const)
-// @skjs-expect-error Cannot find name 'MergedTypeUnann'
 type MergedTypeUnannAlias = typeof MergedTypeUnann;
 
 class UsesMergedTypeUnann {
   t: MergedTypeUnann = { a: 1 };
-  // FIXME: tsc accepts (class field annotated with typeof merged type + unannotated const)
-  // @skjs-expect-error Cannot find name 'MergedTypeUnann'
   v: typeof MergedTypeUnann = "ok";
 }
 
-// FIXME: tsc accepts (parameter annotated with typeof merged type + unannotated const)
-// @skjs-expect-error Cannot find name 'MergedTypeUnann'
 function paramMergedTypeUnann(x: typeof MergedTypeUnann): "ok" {
   return x;
 }
@@ -127,38 +112,41 @@ function paramMergedTypeUnann(x: typeof MergedTypeUnann): "ok" {
 // Standalone unannotated const with computed expression
 const UnannSum = 1 + 2;
 
-// FIXME: tsc accepts (typeof unannotated const initialized by non-literal expression)
-// @skjs-expect-error Cannot find name 'UnannSum'
 type UnannSumAlias = typeof UnannSum;
 
-// FIXME: tsc accepts
-// @skjs-expect-error Cannot find name 'UnannSum'
 function paramUnannSum(x: typeof UnannSum): number {
+  return x;
+}
+
+function paramUnannSumWrong(x: typeof UnannSum): string {
+  // @ts-expect-error Type of returned value is not assignable to the function's return type
   return x;
 }
 
 // Unannotated const referencing another unannotated const
 const UnannCopy = Unann;
 
-// FIXME: tsc accepts (typeof unannotated const initialized by another unannotated const)
-// @skjs-expect-error Cannot find name 'UnannCopy'
 type UnannCopyAlias = typeof UnannCopy;
 
+function paramUnannCopyWrong(x: typeof UnannCopy): 4 {
+  // @ts-expect-error Type of returned value is not assignable to the function's return type
+  return x;
+}
+
 // Circular unannotated consts must be rejected without looping
-// @skjs-expect-error The type of a top-level constant must be a primitive type, not an object
+// @ts-expect-error 'CircSelf' is referenced directly or indirectly in its own initializer
 const CircSelf = CircSelf;
-// @skjs-expect-error Cannot find name 'CircSelf'
 type CircSelfType = typeof CircSelf;
 
-// @skjs-expect-error The type of a top-level constant must be a primitive type, not an object
+// @ts-expect-error 'CircB' is referenced directly or indirectly in its own initializer
 const CircA = CircB;
-// @skjs-expect-error The type of a top-level constant must be a primitive type, not an object
+// @ts-expect-error 'CircA' is referenced directly or indirectly in its own initializer
 const CircB = CircA;
-// @skjs-expect-error Cannot find name 'CircA'
 type CircAType = typeof CircA;
 
+// @ts-expect-error 'CircCast' is referenced directly or indirectly in its own initializer
+// @skjs-expect-error This 'as' cast is unsound: the source type is not assignable to the target type
 const CircCast = 3 as typeof CircCast;
-// @skjs-expect-error Cannot find name 'CircCast'
 type CircCastType = typeof CircCast;
 
 // Unmerged interface in type alias typeof must still be rejected (TS2693)

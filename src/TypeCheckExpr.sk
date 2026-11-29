@@ -3409,17 +3409,44 @@ extension class TypeChecker {
                   | None() -> this.newTVar(tcenv, pos, FromUntypedVar(pos))
                   }
                 } else {
-                  value.flatMap(e ->
-                    (e.value match {
+                  value match {
+                  | None() -> this.newTVar(tcenv, pos, FromUntypedVar(pos))
+                  | Some(init) ->
+                    ((init.value match {
                     | AsConst(sub) -> this.maybeAsConstType(tcenv, sub)
                     | _ -> None()
                     }) match {
                     | some @ Some _ -> some
-                    | None() -> this.asConstExpr(tcenv, e)
+                    | None() -> this.asConstExpr(tcenv, init)
+                    }) match {
+                    | Some(ty) -> ty
+                    | None() ->
+                      if (this.typeofValues.contains(local.value)) {
+                        tcenv.error(
+                          Array[
+                            (
+                              local.pos,
+                              `'${
+                                local.value
+                              }' is referenced directly or indirectly in its own initializer`,
+                            ),
+                          ],
+                          TSCode(7022),
+                        );
+                        TType::bottom(local.pos)
+                      } else {
+                        nextTc = this with {
+                          typeofValues => this.typeofValues.set(local.value),
+                        };
+                        nextTc.unannotatedVarType(
+                          tcenv,
+                          kind,
+                          local,
+                          name,
+                          init,
+                        )
+                      }
                     }
-                  ) match {
-                  | None() -> this.newTVar(tcenv, pos, FromUntypedVar(pos))
-                  | Some(ty) -> ty
                   }
                 }
               | Some(ty) ->
