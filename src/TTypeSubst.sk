@@ -1061,12 +1061,108 @@ mutable class Subst private {
     oldVersion
   }
 
+  // Seal a synthetic index on an object literal escaping through a generic
+  // type parameter (#678):
+  //   - If its get/set TVars were NOT newly bound during `tvar`'s constraint
+  //     check (either still unbound, or already bound earlier by a prior view
+  //     of a local object such as `{ a?: number; [k: string]: string }`),
+  //     strip the synthetic index so the escaped object becomes a plain open
+  //     named object (no implicit index capability, no residual-optional
+  //     aliasing loophole).
+  //   - If its get/set TVars were freshly bound during `tvar`'s constraint
+  //     check (e.g., `T extends JsonRec` unifying a fresh literal's synthetic
+  //     index with `JsonRec`), materialize it as a real index with its bound
+  //     get/set types (defaulting any still-unbound setter to `bottom` so a
+  //     readonly index stays readonly).
+  readonly fun sealEscapedSyntheticIndex(
+    idx: TField,
+    boundBeforeConstraint: ?SortedMap<TVarID, SubstValue>,
+  ): ?TField {
+    if (!idx.isSynthetic()) return Some(idx);
+    getVar = idx.get.getSingleVar();
+    setVar = idx.set.getSingleVar();
+    boundNow = (tvOpt: ?TVar, fallbackTy: TType) ->
+      tvOpt match {
+      | Some(tv) -> this.values.maybeGet(tv.identity())
+      | None() -> Some(SVClosed(fallbackTy))
+      };
+    newlyBound = (tvOpt: ?TVar) ->
+      (boundBeforeConstraint, tvOpt) match {
+      | (Some(before), Some(tv)) ->
+        !before.containsKey(tv.identity()) &&
+          this.values.containsKey(tv.identity())
+      | _ -> false
+      };
+    if (!newlyBound(getVar) && !newlyBound(setVar)) {
+      return None()
+    };
+    unwrap = (bound: ?SubstValue, fallback: TType) ->
+      bound match {
+      | Some(SVOpen(ty))
+      | Some(SVClosed(ty)) ->
+        ty
+      | None() -> fallback
+      };
+    sealedGet = unwrap(boundNow(getVar, idx.get), TType::top(idx.pos));
+    sealedSet = unwrap(boundNow(setVar, idx.set), TType::bottom(idx.pos));
+    Some(
+      idx with {
+        name => FieldNameString("k"),
+        get => sealedGet,
+        set => sealedSet,
+      },
+    )
+  }
+
+  // Rewrite a non-candidate (field/element commitment) TVar's current binding
+  // to seal/strip synthetic indexes from nested object literals when the
+  // enclosing literal escapes through an inference candidate.
+  mutable fun stripSyntheticInBinding(
+    tenv: TEnv,
+    tvar: TVar,
+    stripper: mutable StripSyntheticIndexes,
+  ): void {
+    this.values.maybeGet(tvar.identity()) match {
+    | Some(SVOpen(innerTy)) ->
+      stripped = stripper.type((this, tenv), innerTy);
+      if (stripped != innerTy) {
+        _ = this.bumpVersion();
+        this.!values[tvar.identity()] = SVOpen(stripped)
+      }
+    | Some(SVClosed(innerTy)) ->
+      stripped = stripper.type((this, tenv), innerTy);
+      if (stripped != innerTy) {
+        _ = this.bumpVersion();
+        this.!values[tvar.identity()] = SVClosed(stripped)
+      }
+    | None() -> void
+    }
+  }
+
   mutable fun grow(
     tenv: TEnv,
     tvar: TVar,
     ty: TType,
     variance: Variance,
+    boundBeforeConstraint: ?SortedMap<TVarID, SubstValue> = None(),
   ): void {
+    // An object literal escaping through a generic type parameter (call or
+    // class instantiation) must not retain its implicit synthetic index:
+    // the call result is no longer a fresh single-view literal or tracked
+    // local, so keeping the synthetic index would allow subsequent mutable
+    // index views (or conflicting aliases) on the escaped value (#678).
+    // When `tvar`'s constraint check freshly bound a synthetic index (e.g.
+    // `T extends JsonRec`), materialize it as a real index; all other
+    // synthetic indexes (unbound, or bound earlier on a local) are stripped.
+    !ty = this.origins.maybeGet(tvar.identity()) match {
+    | Some(FromGenericCall _)
+    | Some(FromGenericInst _) ->
+      (mutable StripSyntheticIndexes(boundBeforeConstraint)).type(
+        (this, tenv),
+        ty,
+      )
+    | _ -> ty
+    };
     newTy = this.readBinding(tvar) match {
     | None() -> ty
     | Some(SVClosed(_)) -> return void

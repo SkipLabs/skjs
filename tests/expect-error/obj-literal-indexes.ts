@@ -542,11 +542,13 @@ function testFreshLiteralToExplicitJsonGeneric(): void {
   const r = processJsonRec<{ name: string }>({ name: "test" });
 }
 
-// A fresh literal escaping through a generic keeps main's implicit index, so a
-// later index view of the result is still accepted. NOT caught by the
-// second-view gate: `r` is a call result, not a tracked local object, so the
-// gate never fires; catching it needs a separate escape-seal at the inference
-// grow site.
+// An object literal (fresh, local variable, nested, or inside an array/tuple)
+// escaping through a generic type parameter (`FromGenericCall` /
+// `FromGenericInst`) has its synthetic index stripped at the inference grow
+// site (or materialized as a real index when freshly bound by the generic's
+// own constraint, as in `processJsonRec<T extends JsonRec>`). Subsequent index
+// or omitted-optional views on the escaped result are rejected under ordinary
+// open-object subtyping.
 declare function idObj<T>(x: T): T;
 declare function idArr<T>(x: Array<T>): Array<T>;
 declare function dupObj<T>(x: T): [T, T];
@@ -561,20 +563,20 @@ class GenericBox<T> {
 
 function testEscapedInferredLiteralStaysClosed(): void {
   const r = idObj({ x: 1 });
-  // TODO(#678): still accepted — needs an escape-seal at the generic grow site.
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const v: { [k: string]: number } = r;
 }
 
 function testEscapedInferredLiteralReadonlyIndex(): void {
   const r = idObj({ x: 1 });
-  // TODO(#678): still accepted — needs an escape-seal at the generic grow site.
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const v: { readonly [k: string]: number } = r;
 }
 
 function testEscapedLocalObjectVarThroughGeneric(): void {
   const o = { x: 1 };
   const r = idObj(o);
-  // TODO(#678): still accepted — needs an escape-seal at the generic grow site.
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const v: { [k: string]: number } = r;
 }
 
@@ -582,7 +584,7 @@ function testEscapedLocalWithPriorResidualIndexThroughGeneric(): void {
   const o = {};
   const c: { a?: number; [k: string]: string } = o;
   const r = idObj(o);
-  // TODO(#678): still accepted — `c.a = 1` then `g["a"]` reads `1` as `string`.
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const g: { [k: string]: string } = r;
 }
 
@@ -590,13 +592,13 @@ function testEscapedLocalWithPriorResidualIndexThroughConstrainedGeneric(): void
   const o = { x: "a" };
   const c: { x: string; a?: number; [k: string]: string } = o;
   const r = idHasX(o);
-  // TODO(#678): still accepted — prior synthetic index survives constrained generic grow.
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const g: { [k: string]: string } = r;
 }
 
 function testEscapedNestedLiteralThroughGeneric(): void {
   const r = idObj({ inner: { x: 1 } });
-  // TODO(#678): still accepted — nested literal keeps its synthetic index across generic grow.
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const v: { [k: string]: number } = r.inner;
 }
 
@@ -604,33 +606,34 @@ function testEscapedArrayOfLiteralThroughGeneric(): void {
   const r = idArr([{ x: 1 }]);
   const first = r[0];
   if (first !== undefined) {
-    // TODO(#678): still accepted — array-element literal keeps its synthetic index across generic grow.
+    // @skjs-expect-error Type of value is not assignable to the variable's type annotation
     const v: { [k: string]: number } = first;
   }
 }
 
 function testEscapedTupleOfLiteralThroughGeneric(): void {
   const r = idObj([{ x: 1 }]);
-  // TODO(#678): still accepted — tuple-element literal keeps its synthetic index across generic grow.
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const v: { [k: string]: number } = r[0];
 }
 
 function testEscapedDupConflictingViews(): void {
   const pair = dupObj({ x: 1 });
-  // TODO(#678): still accepted — both aliases keep the synthetic index, allowing conflicting writes.
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const a: { x: number; y?: string } = pair[0];
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const b: { [k: string]: number } = pair[1];
 }
 
 function testEscapedLiteralThroughGenericClass(): void {
   const b = new GenericBox({ x: 1 });
-  // TODO(#678): still accepted — literal escaping through generic class keeps its synthetic index.
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const v: { [k: string]: number } = b.value;
 }
 
 function testEscapedConstrainedJsonIncompatibleOptional(): void {
   const r = processJsonRec({ name: "test", nested: { value: 42 } });
-  // TODO(#678): still accepted — bound synthetic index bypasses optional-field check.
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const a: { name: JsonRec; extra?: boolean } = r;
 }
 
