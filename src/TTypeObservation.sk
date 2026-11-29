@@ -455,7 +455,9 @@ mutable class TypeReadContext private {
 
   private mutable fun constrainRead(tv: TVar, value: TType): TType {
     for (constraint in tv.constraints) {
-      !value = this.intersection(value, constraint, false)
+      if (!this.isSubtype(value, constraint)) {
+        !value = this.intersection(value, constraint, false)
+      }
     };
     value
   }
