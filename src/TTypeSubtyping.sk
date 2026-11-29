@@ -2838,7 +2838,9 @@ extension class TFun {
       };
       !tsubst[tparam2.id] = tparam1;
     };
-    !f2 = (mutable RenameClauses()).fun_(tsubst, f2);
+    if (!tsubst.isEmpty()) {
+      !f2 = RenameClauses::create(tsubst).fun_(tsubst, f2);
+    };
     // `thisParam` is contravariant. A missing this on the subtype side is
     // `this: unknown` (the function ignores its receiver): sound to accept. A
     // missing this on the SUPERTYPE side is a free-call permit, so the
