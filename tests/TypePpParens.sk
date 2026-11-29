@@ -123,4 +123,124 @@ fun testInterOrderIndependentOfHash(): void {
   );
 }
 
+// TVar.constraints is a SortedSet<TType> ordered by TType::compare (XXHash).
+// Two type parameters with the same display name whose hashes straddle
+// `number` currently flip the printed constraint order on a TVar.
+@test
+fun testTVarConstraintsOrderIndependentOfHash(): void {
+  num = numberType();
+  below: ?SKJS.TType = None();
+  above: ?SKJS.TType = None();
+  for (i in Range(0, 100)) {
+    tp = tparamType("Cell#T", `skolem:${i}`);
+    if (below.isNone() && tp < num) !below = Some(tp);
+    if (above.isNone() && tp > num) !above = Some(tp);
+    if (below.isSome() && above.isSome()) break void;
+  };
+  tpBelow = below.fromSome();
+  tpAbove = above.fromSome();
+  pos = SKJS.PosRange::none;
+  context = SKStore.Context::mcreate{};
+  results = SKJS.TCResultsAcc::mcreate{errorHandling => SKJS.EHDefault()};
+  base = mutable SKJS.TCEnvLight{context, results};
+  subst = SKJS.Subst::createCheckingOwner(base);
+  tv1 = SKJS.TVar::create(subst, pos).setConstraint(num).setConstraint(tpBelow);
+  tv2 = SKJS.TVar::create(subst, pos).setConstraint(num).setConstraint(tpAbove);
+  rBelow = renderType(SKJS.TType::var(tv1));
+  rAbove = renderType(SKJS.TType::var(tv2));
+  // FIXME: TypePp::tvar iterates the hash-ordered SortedSet directly, so the
+  // two identically-named constraints currently print in opposite orders.
+  SKTest.expectEq(`'${tv1.identity()} extends Cell#T & number`, rBelow);
+  SKTest.expectEq(`'${tv2.identity()} extends number & Cell#T`, rAbove);
+}
+
+// TObject.branches is an ArraySet<TFields> ordered by derived TFields::compare,
+// which compares field TTypes by XXHash. Two single-field objects `{ a: T }`
+// and `{ b: number }` where `T`'s hash straddles `number` currently flip their
+// branch order in diagnostics.
+@test
+fun testObjectBranchesOrderIndependentOfHash(): void {
+  pos = SKJS.PosRange::none;
+  num = numberType();
+  below: ?SKJS.TType = None();
+  above: ?SKJS.TType = None();
+  for (i in Range(0, 100)) {
+    tp = tparamType("Cell#T", `skolem:${i}`);
+    if (below.isNone() && tp < num) !below = Some(tp);
+    if (above.isNone() && tp > num) !above = Some(tp);
+    if (below.isSome() && above.isSome()) break void;
+  };
+  tpBelow = below.fromSome();
+  tpAbove = above.fromSome();
+  mkBranch = ty ->
+    SKJS.TFields::create{
+      fields => mutable Map[
+        SKJS.FieldNameString("x") => SKJS.TField{
+          name => SKJS.FieldNameString("x"),
+          isOptional => false,
+          get => ty,
+          set => ty,
+          access => SKJS.FAPublic(),
+          mayBeOmittedByCopy => false,
+          pos,
+        },
+      ],
+    };
+  objBelow = SKJS.TType::single(
+    SKJS.TObject::createFromBranches(
+      mutable Vector[mkBranch(num), mkBranch(tpBelow)],
+      pos,
+    ),
+  );
+  objAbove = SKJS.TType::single(
+    SKJS.TObject::createFromBranches(
+      mutable Vector[mkBranch(num), mkBranch(tpAbove)],
+      pos,
+    ),
+  );
+  // FIXME: TypePp::stype iterates obj.getBranches() in hash-derived ArraySet
+  // order, so the two identically-named unions print in opposite orders.
+  SKTest.expectEq("{ x: Cell#T; } | { x: number; }", renderType(objBelow));
+  SKTest.expectEq("{ x: number; } | { x: Cell#T; }", renderType(objAbove));
+}
+
+// TInsts is an ArraySet<TInst> ordered by derived TInst::compare, which
+// compares TSInst.targs (Array<TType>) via TType::compare (XXHash). Two
+// instantiations `Box<Cell#T>` and `Box<number>` flip order depending on
+// whether `Cell#T` hashes below or above `number`.
+@test
+fun testInstsOrderIndependentOfHash(): void {
+  pos = SKJS.PosRange::none;
+  num = numberType();
+  below: ?SKJS.TType = None();
+  above: ?SKJS.TType = None();
+  for (i in Range(0, 100)) {
+    tp = tparamType("Cell#T", `skolem:${i}`);
+    if (below.isNone() && tp < num) !below = Some(tp);
+    if (above.isNone() && tp > num) !above = Some(tp);
+    if (below.isSome() && above.isSome()) break void;
+  };
+  tpBelow = below.fromSome();
+  tpAbove = above.fromSome();
+  boxOf = arg -> SKJS.TSInst(SKJS.Name(pos, "Box"), SKJS.TArgs(Array[arg]));
+  uBelow = SKJS.TType::unionStructuralN(
+    pos,
+    Array[
+      SKJS.TType::inst(boxOf(num).name, boxOf(num).targs),
+      SKJS.TType::inst(boxOf(tpBelow).name, boxOf(tpBelow).targs),
+    ],
+  );
+  uAbove = SKJS.TType::unionStructuralN(
+    pos,
+    Array[
+      SKJS.TType::inst(boxOf(num).name, boxOf(num).targs),
+      SKJS.TType::inst(boxOf(tpAbove).name, boxOf(tpAbove).targs),
+    ],
+  );
+  // FIXME: TypePp::insts iterates its ArraySet<TInst> directly, so the two
+  // identically-named unions print in opposite orders.
+  SKTest.expectEq("Box<Cell#T> | Box<number>", renderType(uBelow));
+  SKTest.expectEq("Box<number> | Box<Cell#T>", renderType(uAbove));
+}
+
 module end;
