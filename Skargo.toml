@@ -1,6 +1,6 @@
 [package]
 name = "skjs"
-version = "1.39.3"
+version = "1.39.4"
 
 [dependencies]
 std = { path = "../skip/skiplang/prelude" }
