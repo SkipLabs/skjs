@@ -56,12 +56,12 @@ function testSubtyping(): void {
 
 ///////////////////////////////////////////////////////////////////////////////
 // Tuple rest params
-// Tuples are already non-assignable to mutable Array, but index mutation
-// is not yet rejected (requires readonly tuple support).
+// Tuple rest parameters are converted to readonly tuples inside the body,
+// rejecting both index mutation and assignment to mutable Array/tuple types.
 ///////////////////////////////////////////////////////////////////////////////
 
-// FIXME: tuple rest should reject index mutation, but readonly tuples aren't supported yet
 function tupleMutation(...args: [string, number]): void {
+  // @skjs-expect-error Type is not assignable to the assignment target's type
   args[0] = "x";
 }
 
@@ -88,22 +88,18 @@ function genericRestMutation<T extends ReadonlyArray<number>>(
 
 type Numbers = number[];
 
-// FIXME: type alias rest should also be treated as readonly, but
-// arrayToReadonlyArray only matches literal Array<T>, not aliases.
-// Compare with acceptsRO/rejectsArray above which use `number[]` directly.
-
-// This works because nums stays as Array<number> (not converted to readonly),
-// and Array<number> is assignable to ReadonlyArray<number>.
 function aliasRest(...nums: Numbers): ReadonlyArray<number> {
-  // FIXME: This mutation should be rejected but isn't,
-  // because nums is still mutable Array<number>.
+  // @skjs-expect-error This index key is not assignable to the index signature: expected 'number', got 'string'
   nums.push(42);
   return nums;
 }
 
-// FIXME: This should error (like rejectsArray above) but doesn't,
-// because the type alias prevents the Array→ReadonlyArray conversion.
+function aliasRestRead(...nums: Numbers): ReadonlyArray<number> {
+  return nums;
+}
+
 function aliasRestRejectsArray(...nums: Numbers): void {
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const arr: Array<number> = nums;
 }
 
@@ -199,7 +195,7 @@ function fullReadonlyWithSink<T extends readonly string[]>(
 
 ///////////////////////////////////////////////////////////////////////////////
 // Additional tuple, alias, union, intersection, arrow, method, and constructor
-// rest-parameter cases (pinned before the fix)
+// rest-parameter cases
 ///////////////////////////////////////////////////////////////////////////////
 
 type Pair = [string, number];
@@ -213,25 +209,26 @@ type TaggedNumbers = number[] & { readonly tag?: string };
 type TaggedPair = [string, number] & { readonly tag?: string };
 
 // Tuple rest: reads and readonly tuple assignment work; mutation & mutable
-// tuple escape are unsound (pinned as accepted before fix).
+// tuple escape are rejected.
 function tupleRestRead(...args: [string, number]): readonly [string, number] {
   const _s: string = args[0];
   const _n: number = args[1];
   return args;
 }
 
-// FIXME: mutable tuple escape should be rejected
 function tupleRestRejectsMutableTuple(...args: [string, number]): void {
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const mut: [string, number] = args;
 }
 
 // Tuple alias rest
-// FIXME: tuple alias rest should reject index mutation and mutable tuple escape
 function tupleAliasMutation(...args: Pair): void {
+  // @skjs-expect-error Type is not assignable to the assignment target's type
   args[0] = "y";
 }
 
 function tupleAliasEscape(...args: Pair): void {
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const mut: [string, number] = args;
 }
 
@@ -240,62 +237,63 @@ function tupleAliasRead(...args: Pair): readonly [string, number] {
 }
 
 // Nested alias rest (alias to alias)
-// FIXME: nested array alias rest should reject mutation and Array assignment
 function nestedAliasMutation(...nums: NestedNumbers): void {
+  // @skjs-expect-error This index key is not assignable to the index signature: expected 'number', got 'string'
   nums.push(1);
 }
 
 function nestedAliasEscape(...nums: NestedNumbers): void {
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const arr: number[] = nums;
 }
 
-// FIXME: nested tuple alias rest should reject index mutation
 function nestedTupleAliasMutation(...pair: NestedPair): void {
+  // @skjs-expect-error Type is not assignable to the assignment target's type
   pair[1] = 99;
 }
 
 // Generic type aliases
-// FIXME: generic array alias rest should reject mutation and Array assignment
 function genericAliasRest<T>(...items: GenericItems<T>): void {
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const arr: Array<T> = items;
 }
 
-// FIXME: generic tuple alias rest should reject mutable tuple escape
 function genericTupleAliasRest<A, B>(...pair: GenericPair<A, B>): void {
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const mut: [A, B] = pair;
 }
 
 // Union rest params containing mutable arrays / tuples
-// FIXME: union of mutable array and tuple should be readonly
 function unionArrayOrTupleMutation(...args: ArrayOrTuple): void {
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const mut: number[] | [string, number] = args;
 }
 
-// FIXME: union of mutable tuples should reject index mutation
 function unionTupleMutation(...args: TupleUnion): void {
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const mut: [string, number] | [boolean] = args;
 }
 
 // Intersection rest params containing mutable arrays / tuples
-// FIXME: intersection with mutable array should reject push
 function interArrayMutation(...args: TaggedNumbers): void {
+  // @skjs-expect-error This index key is not assignable to the index signature: expected 'number', got 'string'
   args.push(1);
 }
 
-// FIXME: intersection with mutable tuple should reject index mutation
 function interTupleMutation(...args: TaggedPair): void {
+  // @skjs-expect-error Type is not assignable to the assignment target's type
   args[0] = "z";
 }
 
 // Arrow functions
 function testArrowRestParams(): void {
-  // FIXME: arrow function tuple rest should reject index mutation
   const arrowTupleMutation = (...args: [string, number]): void => {
+    // @skjs-expect-error Type is not assignable to the assignment target's type
     args[0] = "x";
   };
 
-  // FIXME: arrow function alias rest should reject push
   const arrowAliasMutation = (...nums: Numbers): void => {
+    // @skjs-expect-error This index key is not assignable to the index signature: expected 'number', got 'string'
     nums.push(1);
   };
 
@@ -304,15 +302,15 @@ function testArrowRestParams(): void {
 }
 
 // Generic rest parameter with mutable tuple or nested alias constraint
-// FIXME: mutable tuple constraint on generic rest param should be rejected
 function genericMutableTupleConstraint<T extends [string, number]>(
+  // @skjs-expect-error A rest parameter's constraint must use ReadonlyArray (or 'readonly T[]'), since rest parameters are readonly
   ...args: T
 ): void {
   args[0] = "x";
 }
 
-// FIXME: nested mutable alias constraint on generic rest param should be rejected
 function genericNestedAliasConstraint<T extends NestedNumbers>(
+  // @skjs-expect-error A rest parameter's constraint must use ReadonlyArray (or 'readonly T[]'), since rest parameters are readonly
   ...args: T
 ): void {
   args.push(1);
@@ -320,18 +318,18 @@ function genericNestedAliasConstraint<T extends NestedNumbers>(
 
 // Class methods and constructors
 class RestParamClass {
-  // FIXME: constructor tuple rest should reject index mutation
   constructor(...args: [string, number]) {
+    // @skjs-expect-error Type is not assignable to the assignment target's type
     args[0] = "x";
   }
 
-  // FIXME: method tuple rest should reject index mutation
   methodTuple(...args: [string, number]): void {
+    // @skjs-expect-error Type is not assignable to the assignment target's type
     args[1] = 2;
   }
 
-  // FIXME: method alias rest should reject push
   methodAlias(...nums: Numbers): void {
+    // @skjs-expect-error This index key is not assignable to the index signature: expected 'number', got 'string'
     nums.push(1);
   }
 }
@@ -349,9 +347,9 @@ function testTupleAndAliasCallers(): void {
 
   const arr: number[] = [1, 2];
   const roArr: readonly number[] = [1, 2];
-  const _r7 = aliasRest(1, 2);
-  const _r8 = aliasRest(...arr);
-  const _r9 = aliasRest(...roArr);
+  const _r7 = aliasRestRead(1, 2);
+  const _r8 = aliasRestRead(...arr);
+  const _r9 = aliasRestRead(...roArr);
 
   const _fn1: (...args: [string, number]) => readonly [string, number] =
     tupleRestRead;

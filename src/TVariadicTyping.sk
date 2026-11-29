@@ -337,9 +337,10 @@ class VariadicTyping() {
     }
   }
 
-  // Checks that a rest parameter's type variable constraint uses ReadonlyArray.
-  // Rest parameters are inherently readonly, so mutable Array constraints are
-  // unsound and must be rejected at the declaration site.
+  // Checks that a rest parameter's type variable constraint uses ReadonlyArray
+  // (or readonly tuples). Rest parameters are inherently readonly, so mutable
+  // Array / tuple constraints (including through aliases, unions, or
+  // intersections) are unsound and must be rejected at the declaration site.
   static fun checkRestParamReadonly(
     tcenvb: mutable TCEnvBase,
     tenv: TEnv,
@@ -353,30 +354,20 @@ class VariadicTyping() {
         .find(tp -> tp.name.value == tparamName.value)
         .each(tp -> {
           tp.constraint.each(cstr -> {
-            isDirectMutableArray = cstr.value match {
+            isDirectMutable = cstr.value match {
             | TAArray _ -> true
             | TAInst(Name(_, "Array"), _) -> true
+            | TATuple _ -> true
             | _ -> false
             };
             normalizedCstr = tenv.normalize(tcenvb, cstr);
-            resolvedCstr = normalizedCstr.insts.getUnique() match {
-            | Some(TSInst(name, cstrTArgs)) ->
-              tenv.materializeReadContext<TType>(
-                tcenvb,
-                name.pos,
-                context -> context.instantiate(name, cstrTArgs),
-                (scratch, readEnv) ->
-                  readEnv.instantiate(scratch, scratch, name, cstrTArgs)
-                ,
-              )
-            | _ -> normalizedCstr
-            };
-            isExpandedMutableArray = resolvedCstr.insts.getUnique() match {
-            | Some(TSInst(Name(_, "Array"), _)) -> true
-            | _ -> false
-            };
-            isMutableArray = isDirectMutableArray || isExpandedMutableArray;
-            if (isMutableArray) {
+            (_, hasMutableComponent) = TType::restParamToReadonlyWithSeen(
+              tcenvb,
+              tenv,
+              normalizedCstr,
+              SortedSet<TypeDefinitionIdentity>[],
+            );
+            if (isDirectMutable || hasMutableComponent) {
               tcenvb.error(
                 Array[
                   (

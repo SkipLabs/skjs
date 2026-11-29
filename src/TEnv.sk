@@ -3790,7 +3790,9 @@ base class TEnv{
             )
           | None() -> void
           };
-          !spreadParam = Some(TType::arrayToReadonlyArray(paramType));
+          !spreadParam = Some(
+            TType::restParamToReadonly(tcenvb, paramsEnv, paramType),
+          );
           VariadicTyping::checkRestParamReadonly(
             tcenvb,
             paramsEnv,

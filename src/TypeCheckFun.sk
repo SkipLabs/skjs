@@ -250,7 +250,7 @@ extension class TypeChecker {
   }
 
   // Compute the effective types of a function parameters by applying the
-  // isRest (arrayToReadonlyArray), optional (unionUndefined), and default
+  // isRest (restParamToReadonly), optional (unionUndefined), and default
   // (checkSubType) modifiers in order. Reports an error if the parameter
   // is both optional and has a default.
   // expectedParamTypes supplies a contextual type per positional parameter
@@ -349,7 +349,7 @@ extension class TypeChecker {
         }
       };
       param.isRest.each(_ ->
-        !paramType = TType::arrayToReadonlyArray(paramType)
+        !paramType = TType::restParamToReadonly(tcenv.subst, this, paramType)
       );
       if (i > 0 && !param.isOmittable() && params[i - 1].isOmittable()) {
         tcenv.error(
