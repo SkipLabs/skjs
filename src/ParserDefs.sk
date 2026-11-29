@@ -1024,9 +1024,9 @@ extension class Parser {
                   modifiers,
                 },
               );
-              // Give each synthesized `Expr` a distinct `syntheticId` so
-              // `Expr.pos` stays unique across the AST (issue #708) while
-              // still resolving to `pos` in diagnostics.
+              // Give each synthesized `Expr` a distinct `PosRange` via
+              // `SPSynthetic` so `Expr.pos` stays unique across the AST
+              // (issue #708) while still resolving to `pos` in diagnostics.
               eThis = Expr(pos.synthetic(1), Var(Name(pos, "this")));
               eName = Expr(pos.synthetic(2), Var(pName));
               eThisDotName = Expr(

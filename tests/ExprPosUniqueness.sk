@@ -10,8 +10,8 @@ mutable class ExprPosCollector{
   duplicates: mutable Vector<String> = mutable Vector[],
 } {
   mutable fun visitExpr(e: SKJS.Expr): void {
-    desc = `${e.pos.symbol}:${e.pos.relStart.value}-${e.pos.relEnd.value}#${
-      e.pos.syntheticId
+    desc = `${e.pos.symbol}:${e.pos.relStart.value}-${
+      e.pos.relEnd.value
     } (${inspect(e.value)})`;
     this.seen.maybeGet(e.pos) match {
     | Some(prev) ->

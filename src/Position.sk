@@ -23,13 +23,6 @@ value class PosRange private (
   fileName: FPath,
   relStart: Pos,
   relEnd: Pos,
-  // Disambiguator for AST nodes synthesized from the same source span (e.g.
-  // constructor parameter property desugaring). `0` for parsed source nodes;
-  // positive integers for distinct synthesized nodes. Ignored by
-  // `PositionResolver` so diagnostics still point at the exact source span,
-  // while `Hashable`/`Orderable`/`Equality` distinguish them so `Expr.pos`
-  // remains unique across an AST.
-  syntheticId: Int = 0,
 ) uses XXHashable, Hashable, Orderable {
   const none: this = PosRange(SPTopLevel(), FPath::nil, Pos::none, Pos::none);
 
@@ -42,10 +35,11 @@ value class PosRange private (
 
   // Derive a distinct `PosRange` pointing at the same source span for a
   // synthesized AST node. Callers must pass a strictly positive `id` unique
-  // among all nodes synthesized from `this`.
+  // among all nodes synthesized from `this`. Wraps `symbol` in `SPSynthetic`
+  // so normal `PosRange` values incur zero extra memory overhead.
   fun synthetic(id: Int): this {
     invariant(id > 0, "PosRange::synthetic requires a positive id");
-    this with {syntheticId => id}
+    this with {symbol => SPSynthetic(this.symbol.baseSymbol(), id)}
   }
 
   fun extend(end: PosRange): this {
@@ -69,14 +63,14 @@ value class PosRange private (
   }
 
   fun getStart(symbols: Map<SymbolicPos, Int>): Pos {
-    this.symbol match {
+    this.symbol.baseSymbol() match {
     | SPTopLevel() -> this.relStart
     | other -> Pos(symbols[other] + this.relStart.value)
     }
   }
 
   fun getEnd(symbols: Map<SymbolicPos, Int>): Pos {
-    this.symbol match {
+    this.symbol.baseSymbol() match {
     | SPTopLevel() -> this.relEnd
     | other -> Pos(symbols[other] + this.relEnd.value)
     }
