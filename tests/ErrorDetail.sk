@@ -509,7 +509,7 @@ fun testObjectUnionBranchDetailLevels(): void {
       "Type 'Named'",
       "is not assignable to type '{ readonly [k: string]: string; } | readonly string[]'",
       "Type '{ readonly a: string; }'",
-      "is not assignable to '{ readonly [k: string]: string; } | readonly string[]'",
+      "is not assignable to 'readonly string[] | { readonly [k: string]: string; }'",
       "Type '{ readonly a: string; }'",
       "is not assignable to type 'readonly string[]'",
       "Type '{ readonly a: string; }'",

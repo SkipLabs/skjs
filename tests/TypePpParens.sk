@@ -148,10 +148,8 @@ fun testTVarConstraintsOrderIndependentOfHash(): void {
   tv2 = SKJS.TVar::create(subst, pos).setConstraint(num).setConstraint(tpAbove);
   rBelow = renderType(SKJS.TType::var(tv1));
   rAbove = renderType(SKJS.TType::var(tv2));
-  // FIXME: TypePp::tvar iterates the hash-ordered SortedSet directly, so the
-  // two identically-named constraints currently print in opposite orders.
   SKTest.expectEq(`'${tv1.identity()} extends Cell#T & number`, rBelow);
-  SKTest.expectEq(`'${tv2.identity()} extends number & Cell#T`, rAbove);
+  SKTest.expectEq(`'${tv2.identity()} extends Cell#T & number`, rAbove);
 }
 
 // TObject.branches is an ArraySet<TFields> ordered by derived TFields::compare,
@@ -198,10 +196,8 @@ fun testObjectBranchesOrderIndependentOfHash(): void {
       pos,
     ),
   );
-  // FIXME: TypePp::stype iterates obj.getBranches() in hash-derived ArraySet
-  // order, so the two identically-named unions print in opposite orders.
   SKTest.expectEq("{ x: Cell#T; } | { x: number; }", renderType(objBelow));
-  SKTest.expectEq("{ x: number; } | { x: Cell#T; }", renderType(objAbove));
+  SKTest.expectEq("{ x: Cell#T; } | { x: number; }", renderType(objAbove));
 }
 
 // TInsts is an ArraySet<TInst> ordered by derived TInst::compare, which
@@ -237,10 +233,8 @@ fun testInstsOrderIndependentOfHash(): void {
       SKJS.TType::inst(boxOf(tpAbove).name, boxOf(tpAbove).targs),
     ],
   );
-  // FIXME: TypePp::insts iterates its ArraySet<TInst> directly, so the two
-  // identically-named unions print in opposite orders.
   SKTest.expectEq("Box<Cell#T> | Box<number>", renderType(uBelow));
-  SKTest.expectEq("Box<number> | Box<Cell#T>", renderType(uAbove));
+  SKTest.expectEq("Box<Cell#T> | Box<number>", renderType(uAbove));
 }
 
 module end;
