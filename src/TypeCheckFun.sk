@@ -60,7 +60,7 @@ extension class TypeChecker {
     sig.retType.i1 match {
     | None() -> !this.retType = None()
     | Some(rty) ->
-      (retType, assertPredOpt) = this.normalizeReturnType(
+      (retType, assertPredOpt, _) = this.normalizeReturnType(
         subst,
         rty,
         sig.params,
