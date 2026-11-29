@@ -503,6 +503,55 @@ mutable class TypeReadContext private {
     )
   }
 
+  // Checks that every concrete branch of `type` is an array-branded object
+  // (TS2370). Unresolved inference variables (`TVar`) are left symbolic rather
+  // than peeked, because they come from well-formed generic class/function
+  // instantiations (where the declaration site already checked the rigid
+  // `TParam`); peeking an open `TVar` would needlessly block inference.
+  // For an unexpanded `TInter` whose constituents include an array type (e.g.
+  // `T & readonly string[]` when `T` is an open `TVar`), we check whether at
+  // least one constituent is an array type before computing the full
+  // intersection (which would try to read the open `TVar`).
+  // For a preserved `TVar`, we require at least one of its constraints to be
+  // an array type.
+  mutable fun isRestParamArrayType(type: TType): Bool {
+    this.lifetime.checkActive();
+    type.expandGraph((inst, useSitePos) ->
+      inst match {
+      | TInter(tys) ->
+        hasArray = false;
+        for (t in tys) {
+          if (this.isRestParamArrayType(t)) {
+            !hasArray = true;
+            break void
+          }
+        };
+        if (hasArray) {
+          Some(TType::bottom(type.pos))
+        } else {
+          this.expandInstance(inst, None(), useSitePos)
+        }
+      | _ -> this.expandInstance(inst, None(), useSitePos)
+      }
+    ) match {
+    | None() -> false
+    | Some((insts, clauses)) ->
+      for (inst in insts) {
+        inst match {
+        | tv @ TVar _ ->
+          if (
+            tv.constraints.isEmpty() ||
+            !tv.constraints.any(cstr -> this.isRestParamArrayType(cstr))
+          ) {
+            return false
+          }
+        | _ -> return false
+        }
+      };
+      VariadicTyping::stypesAreAllArrays(Clauses::unionN(clauses).getSTypes())
+    }
+  }
+
   mutable fun removeConstant(type: TType, constant: TPrim): TType {
     TType::removeConstantFromExpanded(
       type.pos,

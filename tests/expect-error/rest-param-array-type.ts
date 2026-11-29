@@ -1,236 +1,247 @@
-// Pinning tests for TS2370: "A rest parameter must be of an array type."
+// Tests for TS2370: "A rest parameter must be of an array type."
 //
-// Currently SKJS silently accepts non-array rest parameter types (primitives,
-// objects, unknown, ArrayLike, Iterable, unconstrained/non-array-constrained
-// generics, unions with non-array branches, non-array intersections, and
-// non-array aliases) across function declarations, arrow functions, methods,
-// constructors, function/object/interface types, and ambient declarations.
-//
-// Each invalid case below pins the current (unsound) behavior and will be
-// flipped to expect TS2370 in the follow-up fix commit.
+// Rejects non-array rest parameter types (primitives, objects, unknown,
+// ArrayLike, Iterable, unconstrained/non-array-constrained generics, unions
+// with non-array branches, non-array intersections, and non-array aliases)
+// across function declarations, arrow functions, methods, constructors,
+// function/object/interface types, overloads, and ambient declarations, while
+// accepting all valid array, tuple, alias, union, intersection, and
+// array-constrained generic rest parameter forms.
 
 ///////////////////////////////////////////////////////////////////////////////
 // Invalid rest parameter types — primitives, literals, top/object/callable
 ///////////////////////////////////////////////////////////////////////////////
 
-// FIXME(TS2370): should reject non-array rest parameter
+// @ts-expect-error A rest parameter must be of an array type.
 function restNumber(..._x: number): void {}
 
-// FIXME(TS2370): should reject non-array rest parameter
+// @ts-expect-error A rest parameter must be of an array type.
 function restString(..._x: string): void {}
 
-// FIXME(TS2370): should reject non-array rest parameter
+// @ts-expect-error A rest parameter must be of an array type.
 function restBoolean(..._x: boolean): void {}
 
-// FIXME(TS2370): should reject non-array rest parameter
+// @ts-expect-error A rest parameter must be of an array type.
 function restNull(..._x: null): void {}
 
-// FIXME(TS2370): should reject non-array rest parameter
+// @ts-expect-error A rest parameter must be of an array type.
 function restUndefined(..._x: undefined): void {}
 
-// FIXME(TS2370): should reject non-array rest parameter
+// @ts-expect-error A rest parameter must be of an array type.
 function restVoid(..._x: void): void {}
 
-// FIXME(TS2370): should reject non-array rest parameter
+// @ts-expect-error A rest parameter must be of an array type.
 function restBigint(..._x: bigint): void {}
 
-// FIXME(TS2370): should reject non-array rest parameter
+// @ts-expect-error A rest parameter must be of an array type.
 function restSymbol(..._x: symbol): void {}
 
-// FIXME(TS2370): should reject non-array rest parameter
+// @ts-expect-error A rest parameter must be of an array type.
 function restNumLiteral(..._x: 42): void {}
 
-// FIXME(TS2370): should reject non-array rest parameter
+// @ts-expect-error A rest parameter must be of an array type.
 function restStrLiteral(..._x: "hi"): void {}
 
-// FIXME(TS2370): should reject non-array rest parameter
+// @ts-expect-error A rest parameter must be of an array type.
 function restUnknown(..._x: unknown): void {}
 
-// FIXME(TS2370): should reject non-array rest parameter
+// @ts-expect-error A rest parameter must be of an array type.
 function restObject(..._x: object): void {}
 
-// FIXME(TS2370): should reject non-array rest parameter
+// @ts-expect-error A rest parameter must be of an array type.
 function restRecord(..._x: { a: number }): void {}
 
-// FIXME(TS2370): should reject non-array rest parameter
+// @ts-expect-error A rest parameter must be of an array type.
 function restEmptyObj(..._x: {}): void {}
 
-// FIXME(TS2370): should reject non-array rest parameter
+// @ts-expect-error A rest parameter must be of an array type.
 function restFnType(..._x: () => void): void {}
 
-// FIXME(TS2370): should reject non-array rest parameter
+// @ts-expect-error A rest parameter must be of an array type.
 function restArrayLike(..._x: ArrayLike<number>): void {}
 
-// FIXME(TS2370): should reject non-array rest parameter
+// @ts-expect-error A rest parameter must be of an array type.
 function restIterable(..._x: Iterable<number>): void {}
 
-// FIXME(TS2370): should reject non-array rest parameter
+// @ts-expect-error A rest parameter must be of an array type.
 function restRecordIndex(..._x: Record<number, string>): void {}
 
 class PlainClass {
   x: number = 1;
 }
 
-// FIXME(TS2370): should reject non-array rest parameter
+// @ts-expect-error A rest parameter must be of an array type.
 function restPlainClass(..._x: PlainClass): void {}
 
 ///////////////////////////////////////////////////////////////////////////////
 // Invalid rest parameter types — generics, unions, intersections, aliases
 ///////////////////////////////////////////////////////////////////////////////
 
-// FIXME(TS2370): should reject unconstrained generic rest parameter
+// @ts-expect-error A rest parameter must be of an array type.
 function restUnconstrainedGeneric<T>(..._x: T): void {}
 
-// FIXME(TS2370): should reject non-array-constrained generic rest parameter
+// @ts-expect-error A rest parameter must be of an array type.
 function restObjectConstrainedGeneric<T extends object>(..._x: T): void {}
 
-// FIXME(TS2370): should reject ArrayLike-constrained generic rest parameter
 function restArrayLikeConstrainedGeneric<T extends ArrayLike<number>>(
+  // @ts-expect-error A rest parameter must be of an array type.
   ..._x: T
 ): void {}
 
-// FIXME(TS2370): should reject transitively non-array-constrained generic
 function restTransitiveNonArrayGeneric<A extends object, B extends A>(
+  // @ts-expect-error A rest parameter must be of an array type.
   ..._x: B
 ): void {}
 
-// FIXME(TS2370): should reject generic constrained to union with non-array arm
 function restMixedUnionConstrainedGeneric<T extends readonly string[] | number>(
+  // @ts-expect-error A rest parameter must be of an array type.
   ..._x: T
 ): void {}
 
-// FIXME(TS2370): should reject union containing a non-array arm
+// @ts-expect-error A rest parameter must be of an array type.
 function restUnionWithNumber(..._x: string[] | number): void {}
 
-// FIXME(TS2370): should reject union of tuple with undefined
+// @ts-expect-error A rest parameter must be of an array type.
 function restTupleUnionUndefined(..._x: [string] | undefined): void {}
 
-// FIXME(TS2370): should reject union of array with null
+// @ts-expect-error A rest parameter must be of an array type.
 function restArrayUnionNull(..._x: string[] | null): void {}
 
-// FIXME(TS2370): should reject union with unconstrained type parameter
 function restUnionWithUnconstrainedGeneric<T>(
+  // @ts-expect-error A rest parameter must be of an array type.
   ..._x: T | readonly string[]
 ): void {}
 
-// FIXME(TS2370): should reject intersection with no array constituent
+// @ts-expect-error A rest parameter must be of an array type.
 function restNonArrayIntersection(..._x: { a: number } & { b: string }): void {}
 
-// FIXME(TS2370): should reject generic intersected only with non-array
+// @ts-expect-error A rest parameter must be of an array type.
 function restGenericNonArrayIntersection<T>(..._x: T & { a: number }): void {}
 
 type NotAnArray = { a: number };
 type GenNotAnArray<T> = { x: T };
 type IdxNotAnArray = { readonly a: number }["a"];
 
-// FIXME(TS2370): should reject alias resolving to non-array
+// @ts-expect-error A rest parameter must be of an array type.
 function restNonArrayAlias(..._x: NotAnArray): void {}
 
-// FIXME(TS2370): should reject generic alias resolving to non-array
+// @ts-expect-error A rest parameter must be of an array type.
 function restGenNonArrayAlias(..._x: GenNotAnArray<string>): void {}
 
-// FIXME(TS2370): should reject indexed access resolving to non-array
+// @ts-expect-error A rest parameter must be of an array type.
 function restIdxNonArrayAlias(..._x: IdxNotAnArray): void {}
 
 ///////////////////////////////////////////////////////////////////////////////
 // Invalid rest parameter types across all syntactic contexts
 ///////////////////////////////////////////////////////////////////////////////
 
-// Arrow functions and object literal methods
-function arrowAndObjMethodContexts(): void {
-  // FIXME(TS2370): should reject non-array rest parameter in arrow function
-  const f1 = (..._x: string): void => {};
-  // FIXME(TS2370): should reject unconstrained generic rest in arrow function
-  const f2 = <T>(..._x: T): void => {};
+// Arrow functions and object literal methods (one error per definition)
+function arrowNonArrayContext(): void {
+  // @ts-expect-error A rest parameter must be of an array type.
+  const f = (..._x: string): void => {};
+  void f;
+}
+
+function arrowGenericContext(): void {
+  // @ts-expect-error A rest parameter must be of an array type.
+  const f = <T>(..._x: T): void => {};
+  void f;
+}
+
+function objMethodContext(): void {
   const obj = {
-    // FIXME(TS2370): should reject non-array rest in object literal method
+    // @ts-expect-error A rest parameter must be of an array type.
     m(..._x: boolean): void {},
   };
-  void f1;
-  void f2;
   void obj;
 }
 
 // Function parameter whose type is a function type with non-array rest
-// FIXME(TS2370): should reject non-array rest in function type annotation
+// @ts-expect-error A rest parameter must be of an array type.
 function takesBadFn(_fn: (...x: { a: number }) => void): void {}
 
 // Function type alias and generic function type alias
-// FIXME(TS2370): should reject non-array rest in function type alias
+// @ts-expect-error A rest parameter must be of an array type.
 type BadFnType = (...x: number) => void;
 
-// FIXME(TS2370): should reject unconstrained generic rest in function type alias
+// @ts-expect-error A rest parameter must be of an array type.
 type BadGenericFnType<T> = (...x: T) => void;
 
 type Box = { a: number };
 
 // Construct type, object type method/call/construct signatures
-// FIXME(TS2370): should reject non-array rest in construct type
+// @ts-expect-error A rest parameter must be of an array type.
 type BadNewType = new (...x: number) => Box;
 
-// FIXME(TS2370): should reject non-array rest in object type method
+// @ts-expect-error A rest parameter must be of an array type.
 type BadObjMethod = { m(...x: number): void };
 
-// FIXME(TS2370): should reject non-array rest in object type call signature
+// @ts-expect-error A rest parameter must be of an array type.
 type BadObjCall = { (...x: number): void };
 
-// FIXME(TS2370): should reject non-array rest in object type construct signature
+// @ts-expect-error A rest parameter must be of an array type.
 type BadObjNew = { new (...x: number): Box };
 
 // Interface method and construct signature
 interface BadIfaceMethod {
-  // FIXME(TS2370): should reject non-array rest in interface method
+  // @ts-expect-error A rest parameter must be of an array type.
   m(...x: string): void;
 }
 
 interface BadIfaceNew {
-  // FIXME(TS2370): should reject non-array rest in interface construct signature
+  // @ts-expect-error A rest parameter must be of an array type.
   new (...x: boolean): Box;
 }
 
-// Class constructor, instance method, static method, class-level generic, abstract method
+// Class constructor, instance method, static method, class-level generic
 class BadCtor {
-  // FIXME(TS2370): should reject non-array rest in class constructor
+  // @ts-expect-error A rest parameter must be of an array type.
   constructor(..._x: number) {}
 }
 
 class BadMethod {
-  // FIXME(TS2370): should reject non-array rest in class method
+  // @ts-expect-error A rest parameter must be of an array type.
   m(..._x: string): void {}
 }
 
 class BadStaticMethod {
-  // FIXME(TS2370): should reject non-array rest in static class method
+  // @ts-expect-error A rest parameter must be of an array type.
   static sm(..._x: boolean): void {}
 }
 
 class BadGenericClass<T> {
-  // FIXME(TS2370): should reject class type param without array constraint
+  // @ts-expect-error A rest parameter must be of an array type.
   m(..._x: T): void {}
 }
 
 // Function overload with non-array rest
-// FIXME(TS2370): should reject non-array rest in overload signature
+// @ts-expect-error A rest parameter must be of an array type.
+// @ts-expect-error Overload signature is not compatible with its implementation signature
 function badOverload(...x: number): void;
 function badOverload(...x: number[]): void;
 function badOverload(..._x: number[]): void {}
 
 // Ambient declarations
-// FIXME(TS2370): should reject non-array rest in declare function
+// @ts-expect-error A rest parameter must be of an array type.
 declare function badDeclareFn(...x: number): void;
 
 declare class BadDeclareClassMethod {
-  // FIXME(TS2370): should reject non-array rest in declare class method
+  // @ts-expect-error A rest parameter must be of an array type.
   m(...x: string): void;
 }
 
 declare class BadDeclareClassCtor {
-  // FIXME(TS2370): should reject non-array rest in declare class constructor
+  // @ts-expect-error A rest parameter must be of an array type.
   constructor(...x: number);
 }
 
-// FIXME(TS2370): should reject non-array rest in declare const function type
+// Ambient `declare const` annotations are normalized lazily on first use.
+// @ts-expect-error A rest parameter must be of an array type.
 declare const badDeclareConst: (...x: number) => void;
+function useBadDeclareConst(): void {
+  const _f = badDeclareConst;
+  void _f;
+}
 
 ///////////////////////////////////////////////////////////////////////////////
 // Valid rest parameter types — must continue to be accepted

@@ -85,7 +85,7 @@ function restTypeOptional(..._rest?: number[]): void {}
 // @skjs-expect-error A parameter cannot have both a question mark and an initializer
 function restTypeDefaultOptional(..._rest?: number[] = new Array()): void {}
 
-// TODO: wrong type
+// @ts-expect-error A rest parameter must be of an array type.
 function restNotArray(..._rest: number): void {}
 
 // @ts-expect-error A rest parameter must be last in a parameter list

@@ -3798,6 +3798,12 @@ base class TEnv{
             paramTypeAst,
             declaringTypeParams,
           );
+          VariadicTyping::checkRestParamArrayType(
+            tcenvb,
+            paramsEnv,
+            restPos,
+            paramType,
+          );
           if (i != params.size() - 1) {
             tcenvb.error(
               Array[
