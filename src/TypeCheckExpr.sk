@@ -1543,6 +1543,12 @@ extension class TypeChecker {
     field: TField,
     accessPos: PosRange,
   ): void {
+    displayName = () ->
+      if (field.name.value.startsWith("unique_symbol:")) {
+        `[${TypePp::displayUniqueSymbolId(field.name.value)}]`
+      } else {
+        TypePp::escapeName(field.name.value)
+      };
     field.access match {
     | FAPublic() -> void
     | FAPrivate(owner) ->
@@ -1559,9 +1565,7 @@ extension class TypeChecker {
           Array[
             (
               accessPos,
-              `Property '${TypePp::escapeName(
-                field.name.value,
-              )}' is private and only accessible within class '${owner}'`,
+              `Property '${displayName()}' is private and only accessible within class '${owner}'`,
             ),
             (field.pos, "Declared here"),
           ],
@@ -1573,9 +1577,7 @@ extension class TypeChecker {
         Array[
           (
             accessPos,
-            `Property '${TypePp::escapeName(
-              field.name.value,
-            )}' has incompatible private declarations across the union and is not accessible`,
+            `Property '${displayName()}' has incompatible private declarations across the union and is not accessible`,
           ),
           (field.pos, "Declared here"),
         ],
@@ -1586,9 +1588,7 @@ extension class TypeChecker {
         Array[
           (
             accessPos,
-            `Property '${TypePp::escapeName(
-              field.name.value,
-            )}' was confirmed present by \`in\` but its declaration is unknown — accessing it is unsafe (it could be private)`,
+            `Property '${displayName()}' was confirmed present by \`in\` but its declaration is unknown — accessing it is unsafe (it could be private)`,
           ),
           (inPos, "Presence checked here"),
         ],
@@ -1977,6 +1977,7 @@ extension class TypeChecker {
               // A general symbol may also name any declared symbol field.
               if (remainingIdxSType.primLiterals().isNone()) {
                 for (symFd in obj.namedFieldsForKeyKind(TSymbol())) {
+                  this.checkFieldAccess(tcenv, symFd, idxPos);
                   addResultCase(
                     TFields::resolveFieldType(
                       tcenv.subst,
@@ -2174,6 +2175,7 @@ extension class TypeChecker {
                 for (namedFd in obj.namedFieldsForKeyKind(
                   remainingIdxSType.asPrimValueKind(),
                 )) {
+                  this.checkFieldAccess(tcenv, namedFd, idxPos);
                   addResultCase(
                     TFields::resolveFieldType(
                       tcenv.subst,

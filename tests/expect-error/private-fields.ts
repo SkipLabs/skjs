@@ -235,22 +235,25 @@ class PrivateStringIndexSelf {
   }
 }
 
-// Pinning current behavior: non-literal string read/write currently bypasses
-// checkFieldAccess for reachable private fields on PrivateStringIndex.
+// Non-literal string read/write checks checkFieldAccess for reachable private
+// fields on PrivateStringIndex.
 function dynamicStringReadPrivate(
   c: PrivateStringIndex,
   k: string,
 ): number | undefined {
+  // @skjs-expect-error Property 'secret' is private and only accessible within class 'PrivateStringIndex'
   return c[k];
 }
 
 function dynamicStringWritePrivate(c: PrivateStringIndex, k: string): void {
+  // @skjs-expect-error Property 'secret' is private and only accessible within class 'PrivateStringIndex'
   c[k] = 999;
 }
 
 function forInReadPrivate(c: PrivateStringIndex): number {
   let acc = 0;
   for (const k in c) {
+    // @skjs-expect-error Property 'secret' is private and only accessible within class 'PrivateStringIndex'
     const v = c[k]!;
     acc += v;
   }
@@ -262,10 +265,14 @@ class PrivateStringIndexSub extends PrivateStringIndex {
     c: PrivateStringIndexSub,
     k: string,
   ): number | undefined {
+    // @skjs-expect-error Property 'secret' is private and only accessible within class 'PrivateStringIndex'
     return c[k];
   }
+}
 
-  static writeParentDynamic(c: PrivateStringIndexSub, k: string): void {
+class PrivateStringIndexSubWrite extends PrivateStringIndex {
+  static writeParentDynamic(c: PrivateStringIndexSubWrite, k: string): void {
+    // @skjs-expect-error Property 'secret' is private and only accessible within class 'PrivateStringIndex'
     c[k] = 3;
   }
 }
@@ -302,10 +309,12 @@ function dynamicNumberReadPrivate(
   c: PrivateNumberIndex,
   n: number,
 ): number | undefined {
+  // @skjs-expect-error Property '0' is private and only accessible within class 'PrivateNumberIndex'
   return c[n];
 }
 
 function dynamicNumberWritePrivate(c: PrivateNumberIndex, n: number): void {
+  // @skjs-expect-error Property '0' is private and only accessible within class 'PrivateNumberIndex'
   c[n] = 9;
 }
 
@@ -318,6 +327,7 @@ function dynamicNumberReadNonFinitePrivate(
   c: PrivateNonFiniteNumberIndex,
   n: number,
 ): number | undefined {
+  // @skjs-expect-error Property 'Infinity' is private and only accessible within class 'PrivateNonFiniteNumberIndex'
   return c[n];
 }
 
@@ -336,6 +346,7 @@ function dynamicStringReadPrivateMethod(
   c: PrivateMethodWithIndex,
   k: string,
 ): unknown {
+  // @skjs-expect-error Property 'helper' is private and only accessible within class 'PrivateMethodWithIndex'
   return c[k];
 }
 
@@ -352,6 +363,7 @@ class PrivateSymbolIndex {
 }
 
 function dynamicSymbolReadPrivate(c: PrivateSymbolIndex, s: symbol): unknown {
+  // @skjs-expect-error Property '[typeof privIdxSym]' is private and only accessible within class 'PrivateSymbolIndex'
   return c[s];
 }
 
@@ -373,6 +385,7 @@ function dynamicStringReadUnionWithPrivate(
   c: PrivateStringIndex | { [k: string]: number },
   k: string,
 ): number | undefined {
+  // @skjs-expect-error Property 'secret' is private and only accessible within class 'PrivateStringIndex'
   return c[k];
 }
 
@@ -380,6 +393,7 @@ function dynamicStringWriteUnionWithPrivate(
   c: PrivateStringIndex | { [k: string]: number },
   k: string,
 ): void {
+  // @skjs-expect-error Property 'secret' is private and only accessible within class 'PrivateStringIndex'
   c[k] = 12;
 }
 
@@ -387,6 +401,7 @@ function dynamicStringReadIntersectionWithPrivate(
   c: PrivateStringIndex & { [k: string]: number },
   k: string,
 ): number | undefined {
+  // @skjs-expect-error Property 'secret' is private and only accessible within class 'PrivateStringIndex'
   return c[k];
 }
 
@@ -404,5 +419,7 @@ function dynamicStringReadUnionTwoPrivates(
   c: PrivateStringIndexA | PrivateStringIndexB,
   k: string,
 ): number | undefined {
+  // @skjs-expect-error Property 'secret' is private and only accessible within class 'PrivateStringIndexA'
+  // @skjs-expect-error Property 'secret' is private and only accessible within class 'PrivateStringIndexB'
   return c[k];
 }
