@@ -1,5 +1,5 @@
-// Pinning tests for builtin-stub soundness holes in JSON.stringify and
-// Object.assign (see docs/typescript-soundness-holes.md).
+// Builtin-stub soundness tests for JSON.stringify and Object.assign
+// (see docs/typescript-soundness-holes.md).
 
 ///////////////////////////////////////////////////////////////////////////////
 // JSON.stringify
@@ -7,24 +7,28 @@
 
 // JSON.stringify(undefined) returns undefined at runtime, not string.
 function stringifyUndefined(): number {
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const s: string = JSON.stringify(undefined);
   return s.length;
 }
 
 // JSON.stringify of a function returns undefined at runtime.
 function stringifyFunction(): number {
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const s: string = JSON.stringify(() => 1);
   return s.length;
 }
 
 // JSON.stringify of a symbol returns undefined at runtime.
 function stringifySymbol(sym: symbol): number {
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const s: string = JSON.stringify(sym);
   return s.length;
 }
 
 // JSON.stringify of an unknown value may return undefined at runtime.
 function stringifyUnknown(x: unknown): number {
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const s: string = JSON.stringify(x);
   return s.length;
 }
@@ -32,6 +36,7 @@ function stringifyUnknown(x: unknown): number {
 // JSON.stringify of an object may return undefined at runtime (e.g. a custom
 // toJSON() returning undefined, or a replacer returning undefined).
 function stringifyObject(o: { a: number }): number {
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const s: string = JSON.stringify(o);
   return s.length;
 }
@@ -43,12 +48,10 @@ function stringifyWithReplacer(x: unknown): string | undefined {
 
 // JSON.stringify with a key-allowlist replacer array or null.
 function stringifyWithReplacerArray(o: { a: number }): string | undefined {
-  // @skjs-expect-error Argument is not assignable to the parameter's type
   return JSON.stringify(o, ["a"]);
 }
 
 function stringifyWithNullReplacer(o: { a: number }): string | undefined {
-  // @skjs-expect-error Argument is not assignable to the parameter's type
   return JSON.stringify(o, null, 2);
 }
 
@@ -56,6 +59,7 @@ function stringifyWithNullReplacer(o: { a: number }): string | undefined {
 // property values (not only the root type), so assuming `v: { a: number }`
 // crashes at runtime when stringify visits `o.a` (a number).
 function stringifyTypedReplacerSoundness(o: { a: number }): string | undefined {
+  // @skjs-expect-error Argument is not assignable to the parameter's type
   return JSON.stringify(o, (_k: string, v: { a: number }) => ({
     a: v.a + 1,
   }));
@@ -81,16 +85,19 @@ function stringifySafe(x: unknown): number {
 // Object.assign
 ///////////////////////////////////////////////////////////////////////////////
 
-// Object.assign mutates target in place with unchecked source properties,
-// breaking the caller's existing binding type.
+// Object.assign is omitted (disallowed) in SKJS because in-place mutation of
+// target breaks soundness: it can overwrite target properties with wrong types,
+// mutate readonly fields, and copy hidden extra properties from open sources.
 function assignOverwriteType(): number {
   const o = { a: 1 };
+  // @skjs-expect-error Property 'assign' does not exist on this type
   Object.assign(o, { a: "not a number" });
   return o.a;
 }
 
 // Object.assign ignores readonly modifiers on the target.
 function assignMutateReadonly(o: { readonly a: number }): void {
+  // @skjs-expect-error Property 'assign' does not exist on this type
   Object.assign(o, { a: 2 });
 }
 
@@ -100,6 +107,7 @@ function assignOpenSourceOverflow(
   target: { a: number },
   source: { b: string },
 ): number {
+  // @skjs-expect-error Property 'assign' does not exist on this type
   Object.assign(target, source);
   return target.a;
 }

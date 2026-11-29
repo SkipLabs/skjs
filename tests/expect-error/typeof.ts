@@ -221,15 +221,15 @@ type CallableObject = {
   property: string;
 };
 
-function testCallableObject(x: CallableObject | string): CallableObject {
+function testCallableObject(
+  x: CallableObject | string,
+  fallback: CallableObject,
+): CallableObject {
   if (typeof x === "function") {
     // Callable objects are typeof "function"
     return x;
   } else {
-    const fn: CallableObject = Object.assign((n: number) => n, {
-      property: "",
-    });
-    return fn;
+    return fallback;
   }
 }
 

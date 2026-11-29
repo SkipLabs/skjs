@@ -242,7 +242,7 @@ declare function ident<A>(a: A): A;
 function genericFlow(x: unknown): string {
   if (x instanceof Box) {
     const u: unknown = ident(x.v);
-    return JSON.stringify(x.v);
+    return JSON.stringify(x.v) ?? "";
   }
   return "";
 }

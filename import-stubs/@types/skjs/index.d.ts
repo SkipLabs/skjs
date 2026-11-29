@@ -314,7 +314,7 @@ declare class Object {
   // object types, whose never index cannot absorb writes).
   static values<T>(obj: { readonly [s: string]: T }): Array<T>;
   static entries<T>(obj: { readonly [s: string]: T }): Array<[string, T]>;
-  static assign<T extends object, U>(target: T, source: U): T & U;
+  // static assign<T extends object, U>(target: T, source: U): T & U; // disallowed: unsound in-place mutation (overwrites target fields, ignores readonly, and copies hidden properties from open source types)
   // static create<T>(prototype: T): T; // disallowed
   // static defineProperty<T>(obj: T, prop: string, descriptor: object): T;
   // static freeze<T>(obj: T): T;
@@ -512,11 +512,14 @@ declare class Date {
 
 declare const JSON: {
   parse<T>(text: string): T;
-  stringify<T>(
-    value: T,
-    replacer?: (key: string, value: T) => T,
+  stringify(
+    value: unknown,
+    replacer?:
+      | ((key: string, value: unknown) => unknown)
+      | ReadonlyArray<string | number>
+      | null,
     space?: string | number,
-  ): string;
+  ): string | undefined;
 };
 
 declare class RegExp {
