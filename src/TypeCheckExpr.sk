@@ -2259,6 +2259,16 @@ extension class TypeChecker {
     nonNullAssertion: Bool,
   ): (Bool, TType) {
     ty = this.expr(tcenv, e, mostPrecise);
+    this.withoutNullishType(pos, tcenv, e.pos, ty, nonNullAssertion)
+  }
+
+  private fun withoutNullishType(
+    pos: PosRange,
+    tcenv: mutable TCEnv,
+    ePos: PosRange,
+    ty: TType,
+    nonNullAssertion: Bool,
+  ): (Bool, TType) {
     hasTop = false;
     hasVoid = false;
     hasNullOrUndefined = false;
@@ -2299,7 +2309,7 @@ extension class TypeChecker {
       tcenv.warning(
         Array[
           (pos, "An expression of type 'void' cannot be used here"),
-          (e.pos, `This expression has type ${this.ppType(tcenv, ty)}`),
+          (ePos, `This expression has type ${this.ppType(tcenv, ty)}`),
         ],
         ESLintCode("@typescript-eslint/no-confusing-void-expression"),
       )
@@ -2311,7 +2321,7 @@ extension class TypeChecker {
             pos,
             "This operator has no effect; the operand is never null or undefined",
           ),
-          (e.pos, "This expression is never null or undefined"),
+          (ePos, "This expression is never null or undefined"),
         ],
         ESLintCode("@typescript-eslint/no-unnecessary-condition"),
       );
@@ -2326,7 +2336,7 @@ extension class TypeChecker {
           pos,
           "This operator has no effect; the operand is always null or undefined",
         ),
-        (e.pos, "This expression is always null or undefined"),
+        (ePos, "This expression is always null or undefined"),
       ];
       eslintCode = ESLintCode("@typescript-eslint/no-unnecessary-condition");
       if (nonNullAssertion) {
@@ -6120,6 +6130,46 @@ extension class TypeChecker {
     }
   }
 
+  // Widen open literal-field/element TVars in a compound-assignment target's
+  // read type to their primitive base types before the read-side inspection
+  // seals them. Already-sealed TVars, `readonly` / `as const` fields (which
+  // are not open TVars), and `null` / `undefined` are left untouched, so
+  // aliased literal contracts, `as const` objects, and pure-null slots stay
+  // soundly rejected.
+  private fun widenOpenCompoundTarget(
+    tcenv: mutable TCEnv,
+    readType: TType,
+  ): void {
+    expanded = readType.expand(tcenv.subst, this, None());
+    for (inst in expanded.insts) {
+      inst match {
+      | tv @ TVar _ ->
+        if (!tv.identity().isCandidate() && tcenv.subst.isOpen(tv)) {
+          tcenv.subst.peekRaw(tv) match {
+          | Some(ty) ->
+            widened = ty.mapSTypes(tcenv.subst, this, None(), stypesOpt ->
+              stypesOpt.map(stypes ->
+                stypes.mapSTypes(stype ->
+                  stype match {
+                  | TPrimValue(k, Some _, primPos) ->
+                    TPrimValue::full(k, primPos)
+                  | TPrimString(Some _, primPos) -> TPrimString::full(primPos)
+                  | _ -> stype
+                  }
+                )
+              )
+            );
+            if (widened != ty) {
+              tcenv.subst.grow(this, tv, widened, Covariant())
+            }
+          | None() -> void
+          }
+        }
+      | _ -> void
+      }
+    }
+  }
+
   private fun compoundArithmetic(
     tcenv: mutable TCEnv,
     pos: PosRange,
@@ -6130,6 +6180,7 @@ extension class TypeChecker {
     tcenv.markForInImpure(pos);
     this.checkLValue(tcenv, target);
     readType = this.expr(tcenv, target, true);
+    this.widenOpenCompoundTarget(tcenv, readType);
     setter = this.compoundSetter(tcenv, target);
     result = this.arithmeticRhs(
       tcenv,
@@ -6218,10 +6269,11 @@ extension class TypeChecker {
   ): TType {
     tcenv.markForInImpure(pos);
     this.checkLValue(tcenv, target);
+    readType = this.expr(tcenv, target, true);
+    this.widenOpenCompoundTarget(tcenv, readType);
     skipped = if (nullish) {
-      this.exprWithoutNullish(pos, tcenv, target, true, false).i1
+      this.withoutNullishType(pos, tcenv, target.pos, readType, false).i1
     } else {
-      readType = this.expr(tcenv, target, true);
       this.checkCondition(
         tcenv,
         pos,
@@ -6246,7 +6298,7 @@ extension class TypeChecker {
         TType::removeConstant(
           tcenv.subst,
           this,
-          stable,
+          stable.expand(tcenv.subst, this, Some(Covariant())),
           TPrimUnit(TNull(), pos),
         ),
       )
