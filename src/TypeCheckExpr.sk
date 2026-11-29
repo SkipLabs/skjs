@@ -7278,8 +7278,10 @@ extension class TypeChecker {
           TSCode(2684),
         )
       };
+      missingFixedArg = false;
       for (i in Range(0, tfun.params.size())) {
         if (i >= args.size()) {
+          !missingFixedArg = true;
           tcenv.error(
             Array[
               (pos, "Too few arguments for this call"),
@@ -7322,16 +7324,18 @@ extension class TypeChecker {
           notes,
         );
       };
-      VariadicTyping::proposeRestArgs(
-        tcenv,
-        plan,
-        this,
-        pos,
-        tfun.spreadParam,
-        totalSize,
-        args,
-        moreArgs,
-      );
+      if (!missingFixedArg) {
+        VariadicTyping::proposeRestArgs(
+          tcenv,
+          plan,
+          this,
+          pos,
+          tfun.spreadParam,
+          totalSize,
+          args,
+          moreArgs,
+        );
+      };
       if (tcenv.subst.inferenceVersion() == version) {
         break void
       };

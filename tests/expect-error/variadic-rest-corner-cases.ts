@@ -102,9 +102,9 @@ function testEmptyRestInference(): void {
 // 2) Tuple-rest exact arity
 function testTupleRestExactArity(): void {
   tupleRestExact("a", 1);
-  // @skjs-expect-error Too many arguments for this call
+  // @skjs-expect-error Too few arguments for this call
   tupleRestExact("a");
-  // Extra args allowed (consistent with no-rest functions)
+  // @skjs-expect-error Too many arguments for this call
   tupleRestExact("a", 1, 2);
 
   // Unknown-length array spread into concrete tuple rest

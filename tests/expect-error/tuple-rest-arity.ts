@@ -27,12 +27,12 @@ declare function overloadedTupleRest(
 // 1) Fixed-length readonly tuple rest
 // ------------------------------------------------------------
 function testReadonlyTupleRestZero(): void {
-  // @skjs-expect-error Too many arguments for this call
+  // @ts-expect-error Too few arguments for this call
   tupleRestRO();
 }
 
 function testReadonlyTupleRestOne(): void {
-  // @skjs-expect-error Too many arguments for this call
+  // @ts-expect-error Too few arguments for this call
   tupleRestRO("a");
 }
 
@@ -41,7 +41,7 @@ function testReadonlyTupleRestExact(): void {
 }
 
 function testReadonlyTupleRestExtra(): void {
-  // FIXME: extra arguments past tuple-rest length are currently silently accepted
+  // @ts-expect-error Too many arguments for this call
   tupleRestRO("a", 1, 2);
 }
 
@@ -49,12 +49,12 @@ function testReadonlyTupleRestExtra(): void {
 // 2) Fixed-length mutable tuple rest
 // ------------------------------------------------------------
 function testMutableTupleRestZero(): void {
-  // @skjs-expect-error Too many arguments for this call
+  // @ts-expect-error Too few arguments for this call
   tupleRestMut();
 }
 
 function testMutableTupleRestOne(): void {
-  // @skjs-expect-error Too many arguments for this call
+  // @ts-expect-error Too few arguments for this call
   tupleRestMut("a");
 }
 
@@ -63,7 +63,7 @@ function testMutableTupleRestExact(): void {
 }
 
 function testMutableTupleRestExtra(): void {
-  // FIXME: extra arguments past tuple-rest length are currently silently accepted
+  // @ts-expect-error Too many arguments for this call
   tupleRestMut("a", 1, 2);
 }
 
@@ -71,19 +71,17 @@ function testMutableTupleRestExtra(): void {
 // 3) Leading fixed params + tuple rest
 // ------------------------------------------------------------
 function testLeadingMissingFixed(): void {
-  // Missing the leading fixed param also leaves the tuple-rest empty.
   // @ts-expect-error Too few arguments for this call
-  // @skjs-expect-error Too many arguments for this call
   leadingAndTupleRest();
 }
 
 function testLeadingMissingAllTuple(): void {
-  // @skjs-expect-error Too many arguments for this call
+  // @ts-expect-error Too few arguments for this call
   leadingAndTupleRest(true);
 }
 
 function testLeadingMissingOneTuple(): void {
-  // @skjs-expect-error Too many arguments for this call
+  // @ts-expect-error Too few arguments for this call
   leadingAndTupleRest(true, "a");
 }
 
@@ -92,7 +90,7 @@ function testLeadingExact(): void {
 }
 
 function testLeadingExtra(): void {
-  // FIXME: extra arguments past tuple-rest length are currently silently accepted
+  // @ts-expect-error Too many arguments for this call
   leadingAndTupleRest(true, "a", 1, 2);
 }
 
@@ -106,7 +104,7 @@ function testEmptyTupleRestExact(): void {
 
 function testEmptyTupleRestExtra(): void {
   const fn = makeEmptyTupleRestFn();
-  // FIXME: extra argument into inferred readonly [] rest is currently silently accepted
+  // @ts-expect-error Too many arguments for this call
   fn(1);
 }
 
@@ -120,19 +118,19 @@ function testSpreadExactTuple(): void {
 
 function testSpreadTooShortTuple(): void {
   const short: readonly [string] = ["a"];
-  // @skjs-expect-error Too many arguments for this call
+  // @ts-expect-error Too few arguments for this call
   tupleRestRO(...short);
 }
 
 function testSpreadTooLongTuple(): void {
   const long: readonly [string, number, boolean] = ["a", 1, true];
-  // FIXME: spreading a longer tuple into a shorter tuple rest is currently silently accepted
+  // @ts-expect-error Too many arguments for this call
   tupleRestRO(...long);
 }
 
 function testSpreadPlusExtraArg(): void {
   const pair: readonly [string, number] = ["a", 1];
-  // FIXME: extra argument after exact-length tuple spread is currently silently accepted
+  // @ts-expect-error Too many arguments for this call
   tupleRestRO(...pair, true);
 }
 
@@ -146,12 +144,12 @@ function testSpreadUnknownLengthArray(): void {
 // 6) Generic tuple-constrained rest params
 // ------------------------------------------------------------
 function testGenericExplicitZero(): void {
-  // @skjs-expect-error Too many arguments for this call
+  // @ts-expect-error Too few arguments for this call
   genericTupleRest<readonly [string, number]>();
 }
 
 function testGenericExplicitOne(): void {
-  // @skjs-expect-error Too many arguments for this call
+  // @ts-expect-error Too few arguments for this call
   genericTupleRest<readonly [string, number]>("a");
 }
 
@@ -160,7 +158,7 @@ function testGenericExplicitExact(): void {
 }
 
 function testGenericExplicitExtra(): void {
-  // FIXME: extra argument with explicit tuple type arg is currently silently accepted
+  // @ts-expect-error Too many arguments for this call
   genericTupleRest<readonly [string, number]>("a", 1, 2);
 }
 
@@ -188,14 +186,14 @@ function testGenericAbstractParamExact<T extends readonly [string, number]>(
 function testGenericAbstractParamTooFew<T extends readonly [string, number]>(
   fn: (...args: T) => void,
 ): void {
-  // @skjs-expect-error Too many arguments for this call
+  // @ts-expect-error Too few arguments for this call
   fn("a");
 }
 
 function testGenericAbstractParamTooMany<T extends readonly [string, number]>(
   fn: (...args: T) => void,
 ): void {
-  // FIXME: extra argument into abstract T extends readonly [string, number] rest is currently silently accepted
+  // @ts-expect-error Too many arguments for this call
   fn("a", 1, 2);
 }
 
@@ -203,12 +201,12 @@ function testGenericAbstractParamTooMany<T extends readonly [string, number]>(
 // 7) Higher-order function type with tuple rest
 // ------------------------------------------------------------
 function testFnTypeZero(): void {
-  // @skjs-expect-error Too many arguments for this call
+  // @ts-expect-error Too few arguments for this call
   fnTypeTupleRest();
 }
 
 function testFnTypeOne(): void {
-  // @skjs-expect-error Too many arguments for this call
+  // @ts-expect-error Too few arguments for this call
   fnTypeTupleRest("a");
 }
 
@@ -217,7 +215,7 @@ function testFnTypeExact(): void {
 }
 
 function testFnTypeExtra(): void {
-  // FIXME: extra arguments past tuple-rest length are currently silently accepted
+  // @ts-expect-error Too many arguments for this call
   fnTypeTupleRest("a", 1, 2);
 }
 
@@ -229,13 +227,10 @@ function testOverloadOneArg(): void {
 }
 
 function testOverloadTwoArgs(): void {
-  // FIXME: first overload (...args: readonly [string]) currently accepts ("a", 1),
-  // returning string instead of falling through to the second overload
-  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const n: number = overloadedTupleRest("a", 1);
 }
 
 function testOverloadThreeArgs(): void {
-  // FIXME: extra arguments currently match the first overload instead of failing all overloads
-  const r: string = overloadedTupleRest("a", 1, 2);
+  // @ts-expect-error No overload matches this call
+  const r: number = overloadedTupleRest("a", 1, 2);
 }
