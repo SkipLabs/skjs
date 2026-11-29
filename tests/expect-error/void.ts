@@ -35,7 +35,6 @@ const x2: void = undefined;
 const x3: void = {};
 
 // @skjs-expect-error The type of a top-level constant must be a primitive type, not an object
-// @skjs-expect-error Type of initializer is not assignable to the declared type annotation
 const x4: () => void = () => null;
 
 // `undefined` is the one value that inhabits `void`, and tsc accepts it in
@@ -110,7 +109,6 @@ function unsafeInTypescript(
   // @skjs-expect-warning An expression of type 'void' cannot be used here
   return (b ? null : returningVoid()) ?? "a";
 }
-// @skjs-expect-error Argument is not assignable to the parameter's type
 // @skjs-expect-error This expression was expected to be of type 'void'
 unsafeInTypescript(false, returningVoidOrNumber);
 
@@ -285,87 +283,100 @@ class VoidOther {
 declare function isNumberPred(x: unknown): x is number;
 declare function assertNumberPred(x: unknown): asserts x is number;
 
-function voidNarrowingSoundnessPinned(
+function voidNarrowingSoundness(
   cb: () => void,
   u: void | string,
+  u2: void | string,
   obj: { v: void },
   y: void | VoidOther,
 ): void {
-  const x = cb();
-
   // `x === undefined` else-branch / `x !== undefined`: `x` can be non-undefined
+  const xEqUndef = cb();
   // @skjs-expect-warning An expression of type 'void' cannot be used here
-  if (x === undefined) {
-    __SKJS_show(x, `void`);
+  if (xEqUndef === undefined) {
+    __SKJS_show(xEqUndef, `undefined`);
   } else {
-    __SKJS_show(x, `never`);
+    __SKJS_show(xEqUndef, `void`);
   }
 
   // @skjs-expect-warning An expression of type 'void' cannot be used here
   if (u !== undefined) {
-    __SKJS_show(u, `string`);
+    __SKJS_show(u, `string | void`);
   }
 
   // `x === 42` and `obj.v === 42`: reachable when `cb = () => 42`
+  const xEqNum = cb();
   // @skjs-expect-warning An expression of type 'void' cannot be used here
-  if (x === 42) {
-    __SKJS_show(x, `never`);
+  if (xEqNum === 42) {
+    __SKJS_show(xEqNum, `42`);
   }
 
   // @skjs-expect-warning An expression of type 'void' cannot be used here
   if (obj.v === 42) {
-    __SKJS_show(obj, `never`);
+    __SKJS_show(obj, `{ get v(): 42; set v(v: void); }`);
   }
 
   // `typeof x === ...`: `void` can have any runtime typeof tag
+  const xTypeofUndef = cb();
   // @skjs-expect-warning An expression of type 'void' cannot be used here
-  if (typeof x === "undefined") {
-    __SKJS_show(x, `void`);
+  if (typeof xTypeofUndef === "undefined") {
+    __SKJS_show(xTypeofUndef, `undefined`);
   } else {
-    __SKJS_show(x, `never`);
+    __SKJS_show(xTypeofUndef, `void`);
   }
 
+  const xTypeofNum = cb();
   // @skjs-expect-warning An expression of type 'void' cannot be used here
-  if (typeof x === "number") {
-    __SKJS_show(x, `never`);
+  if (typeof xTypeofNum === "number") {
+    __SKJS_show(xTypeofNum, `number`);
   } else {
-    __SKJS_show(x, `void`);
+    __SKJS_show(xTypeofNum, `void`);
   }
 
+  const xTypeofObj = cb();
   // @skjs-expect-warning An expression of type 'void' cannot be used here
-  if (typeof x === "object") {
-    __SKJS_show(x, `never`);
+  if (typeof xTypeofObj === "object") {
+    __SKJS_show(xTypeofObj, `null | {}`);
   } else {
-    __SKJS_show(x, `void`);
+    __SKJS_show(xTypeofObj, `void`);
   }
 
+  const xTypeofFn = cb();
   // @skjs-expect-warning An expression of type 'void' cannot be used here
-  if (typeof x === "function") {
-    __SKJS_show(x, `never`);
+  if (typeof xTypeofFn === "function") {
+    __SKJS_show(xTypeofFn, `Function`);
   } else {
-    __SKJS_show(x, `void`);
+    __SKJS_show(xTypeofFn, `void`);
   }
 
   // `Array.isArray(x)`: reachable when `cb = () => [1, 2]`
-  if (Array.isArray(x)) {
-    __SKJS_show(x, `never`);
+  const xIsArr = cb();
+  if (Array.isArray(xIsArr)) {
+    __SKJS_show(xIsArr, `readonly unknown[]`);
   }
 
   // `instanceof`: reachable when `cb = () => new VoidBox()`
-  if (x instanceof VoidBox) {
-    __SKJS_show(x, `never`);
+  const xInst = cb();
+  if (xInst instanceof VoidBox) {
+    __SKJS_show(xInst, `VoidBox`);
   }
   if (y instanceof VoidBox) {
-    __SKJS_show(y, `never`);
+    __SKJS_show(y, `VoidBox`);
   }
 
   // Type predicate / assertion function on `void`
-  if (isNumberPred(x)) {
-    __SKJS_show(x, `never`);
+  const xPred = cb();
+  if (isNumberPred(xPred)) {
+    __SKJS_show(xPred, `number`);
+  } else {
+    __SKJS_show(xPred, `void`);
   }
-  if (isNumberPred(u)) {
-    __SKJS_show(u, `never`);
+  if (isNumberPred(u2)) {
+    __SKJS_show(u2, `number`);
+  } else {
+    __SKJS_show(u2, `string | void`);
   }
-  assertNumberPred(x);
-  __SKJS_show(x, `never`);
+  const xAssert = cb();
+  assertNumberPred(xAssert);
+  __SKJS_show(xAssert, `number`);
 }

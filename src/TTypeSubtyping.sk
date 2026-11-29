@@ -3253,6 +3253,37 @@ extension class TType {
     )
   }
 
+  private static fun isPureVoidReturn(
+    subst: mutable Subst,
+    tenv: TEnv,
+    ty: TType,
+  ): Bool {
+    // Expand without sealing or mutating open TVars: an unbound TVar (e.g.
+    // return type inference for `wrap<R>(cb: () => R)`) is NOT concrete void.
+    // A closed TVar whose payload is concrete void is inspected.
+    expanded = ty.expand(subst, tenv, None());
+    if (!expanded.insts.isEmpty()) {
+      expanded.getSingleVar() match {
+      | Some(tv) ->
+        if (subst.isClosed(tv)) {
+          subst.peekRaw(tv) match {
+          | Some(inner) -> return static::isPureVoidReturn(subst, tenv, inner)
+          | None() -> return false
+          }
+        } else {
+          return false
+        }
+      | None() -> return false
+      }
+    };
+    if (expanded.clauses.size() != 1) return false;
+    clause = expanded.clauses.first();
+    clause.vars.isEmpty() &&
+      clause.stypes.flatMap(stypes -> stypes.singleElt()) is Some(
+        TPrimUnit(TVoid(), _),
+      )
+  }
+
   private static fun isSubFun(
     subst: mutable Subst,
     tenv: TEnv,
@@ -3271,6 +3302,7 @@ extension class TType {
         spread -> VariadicTyping::resolveSubtypeRestTuple(subst, tenv, spread),
         (spread, variance) ->
           VariadicTyping::resolveRestElementType(subst, tenv, spread, variance),
+        ret -> static::isPureVoidReturn(subst, tenv, ret),
         shapeCarrier,
       )
     );
@@ -3771,6 +3803,7 @@ extension class TFun {
     typeSub: (TType, TType) -> STResult<TType>,
     restTuple: (?TType) -> ?Array<TType>,
     restElement: (TType, Variance) -> ?TType,
+    isVoidReturn: (TType) -> Bool,
     shapeCarrier: ?TType = None(),
   ): STResult<TFun> {
     (f1.unsoundReason, f2.unsoundReason) match {
@@ -3972,9 +4005,17 @@ extension class TFun {
         }
       }
     };
+    // A function returning any type `T` is assignable to a function returning
+    // `void` (return value discarded by callers). Still run `typeSub` first
+    // when the target return is `void` so that an unbound `FromLambdaReturn`
+    // TVar on `f1` (e.g. `const f: () => void = () => {}`) gets bound to
+    // `void`, falling back to accepting any already-determined return type.
     typeSub(f1.retType, f2.retType) match {
     | STOk() -> void
-    | err @ STErrorOnTType _ -> return STRecFunReturn(err, f1, f2)
+    | err @ STErrorOnTType _ ->
+      if (!isVoidReturn(f2.retType)) {
+        return STRecFunReturn(err, f1, f2)
+      }
     };
     // Assertion predicate compatibility:
     // - An assertion function is assignable to a plain void function (drop the

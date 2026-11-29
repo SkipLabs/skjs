@@ -204,9 +204,8 @@ function testIntersectionWithVoid(): void {
   const inter: IntersectionWithVoid = returnsVoid;
 }
 
-// Test 18: Intersection with void should be empty
-function testIntersectionWithVoidEmpty(): void {
-  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+// Test 18: (x: number) => string satisfies both ((x: number) => void) and ((x: number) => string)
+function testIntersectionWithVoidReturn(): void {
   const inter: IntersectionWithVoid = returnString;
 }
 

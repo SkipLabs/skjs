@@ -95,16 +95,31 @@ extension class TypeChecker {
     | None() -> void
     | Some(localType) ->
       otherExpr match {
-      | Expr(_, Var(Name(_, "undefined"))) ->
-        filter = x ~>
-          (x is TPrimUnit(TUndefined(), _) || x is TPrimUnit(TVoid(), _)) ==
-            target;
-        default = None();
-        this.setLocal(tcenv, local, default, filter);
-        if (!target) {
+      | Expr(undefPos, Var(Name(_, "undefined"))) ->
+        // A `void` value may hold any runtime value (via `() => T <: () => void`):
+        // - In the true branch (`x === undefined`), the runtime value IS
+        //   `undefined`, so `void` narrows to `undefined` (and `undefined` stays).
+        // - In the false branch (`x !== undefined`), `void` may hold a
+        //   non-undefined value, so `void` must be kept.
+        if (target) {
+          this.setLocalFilterMap(
+            tcenv,
+            local,
+            None(),
+            x ->
+              x match {
+              | TPrimUnit(TUndefined(), _) -> Some(x)
+              | _ -> None()
+              },
+            Some(STypes::single(TPrimUnit(TUndefined(), undefPos))),
+          )
+        } else {
+          this.setLocal(tcenv, local, None(), x ~>
+            !(x is TPrimUnit(TUndefined(), _))
+          );
           tcenv.scope.addExcludedType(
             local,
-            TType::single(TPrimUnit(TUndefined(), otherExpr.pos)),
+            TType::single(TPrimUnit(TUndefined(), undefPos)),
           )
         }
       | _ ->
@@ -318,16 +333,20 @@ extension class TypeChecker {
     }
   }
 
-  // Returns `(default, filterMap)` implementing `(typeof v === typeStr) === target`
-  // on concrete SType branches and symbolic Top clauses. Returns `None()` for
-  // invalid typeof tags (already diagnosed as TS2367 by checkComparisonOverlap).
+  // Returns `(default, filterMap, voidFallback)` implementing
+  // `(typeof v === typeStr) === target` on concrete SType branches and
+  // symbolic Top clauses. Because `() => T <: () => void` allows `void` to
+  // hold any runtime value, a `void` branch behaves like `unknown` here: in a
+  // true branch it narrows to `voidFallback`, and in a false branch it is
+  // preserved. Returns `None()` for invalid typeof tags (already diagnosed as
+  // TS2367 by checkComparisonOverlap).
   private fun typeofFilterSpec(
     tcenv: mutable TCEnv,
     refPos: PosRange,
     typeStr: String,
     typePos: PosRange,
     target: Bool,
-  ): ?(?STypes, SType -> ?SType) {
+  ): ?(?STypes, SType -> ?SType, ?STypes) {
     // Narrow a primitive `typeof` test (`"string"`, `"number"`, etc.).
     // On the true side, `{}` and any structural object shape inhabited by the
     // tested primitive (e.g. `{ readonly length: number }` for `"string"`, #982)
@@ -352,7 +371,7 @@ extension class TypeChecker {
           }
         };
       default = if (target) Some(STypes::single(prim)) else None();
-      Some((default, filterMap))
+      Some((default, filterMap, default))
     };
     typeStr match {
     | "symbol" ->
@@ -364,16 +383,19 @@ extension class TypeChecker {
       narrowPrim(x -> x is TPrimBigInt _, TPrimBigInt::full(typePos))
     | "boolean" -> narrowPrim(x -> x is TPrimBool _, TPrimBool::full(typePos))
     | "undefined" ->
-      filter = x ->
-        if (
-          (x is TPrimUnit(TUndefined(), _) || x is TPrimUnit(TVoid(), _)) ==
-          target
-        ) {
-          Some(x)
-        } else {
-          None()
-        };
-      Some((None(), filter))
+      if (target) {
+        undef = Some(STypes::single(TPrimUnit(TUndefined(), typePos)));
+        filter = x ->
+          x match {
+          | TPrimUnit(TUndefined(), _) -> Some(x)
+          | _ -> None()
+          };
+        Some((None(), filter, undef))
+      } else {
+        filter = x ->
+          if (!(x is TPrimUnit(TUndefined(), _))) Some(x) else None();
+        Some((None(), filter, None()))
+      }
     | "object" ->
       // An object branch is typeof "object" iff it is non-primitive and not
       // typeof "function"; null joins the true branch below.
@@ -419,7 +441,7 @@ extension class TypeChecker {
       } else {
         None()
       };
-      Some((default, filterMap))
+      Some((default, filterMap, default))
     | "function" ->
       filterMap = x ->
         x match {
@@ -443,7 +465,7 @@ extension class TypeChecker {
       } else {
         None()
       };
-      Some((default, filterMap))
+      Some((default, filterMap, default))
     | _ ->
       // Invalid typeof tag literals are already reported as TS2367 in
       // checkComparisonOverlap when type-checking the comparison expression.
@@ -461,8 +483,8 @@ extension class TypeChecker {
     target: Bool,
   ): void {
     this.typeofFilterSpec(tcenv, local.pos, typeStr, typePos, target) match {
-    | Some((default, filterMap)) ->
-      this.setLocalFlatMap(tcenv, local, default, filterMap);
+    | Some((default, filterMap, voidFallback)) ->
+      this.setLocalFlatMap(tcenv, local, default, filterMap, voidFallback);
       if (!target) {
         excludedOpt = typeStr match {
         | "symbol" -> Some(TType::single(TPrimSymbol::full(typePos)))
@@ -498,7 +520,7 @@ extension class TypeChecker {
     typePos: PosRange,
     target: Bool,
   ): void {
-    (default, filterMap) = this.typeofFilterSpec(
+    (default, filterMap, voidFallback) = this.typeofFilterSpec(
       tcenv,
       local.pos,
       typeStr,
@@ -523,6 +545,7 @@ extension class TypeChecker {
         excludesUndefined,
         default,
         filterMap,
+        voidFallback,
       )
     );
     tcenv.scope.markFieldRefinement(local)
@@ -537,6 +560,7 @@ extension class TypeChecker {
     excludesUndefined: Bool,
     default: ?STypes,
     filterMap: SType -> ?SType,
+    voidFallback: ?STypes,
   ): ?SType {
     stype match {
     | tObj @ TObject _ ->
@@ -562,6 +586,7 @@ extension class TypeChecker {
               branchFieldType,
               default,
               filterMap,
+              voidFallback,
             ) match {
             | None() -> Some(tFields)
             | Some(narrowed) ->
@@ -585,6 +610,7 @@ extension class TypeChecker {
               excludesUndefined,
               default,
               filterMap,
+              voidFallback,
             ) match {
             | None() -> Some(tFields)
             | Some(narrowed) ->
@@ -613,6 +639,7 @@ extension class TypeChecker {
     ty: TType,
     default: ?STypes,
     filterMap: SType -> ?SType,
+    voidFallback: ?STypes,
   ): ?TType {
     tcenv.subst.withCommittedReadDecision<TType>(
       this.forTypeReadObservation(),
@@ -622,7 +649,13 @@ extension class TypeChecker {
       f = sTypesOpt ->
         sTypesOpt match {
         | None() -> default
-        | Some(sTypes) -> Some(sTypes.flatMapSTypes(filterMap))
+        | Some(sTypes) ->
+          filtered = sTypes.flatMapSTypes(filterMap);
+          voidFallback match {
+          | Some(fb) if (sTypes.any(st -> st is TPrimUnit(TVoid(), _))) ->
+            Some(STypes::union(filtered, fb))
+          | _ -> Some(filtered)
+          }
         };
       Some(established.mapSTypesWith((_, _) -> None(), f))
     | TRUnavailable()
@@ -641,6 +674,7 @@ extension class TypeChecker {
     excludesUndefined: Bool,
     default: ?STypes,
     filterMap: SType -> ?SType,
+    voidFallback: ?STypes,
   ): ?TType {
     tcenv.subst.withCommittedReadDecision<TType>(
       this.forTypeReadObservation(),
@@ -659,6 +693,7 @@ extension class TypeChecker {
               excludesUndefined,
               default,
               filterMap,
+              voidFallback,
             )
           )
         );
@@ -828,7 +863,13 @@ extension class TypeChecker {
           )
         | _ -> None()
         };
-      this.setLocalFilterMap(tcenv, local, None(), filterMap)
+      this.setLocalFilterMap(
+        tcenv,
+        local,
+        Some(STypes::single(readonlyArrayObj)),
+        filterMap,
+        Some(STypes::single(readonlyArrayObj)),
+      )
     } else {
       this.setLocalFilterMap(tcenv, local, None(), stype ->
         stype match {
@@ -926,16 +967,10 @@ extension class TypeChecker {
         }
       | _ -> None()
       };
-    this.setLocalFilterMap(
-      tcenv,
-      local,
-      Some(
-        STypes::single(
-          this.objectOfFields(skolemFields, className, skolemTArgs),
-        ),
-      ),
-      filterMap,
-    )
+    classView = Some(
+      STypes::single(this.objectOfFields(skolemFields, className, skolemTArgs)),
+    );
+    this.setLocalFilterMap(tcenv, local, classView, filterMap, classView)
   }
 
   // Returns the declaration PosRange of `[Symbol.hasInstance]` when the
@@ -1574,6 +1609,10 @@ extension class TypeChecker {
   // Narrows a local variable's type by applying `filterMap` to each SType branch.
   // Branches where filterMap returns None are eliminated.
   // `default` is used when a clause is bound by Top rather than concrete STypes.
+  // `voidFallback`, when provided, is unioned into the clause whenever its
+  // pre-narrowing STypes contained `void`: since `() => T <: () => void` lets
+  // `void` hold any runtime value, a true-branch guard that narrows `unknown`
+  // to `T` must narrow `void` to `T` rather than dropping it to `never`.
   // No-op if `local` is not in the local scope (e.g. module-level declaration):
   // narrowing a global would only be sound for truly immutable values, and
   // readonly/declare const doesn't guarantee that (mutation through closures
@@ -1583,9 +1622,14 @@ extension class TypeChecker {
     local: Name,
     default: ?STypes,
     filterMap: SType -> ?SType,
+    voidFallback: ?STypes = None(),
   ): void {
-    this.setLocalMapSTypes(tcenv, local, default, sTypes ->
-      sTypes.filterMap(filterMap)
+    this.setLocalMapSTypes(
+      tcenv,
+      local,
+      default,
+      sTypes -> sTypes.filterMap(filterMap),
+      voidFallback,
     )
   }
 
@@ -1596,9 +1640,14 @@ extension class TypeChecker {
     local: Name,
     default: ?STypes,
     flatMap: SType -> ?SType,
+    voidFallback: ?STypes = None(),
   ): void {
-    this.setLocalMapSTypes(tcenv, local, default, sTypes ->
-      sTypes.flatMapSTypes(flatMap)
+    this.setLocalMapSTypes(
+      tcenv,
+      local,
+      default,
+      sTypes -> sTypes.flatMapSTypes(flatMap),
+      voidFallback,
     )
   }
 
@@ -1607,6 +1656,7 @@ extension class TypeChecker {
     local: Name,
     default: ?STypes,
     transform: STypes -> STypes,
+    voidFallback: ?STypes = None(),
   ): void {
     ty = tcenv.scope.maybeGet(local) match {
     | None() -> /* Non-local */ return void
@@ -1627,7 +1677,15 @@ extension class TypeChecker {
     f = (sTypesOpt) ->
       sTypesOpt match {
       | None() -> default
-      | Some(sTypes) -> Some(transform(sTypes))
+      | Some(sTypes) ->
+        hasVoid = sTypes.any(st -> st is TPrimUnit(TVoid(), _));
+        filtered = transform(sTypes);
+        Some(
+          (hasVoid, voidFallback) match {
+          | (true, Some(fb)) -> STypes::union(filtered, fb)
+          | _ -> filtered
+          },
+        )
       };
     // Head expansion was established above. Transform that data without
     // entering inference's expansion adapter again; nested members stay symbolic.
@@ -1642,9 +1700,16 @@ extension class TypeChecker {
     local: Name,
     default: ?SType,
     filter: SType ~> Bool,
+    voidFallback: ?STypes = None(),
   ): void {
     filterMap = sType -> if (filter(sType)) Some(sType) else None();
-    this.setLocalFilterMap(tcenv, local, default.map(STypes::single), filterMap)
+    this.setLocalFilterMap(
+      tcenv,
+      local,
+      default.map(STypes::single),
+      filterMap,
+      voidFallback,
+    )
   }
 }
 

@@ -764,9 +764,18 @@ class TType private {
     newClauses = expandedSource.clauses.filterMap(clause -> {
       // First check whether the whole clause (e.g. a type parameter `T`, a
       // branded primitive, or a concrete single-branch clause) is a subtype of
-      // `excluded`.
+      // `excluded`. Never drop a clause containing `void` unless `excluded` is
+      // top (`unknown`), since `void` can hold any runtime value via
+      // `() => T <: () => void`.
+      hasVoid = clause.stypes match {
+      | Some(stypes) -> stypes.any(st -> st is TPrimUnit(TVoid(), _))
+      | None() -> false
+      };
       clauseTy = TType::ofClauses(resultPos, Clauses::singleClause(clause));
-      if (isSub(clauseTy, expandedExcluded)) {
+      if (
+        (!hasVoid || expandedExcluded.isTop()) &&
+        isSub(clauseTy, expandedExcluded)
+      ) {
         return None()
       };
       clause.stypes match {
@@ -774,6 +783,11 @@ class TType private {
       | Some(stypes) ->
         filtered = stypes.filterMap(stype -> {
           stype match {
+          | TPrimUnit(TVoid(), _) ->
+            // Because `() => T <: () => void` lets `void` hold any runtime
+            // value, a failing predicate `!isT(x)` only rules out `void` when
+            // `excluded` covers every runtime value (i.e. `unknown`).
+            if (expandedExcluded.isTop()) None() else Some(stype)
           | TPrim _ ->
             // Drop if this branded/unbranded primitive is subsumed by `excluded`.
             primTy = if (clause.brands.isEmpty()) {
@@ -3025,22 +3039,17 @@ fun getRestElementType(
 /* Single types */
 /***************************************************************************/
 
-/* Types with a single inhabitant:
-- undefined for types void and undefined
+/* Types with a single syntactic unit tag:
+- undefined for type undefined
 - null for type null
-
-In Typescript, void is both bottom and a supertype of everything when used as a
-return type.
-
-In SKJS, we decided (see https://github.com/SkipLabs/skjs/issues/75) that void
-would be a distinct type from undefined. It contains the value undefined but
-with no operations permitted on it. The one edge #75's discussion settled as
-safe is `undefined` assignable to `void` — tsc's lattice puts void directly
-above undefined, and `void`'s only runtime value is `undefined` — so that
-direction is allowed (issue #871); `void` remains NOT assignable to
-`undefined`, and no operations are permitted on a `void` value either way.
-
-We should ensure that nothing non-undefined can be of type void. */
+- void: a distinct type from undefined with no operations permitted on it
+  (https://github.com/SkipLabs/skjs/issues/75). `undefined` is assignable to
+  `void` (issue #871), and any function returning `T` is assignable to a
+  function returning `void` (return value discarded at the call site).
+  Consequently, a value of static type `void` may hold ANY runtime value
+  (not only `undefined`), so control-flow narrowing must never drop `void` to
+  `never` or assume `x !== undefined` eliminates `void`; `void` remains NOT
+  assignable to `undefined`. */
 base class TPrimUnitKind uses XXHashable, Orderable {
   children =
   | TUndefined()
