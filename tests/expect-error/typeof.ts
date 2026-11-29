@@ -270,7 +270,6 @@ function testComplexUnion(
   }
 }
 
-// FIXME: After all typeof checks, SKJS infers optional field instead of required field
 function testComplexUnion2(
   x: number | string | { a: number } | (() => void) | undefined,
 ): { a: number } {

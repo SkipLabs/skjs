@@ -1,4 +1,3 @@
-// Property-access `typeof` narrowing tests:
 // `typeof x.a === "<tag>"`, `!==`, reversed order, nested paths (`x.a.b.c`),
 // `this.prop`, optional properties, union discrimination, unknown/generic
 // fields, loose `==`/`!=`, optional chaining, impossible-comparison warnings,
@@ -12,7 +11,6 @@ declare function sideEffect(): void;
 
 function propString(x: { a: string | number }): string {
   if (typeof x.a === "string") {
-    // @skjs-expect-error Type of returned value is not assignable to the function's return type
     return x.a;
   } else {
     return "";
@@ -23,14 +21,12 @@ function propStringElse(x: { a: string | number }): number {
   if (typeof x.a === "string") {
     return 0;
   } else {
-    // @skjs-expect-error Type of returned value is not assignable to the function's return type
     return x.a;
   }
 }
 
 function propNumber(x: { a: number | string }): number {
   if (typeof x.a === "number") {
-    // @skjs-expect-error Type of returned value is not assignable to the function's return type
     return x.a;
   } else {
     return 0;
@@ -39,7 +35,6 @@ function propNumber(x: { a: number | string }): number {
 
 function propBoolean(x: { a: boolean | string }): boolean {
   if (typeof x.a === "boolean") {
-    // @skjs-expect-error Type of returned value is not assignable to the function's return type
     return x.a;
   } else {
     return false;
@@ -48,7 +43,6 @@ function propBoolean(x: { a: boolean | string }): boolean {
 
 function propBigint(x: { a: bigint | number }): bigint {
   if (typeof x.a === "bigint") {
-    // @skjs-expect-error Type of returned value is not assignable to the function's return type
     return x.a;
   } else {
     return 0n;
@@ -57,7 +51,6 @@ function propBigint(x: { a: bigint | number }): bigint {
 
 function propSymbol(x: { a: symbol | string }, fallback: symbol): symbol {
   if (typeof x.a === "symbol") {
-    // @skjs-expect-error Type of returned value is not assignable to the function's return type
     return x.a;
   } else {
     return fallback;
@@ -66,7 +59,6 @@ function propSymbol(x: { a: symbol | string }, fallback: symbol): symbol {
 
 function propUndefined(x: { a: number | undefined }): number {
   if (typeof x.a === "undefined") {
-    // @skjs-expect-error Type of value is not assignable to the variable's type annotation
     const u: undefined = x.a;
     return 0;
   } else {
@@ -78,14 +70,12 @@ function propUndefinedElse(x: { a: number | undefined }): number {
   if (typeof x.a === "undefined") {
     return 0;
   } else {
-    // @skjs-expect-error Type of returned value is not assignable to the function's return type
     return x.a;
   }
 }
 
 function propFunction(x: { a: (() => number) | string }): number {
   if (typeof x.a === "function") {
-    // @skjs-expect-error This expression is not callable
     return x.a();
   } else {
     return 0;
@@ -96,7 +86,6 @@ function propFunctionElse(x: { a: (() => number) | string }): string {
   if (typeof x.a === "function") {
     return "";
   } else {
-    // @skjs-expect-error Type of returned value is not assignable to the function's return type
     return x.a;
   }
 }
@@ -117,7 +106,6 @@ function propFunctionVsObject(x: {
 
 function propObject(x: { a: { k: number } | string }): number {
   if (typeof x.a === "object") {
-    // @skjs-expect-error This index key is not assignable to the index signature: expected 'number', got 'string'
     return x.a.k;
   } else {
     return 0;
@@ -127,7 +115,6 @@ function propObject(x: { a: { k: number } | string }): number {
 function propObjectWithNull(x: { a: { k: number } | null | string }): number {
   if (typeof x.a === "object") {
     if (x.a !== null) {
-      // @skjs-expect-error This index key is not assignable to the index signature: expected 'number', got 'string'
       return x.a.k;
     }
     return 0;
@@ -139,7 +126,7 @@ function propObjectWithNull(x: { a: { k: number } | null | string }): number {
 // `typeof null === "object"`, so null stays in the "object" branch.
 function propObjectKeepsNull(x: { a: { k: number } | null }): { k: number } {
   if (typeof x.a === "object") {
-    // @skjs-expect-error Type of returned value is not assignable to the function's return type
+    // @ts-expect-error Type of returned value is not assignable to the function's return type
     return x.a;
   } else {
     return { k: 0 };
@@ -152,7 +139,6 @@ function propObjectKeepsNull(x: { a: { k: number } | null }): { k: number } {
 
 function propNotEqual(x: { a: string | number }): number {
   if (typeof x.a !== "string") {
-    // @skjs-expect-error Type of returned value is not assignable to the function's return type
     return x.a;
   } else {
     return 0;
@@ -163,14 +149,12 @@ function propNotEqualElse(x: { a: string | number }): string {
   if (typeof x.a !== "string") {
     return "";
   } else {
-    // @skjs-expect-error Type of returned value is not assignable to the function's return type
     return x.a;
   }
 }
 
 function propReversed(x: { a: string | number }): string {
   if ("string" === typeof x.a) {
-    // @skjs-expect-error Type of returned value is not assignable to the function's return type
     return x.a;
   } else {
     return "";
@@ -179,7 +163,6 @@ function propReversed(x: { a: string | number }): string {
 
 function propReversedNotEqual(x: { a: string | number }): number {
   if ("string" !== typeof x.a) {
-    // @skjs-expect-error Type of returned value is not assignable to the function's return type
     return x.a;
   } else {
     return 0;
@@ -202,7 +185,6 @@ function propLooseEqualityDoesNotNarrow(x: { a: string | number }): string {
 
 function propOptionalString(x: { a?: string | number }): string {
   if (typeof x.a === "string") {
-    // @skjs-expect-error Type of returned value is not assignable to the function's return type
     return x.a;
   } else {
     return "";
@@ -213,7 +195,6 @@ function propOptionalChainedElse(x: { a?: string | number }): number {
   if (typeof x.a === "string") {
     return 0;
   } else if (typeof x.a !== "undefined") {
-    // @skjs-expect-error Type of returned value is not assignable to the function's return type
     return x.a;
   } else {
     return 0;
@@ -222,7 +203,6 @@ function propOptionalChainedElse(x: { a?: string | number }): number {
 
 function propOptionalNotUndefined(x: { a?: string }): string {
   if (typeof x.a !== "undefined") {
-    // @skjs-expect-error Type of returned value is not assignable to the function's return type
     return x.a;
   }
   return "";
@@ -232,7 +212,6 @@ function propOptionalEarlyReturn(x: { a?: number }): number {
   if (typeof x.a === "undefined") {
     return 0;
   }
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return x.a;
 }
 
@@ -242,7 +221,6 @@ function propOptionalEarlyReturn(x: { a?: number }): number {
 
 function propNestedTwo(x: { a: { b: string | number } }): string {
   if (typeof x.a.b === "string") {
-    // @skjs-expect-error Type of returned value is not assignable to the function's return type
     return x.a.b;
   } else {
     return "";
@@ -253,14 +231,12 @@ function propNestedTwoElse(x: { a: { b: string | number } }): number {
   if (typeof x.a.b === "string") {
     return 0;
   } else {
-    // @skjs-expect-error Type of returned value is not assignable to the function's return type
     return x.a.b;
   }
 }
 
 function propNestedThree(x: { a: { b: { c: number | boolean } } }): number {
   if (typeof x.a.b.c === "number") {
-    // @skjs-expect-error Type of returned value is not assignable to the function's return type
     return x.a.b.c;
   } else {
     return 0;
@@ -269,7 +245,6 @@ function propNestedThree(x: { a: { b: { c: number | boolean } } }): number {
 
 function propNestedOptionalLeaf(x: { a: { b?: string } }): string {
   if (typeof x.a.b !== "undefined") {
-    // @skjs-expect-error Type of returned value is not assignable to the function's return type
     return x.a.b;
   }
   return "";
@@ -277,7 +252,6 @@ function propNestedOptionalLeaf(x: { a: { b?: string } }): string {
 
 function propNestedAfterNullCheck(x: { a?: { b: string | number } }): string {
   if (x.a !== undefined && typeof x.a.b === "string") {
-    // @skjs-expect-error Type of returned value is not assignable to the function's return type
     return x.a.b;
   }
   return "";
@@ -294,7 +268,6 @@ class Widget {
 
   invoke(): number {
     if (typeof this.handler === "function") {
-      // @skjs-expect-error This expression is not callable
       return this.handler();
     } else {
       return 0;
@@ -305,14 +278,12 @@ class Widget {
     if (typeof this.handler === "function") {
       return "";
     } else {
-      // @skjs-expect-error Type of returned value is not assignable to the function's return type
       return this.handler;
     }
   }
 
   getLabel(): string {
     if (typeof this.label !== "undefined") {
-      // @skjs-expect-error Type of returned value is not assignable to the function's return type
       return this.label;
     }
     return "unnamed";
@@ -320,7 +291,6 @@ class Widget {
 
   getCount(): number {
     if (typeof this.config.count === "number") {
-      // @skjs-expect-error Type of returned value is not assignable to the function's return type
       return this.config.count;
     } else {
       return 0;
@@ -336,7 +306,6 @@ type TaggedLit = { kind: "a"; v: number } | { kind: 1; w: string };
 
 function propUnionLiteralTag(x: TaggedLit): number {
   if (typeof x.kind === "string") {
-    // @skjs-expect-error Property 'v' exists on some but not all members of the union type, so it may be absent
     return x.v;
   } else {
     return 0;
@@ -347,7 +316,6 @@ function propUnionLiteralTagElse(x: TaggedLit): string {
   if (typeof x.kind === "string") {
     return "";
   } else {
-    // @skjs-expect-error Property 'w' exists on some but not all members of the union type, so it may be absent
     return x.w;
   }
 }
@@ -356,7 +324,6 @@ type TaggedPrim = { kind: string; v: number } | { kind: number; w: string };
 
 function propUnionPrimTag(x: TaggedPrim): number {
   if (typeof x.kind === "string") {
-    // @skjs-expect-error Property 'v' exists on some but not all members of the union type, so it may be absent
     return x.v;
   } else {
     return 0;
@@ -367,7 +334,6 @@ type NestedUnion = { a: { b: "x"; v: number } | { b: 1; w: string } };
 
 function propNestedUnionTag(x: NestedUnion): number {
   if (typeof x.a.b === "string") {
-    // @skjs-expect-error Property 'v' exists on some but not all members of the union type, so it may be absent
     return x.a.v;
   } else {
     return 0;
@@ -380,7 +346,6 @@ function propNestedUnionTag(x: NestedUnion): number {
 
 function propUnknownField(x: { a: unknown }): string {
   if (typeof x.a === "string") {
-    // @skjs-expect-error Type of returned value is not assignable to the function's return type
     return x.a;
   }
   return "";
@@ -388,7 +353,6 @@ function propUnknownField(x: { a: unknown }): string {
 
 function propUnknownFunction(x: { a: unknown }): Function {
   if (typeof x.a === "function") {
-    // @skjs-expect-error Type of returned value is not assignable to the function's return type
     return x.a;
   }
   return () => {};
@@ -398,14 +362,12 @@ function propGenericConstrained<T extends string | number>(x: {
   a: T;
 }): string {
   if (typeof x.a === "string") {
-    // @skjs-expect-error Type of returned value is not assignable to the function's return type
     return x.a;
   }
   return "";
 }
 
 function propTernary(x: { a: string | number }): number {
-  // @skjs-expect-error Property 'length' does not exist on this type
   return typeof x.a === "number" ? x.a : x.a.length;
 }
 
@@ -414,8 +376,6 @@ function propLogicalAnd(x: {
   b: boolean | number;
 }): number {
   if (typeof x.a === "string" && typeof x.b === "boolean") {
-    // @skjs-expect-error A condition is expected to be of type boolean or a type with a single falsy value
-    // @skjs-expect-error Property 'length' does not exist on this type
     return x.b ? x.a.length : 0;
   }
   return 0;
@@ -428,7 +388,6 @@ interface TreeNode {
 
 function propRecursiveInterface(n: TreeNode): string {
   if (n.child !== undefined && typeof n.child.val === "string") {
-    // @skjs-expect-error Type of returned value is not assignable to the function's return type
     return n.child.val;
   }
   return "";
@@ -450,7 +409,7 @@ function propOptionalChainingNoCrash(
 
 function propWrongBranch(x: { a: string | number }): number {
   if (typeof x.a === "string") {
-    // @skjs-expect-error Type of returned value is not assignable to the function's return type
+    // @ts-expect-error Type of returned value is not assignable to the function's return type
     return x.a;
   }
   return 0;
@@ -464,7 +423,7 @@ function propImpossibleTypeofWarning(x: { a: string }): void {
 }
 
 function propInvalidTagError(x: { a: string | number }): void {
-  // @skjs-expect-error 'array' is not a valid operand for a 'typeof' comparison
+  // @ts-expect-error 'array' is not a valid operand for a 'typeof' comparison
   if (typeof x.a === "array") {
     return;
   }
@@ -576,7 +535,6 @@ function soundnessReadonlyViewMutatedViaAlias(x: {
 // Readonly field narrows normally when no write or call intervenes.
 function soundnessReadonlyNoEffect(x: { readonly a: string | number }): string {
   if (typeof x.a === "string") {
-    // @skjs-expect-error Type of returned value is not assignable to the function's return type
     return x.a;
   }
   return "";
@@ -603,4 +561,28 @@ function soundnessNarrowAliasContract(x: { a: string | number }): string {
     return y.a;
   }
   return "";
+}
+
+// Nested narrowed sub-object cannot be aliased to a permanently-narrow contract.
+function soundnessNestedNarrowAliasContract(x: {
+  a: { b: string | number };
+}): string {
+  if (typeof x.a.b === "string") {
+    // @ts-expect-error Type of value is not assignable to the variable's type annotation
+    const a: { readonly b: string } = x.a;
+    x.a.b = 42;
+    return a.b;
+  }
+  return "";
+}
+
+// Closure capturing a field-narrowed object must not inherit transient narrowing.
+function soundnessClosureLosesNarrowing(x: {
+  a: { b: string | number };
+}): () => string {
+  if (typeof x.a.b === "string") {
+    // @ts-expect-error Type of returned value is not assignable to the function's return type
+    return () => x.a.b;
+  }
+  return () => "";
 }
