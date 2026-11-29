@@ -909,3 +909,297 @@ function inNonNumericOnNumberIndex(x: { [k: number]: string }): string {
   }
   return "";
 }
+
+// ============================================================================
+// Test 29: Mixed numeric / non-numeric string-literal union keys (#420)
+// ============================================================================
+
+type DualConforming = { [k: string]: string | number; [k: number]: number };
+type DualNonConforming = { [k: string]: string; [k: number]: number };
+type DualReadonlyNum = { [k: string]: string; readonly [k: number]: string };
+type DualNeverNum = { [k: string]: string; [k: number]: never };
+type DualNeverStr = { [k: string]: never; [k: number]: number };
+
+// Conforming dual-indexed object: mixed reads union number + string indexes;
+// mixed writes intersect them so string-only values are rejected.
+function mixedDualConformingRead(
+  obj: DualConforming,
+  k: "0" | "foo",
+  kInf: "Infinity" | "bar",
+): string | number | undefined {
+  const a: string | number | undefined = obj[k];
+  return obj[kInf];
+}
+
+function mixedDualConformingWriteValid(
+  obj: DualConforming,
+  k: "0" | "foo",
+  kInf: "Infinity" | "bar",
+): void {
+  obj[k] = 42;
+  obj[kInf] = 42;
+}
+
+function mixedDualConformingWriteInvalid(
+  obj: DualConforming,
+  k: "0" | "foo",
+): void {
+  // @skjs-expect-error Type is not assignable to the assignment target's type
+  obj[k] = "hello";
+}
+
+function mixedDualConformingWriteInfInvalid(
+  obj: DualConforming,
+  k: "Infinity" | "bar",
+): void {
+  // @skjs-expect-error Type is not assignable to the assignment target's type
+  obj[k] = "hello";
+}
+
+// Non-conforming dual-indexed object: mixed reads must include BOTH indexes.
+function mixedDualNonConformingRead(
+  obj: DualNonConforming,
+  k: "0" | "foo",
+  kInf: "Infinity" | "bar",
+): string | number | undefined {
+  const a: string | number | undefined = obj[k];
+  return obj[kInf];
+}
+
+function mixedDualNonConformingReadTooNarrow(
+  obj: DualNonConforming,
+  k: "0" | "foo",
+): string | undefined {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return obj[k];
+}
+
+function mixedDualNonConformingReadInfTooNarrow(
+  obj: DualNonConforming,
+  k: "Infinity" | "bar",
+): string | undefined {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return obj[k];
+}
+
+function mixedDualNonConformingWrite(
+  obj: DualNonConforming,
+  k: "0" | "foo",
+): void {
+  // @skjs-expect-error Type is not assignable to the assignment target's type
+  obj[k] = "hello";
+}
+
+// Readonly number index: mixed reads succeed, mixed writes are rejected.
+function mixedDualReadonlyNumRead(
+  obj: DualReadonlyNum,
+  k: "0" | "foo",
+  kInf: "Infinity" | "bar",
+): string | undefined {
+  const a: string | undefined = obj[k];
+  return obj[kInf];
+}
+
+function mixedDualReadonlyNumWrite(obj: DualReadonlyNum, k: "0" | "foo"): void {
+  // @skjs-expect-error Type is not assignable to the assignment target's type
+  obj[k] = "hello";
+}
+
+function mixedDualReadonlyNumWriteInf(
+  obj: DualReadonlyNum,
+  k: "Infinity" | "bar",
+): void {
+  // @skjs-expect-error Type is not assignable to the assignment target's type
+  obj[k] = "hello";
+}
+
+// Never number index on dual-indexed object: numeric string literals ("0",
+// "Infinity", "-Infinity", "NaN") are governed by `[k: number]: never` and
+// must NOT fall back to `stringIndex`!
+// BUG: Phase 2 of getWithIndexType currently falls back to stringIndex for
+// unresolved string literals, unsoundly accepting reads and writes below.
+function mixedDualNeverNumReadZero(obj: DualNeverNum): string | undefined {
+  return obj["0"];
+}
+
+function mixedDualNeverNumReadInf(obj: DualNeverNum): string | undefined {
+  return obj["Infinity"];
+}
+
+function mixedDualNeverNumReadDotInf(obj: DualNeverNum): string | undefined {
+  return obj.Infinity;
+}
+
+function mixedDualNeverNumReadOptDotInf(
+  obj: DualNeverNum | undefined,
+): string | undefined {
+  return obj?.Infinity;
+}
+
+function mixedDualNeverNumWriteZero(obj: DualNeverNum): void {
+  obj["0"] = "hello";
+}
+
+function mixedDualNeverNumWriteInf(obj: DualNeverNum): void {
+  obj["Infinity"] = "hello";
+}
+
+function mixedDualNeverNumWriteDotInf(obj: DualNeverNum): void {
+  obj.Infinity = "hello";
+}
+
+function mixedDualNeverNumMixedRead(
+  obj: DualNeverNum,
+  k: "0" | "foo",
+): string | undefined {
+  return obj[k];
+}
+
+function mixedDualNeverNumMixedReadInf(
+  obj: DualNeverNum,
+  k: "Infinity" | "bar",
+): string | undefined {
+  return obj[k];
+}
+
+function mixedDualNeverNumMixedWrite(obj: DualNeverNum, k: "0" | "foo"): void {
+  obj[k] = "hello";
+}
+
+function mixedDualNeverNumMixedWriteInf(
+  obj: DualNeverNum,
+  k: "Infinity" | "bar",
+): void {
+  obj[k] = "hello";
+}
+
+function mixedDualNeverNumNumberLit(obj: DualNeverNum): void {
+  // @skjs-expect-error This index key is not assignable to the index signature: expected 'string', got 'number'
+  const v = obj[0];
+}
+
+// Named field "0" overrides `[k: number]: never`: mixed read succeeds and
+// includes `boolean`, while mixed write is rejected (`boolean & string`).
+function mixedDualNeverNumNamedZero(
+  obj: { 0: boolean; [k: string]: string; [k: number]: never },
+  k: "0" | "foo",
+): boolean | string | undefined {
+  return obj[k];
+}
+
+function mixedDualNeverNumNamedZeroWrite(
+  obj: { 0: boolean; [k: string]: string; [k: number]: never },
+  k: "0" | "foo",
+): void {
+  // @skjs-expect-error Type is not assignable to the assignment target's type
+  obj[k] = "hello";
+}
+
+// Never string index on dual-indexed object: non-numeric literal "foo" is
+// provably absent via `[k: string]: never`.
+function mixedDualNeverStrReadFoo(obj: DualNeverStr): void {
+  // @skjs-expect-error This index key is not assignable to the index signature: expected 'number', got 'string'
+  const v = obj["foo"];
+}
+
+function mixedDualNeverStrMixedRead(obj: DualNeverStr, k: "0" | "foo"): void {
+  // @skjs-expect-error This index key is not assignable to the index signature: expected 'number', got 'string'
+  const v = obj[k];
+}
+
+// Number-only index (no string index) with mixed key rejects non-numeric "foo".
+function mixedNumOnlyRead(obj: { [k: number]: number }, k: "0" | "foo"): void {
+  // @skjs-expect-error This index key is not assignable to the index signature: expected 'number', got 'string'
+  const v = obj[k];
+}
+
+// Named field + number index: mixed key "a" | "0" consults both.
+function mixedNamedAndNumRead(
+  obj: { a: number; [k: number]: string },
+  k: "a" | "0",
+): number | string | undefined {
+  return obj[k];
+}
+
+function mixedNamedAndNumWrite(
+  obj: { a: number; [k: number]: string },
+  k: "a" | "0",
+): void {
+  // @skjs-expect-error Type is not assignable to the assignment target's type
+  obj[k] = "hello";
+}
+
+// Union of string-indexed and number-indexed objects: "0" works on both
+// branches, while "0" | "foo" flags "foo" as missing on the number-only branch.
+function mixedUnionReceiverZeroRead(
+  obj: { [k: string]: string } | { [k: number]: number },
+): string | number | undefined {
+  return obj["0"];
+}
+
+function mixedUnionReceiverZeroWrite(
+  obj: { [k: string]: string } | { [k: number]: number },
+): void {
+  // @skjs-expect-error Type is not assignable to the assignment target's type
+  obj["0"] = "hello";
+}
+
+function mixedUnionReceiverMixedRead(
+  obj: { [k: string]: string } | { [k: number]: number },
+  k: "0" | "foo",
+): void {
+  // @skjs-expect-error Property 'foo' exists on some but not all members of the union type, so it may be absent
+  const v = obj[k];
+}
+
+// Arrays and tuples with mixed string-literal union keys.
+function mixedArrayValidRead(
+  arr: number[],
+  k: "0" | "length",
+): number | undefined {
+  return arr[k];
+}
+
+function mixedArrayInvalidRead(arr: number[], k: "0" | "foo"): void {
+  // @skjs-expect-error This index key is not assignable to the index signature: expected 'number', got 'string'
+  const v = arr[k];
+}
+
+function mixedTupleValidRead(
+  tup: [string, number],
+  k: "0" | "length",
+): string | number {
+  return tup[k];
+}
+
+function mixedTupleInvalidRead(tup: [string, number], k: "0" | "foo"): void {
+  // @skjs-expect-error This index key is not assignable to the index signature: expected 'number', got 'string'
+  const v = tup[k];
+}
+
+// Tuple out-of-bounds checks with string numeric literals and literal unions.
+// BUG: Tuple OOB check currently only inspects single numeric literals, so
+// string numeric literals and literal unions bypass it via ReadonlyArray's
+// number index.
+function mixedTupleOobStringLit(tup: [string, number]): void {
+  const v = tup["5"];
+}
+
+function mixedTupleOobStringUnion(
+  tup: [string, number],
+  k: "5" | "length",
+): void {
+  const v = tup[k];
+}
+
+function mixedTupleOobNegStringLit(tup: [string, number]): void {
+  const v = tup["-1"];
+}
+
+function mixedTupleOobInfStringLit(tup: [string, number]): void {
+  const v = tup["Infinity"];
+}
+
+function mixedTupleOobNumberUnion(tup: [string, number], k: 0 | 5): void {
+  const v = tup[k];
+}
