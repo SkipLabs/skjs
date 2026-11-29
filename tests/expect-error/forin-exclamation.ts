@@ -264,11 +264,13 @@ function testForInUndefinedAcceptedAtUndefinedType(v: {
   }
 }
 
-// Unsound narrowing cases (currently accepted because v[k]! strips all nullish)
+// Unsound narrowing cases (must be rejected: v[k]! preserves explicit null,
+// explicit undefined, and unknown from indexes, named fields, and dual indexes)
 function testForInIndexNullableUnsound(v: {
   [k: string]: number | null;
 }): void {
   for (const k in v) {
+    // @skjs-expect-error Type of value is not assignable to the variable's type annotation
     const val: number = v[k]!;
   }
 }
@@ -277,6 +279,7 @@ function testForInIndexUndefinedUnsound(v: {
   [k: string]: number | undefined;
 }): void {
   for (const k in v) {
+    // @skjs-expect-error Type of value is not assignable to the variable's type annotation
     const val: number = v[k]!;
   }
 }
@@ -293,6 +296,7 @@ function testForInNamedFieldNullUnsound(v: {
   [k: string]: number;
 }): void {
   for (const k in v) {
+    // @skjs-expect-error Type of value is not assignable to the variable's type annotation
     const val: number = v[k]!;
   }
 }
@@ -302,6 +306,7 @@ function testForInNamedFieldUndefinedUnsound(v: {
   [k: string]: number;
 }): void {
   for (const k in v) {
+    // @skjs-expect-error Type of value is not assignable to the variable's type annotation
     const val: number = v[k]!;
   }
 }
@@ -311,6 +316,7 @@ function testForInOptionalFieldExplicitUndefinedUnsound(v: {
   [k: string]: number;
 }): void {
   for (const k in v) {
+    // @skjs-expect-error Type of value is not assignable to the variable's type annotation
     const val: number = v[k]!;
   }
 }
@@ -320,6 +326,7 @@ function testForInDualIndexNullUnsound(v: {
   [k: number]: string | null;
 }): void {
   for (const k in v) {
+    // @skjs-expect-error Type of value is not assignable to the variable's type annotation
     const val: number | string = v[k]!;
   }
 }
@@ -329,6 +336,7 @@ function testForInDualIndexUndefinedUnsound(v: {
   [k: number]: string | undefined;
 }): void {
   for (const k in v) {
+    // @skjs-expect-error Type of value is not assignable to the variable's type annotation
     const val: number | string = v[k]!;
   }
 }
@@ -337,6 +345,7 @@ function testForInTypeParamNullableUnsound<T>(v: {
   [k: string]: T | null;
 }): void {
   for (const k in v) {
+    // @skjs-expect-error Type of value is not assignable to the variable's type annotation
     const val: T = v[k]!;
   }
 }
@@ -345,6 +354,7 @@ function testForInTypeParamUndefinedUnsound<T>(v: {
   [k: string]: T | undefined;
 }): void {
   for (const k in v) {
+    // @skjs-expect-error Type of value is not assignable to the variable's type annotation
     const val: T = v[k]!;
   }
 }
@@ -353,27 +363,26 @@ function testForInUnionObjectNullableUnsound(
   v: { [k: string]: number } | { [k: string]: string | null },
 ): void {
   for (const k in v) {
+    // @skjs-expect-error Type of value is not assignable to the variable's type annotation
     const val: number | string = v[k]!;
   }
 }
 
 function testForInAlwaysNullIndex(v: { [k: string]: null }): void {
   for (const k in v) {
-    // @skjs-expect-error This operator has no effect; the operand is always null or undefined
     const val: null = v[k]!;
   }
 }
 
 function testForInAlwaysUndefinedIndex(v: { [k: string]: undefined }): void {
   for (const k in v) {
-    // @skjs-expect-error This operator has no effect; the operand is always null or undefined
     const val: undefined = v[k]!;
   }
 }
 
 function testForInAlwaysNullNotArbitraryType(v: { [k: string]: null }): void {
   for (const k in v) {
-    // @skjs-expect-error This operator has no effect; the operand is always null or undefined
+    // @skjs-expect-error Type of value is not assignable to the variable's type annotation
     const val: number = v[k]!;
   }
 }

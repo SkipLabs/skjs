@@ -5,6 +5,7 @@ base class AccessKind uses XXHashable {
   | AKNormal()
   | AKLValue()
   | AKOptionalChain()
+  | AKPresentKey()
 }
 
 // A call argument that is a closure with at least one un-annotated parameter
@@ -2148,6 +2149,7 @@ extension class TypeChecker {
     };
     isOptionalChaining = accessKind is AKOptionalChain _;
     isLValue = accessKind is AKLValue _;
+    isPresentKey = accessKind is AKPresentKey _;
     optionalChainingIsUseless = isOptionalChaining;
     optionalChainingIsAlwaysUndefined = isOptionalChaining;
 
@@ -2170,6 +2172,7 @@ extension class TypeChecker {
         baseStypes,
         isOptionalChaining,
         isLValue,
+        isPresentKey,
         receiverNotes,
         addResultCase,
       );
@@ -2218,11 +2221,26 @@ extension class TypeChecker {
     baseStypes: STypes,
     isOptionalChaining: Bool,
     isLValue: Bool,
+    isPresentKey: Bool,
     receiverNotes: Array<(PosRange, String)>,
     addResultCase: TType -> void,
   ): (Bool, Bool) {
     optionalChainingIsUseless = isOptionalChaining;
     optionalChainingIsAlwaysUndefined = isOptionalChaining;
+    resolveField = (fd: TField, fieldPos: PosRange) ->
+      if (isPresentKey) {
+        fd.get
+      } else {
+        TFields::resolveFieldType(tcenv.subst, this, fd, fieldPos, isLValue)
+      };
+    resolveIndex = (idx: TField) ->
+      if (isLValue) {
+        idx.set
+      } else if (isPresentKey) {
+        idx.get
+      } else {
+        TType::unionUndefined(tcenv.subst, this, idx.get, pos)
+      };
     stypes = Vector::mcreateFromItems(baseStypes);
 
     while (!stypes.isEmpty()) {
@@ -2274,15 +2292,7 @@ extension class TypeChecker {
                 obj.maybeGetSymbol(tcenv.subst, this, symLit.val) match {
                 | Some(fd) ->
                   this.checkFieldAccess(tcenv, fd, symLit.pos);
-                  addResultCase(
-                    TFields::resolveFieldType(
-                      tcenv.subst,
-                      this,
-                      fd,
-                      symLit.pos,
-                      isLValue,
-                    ),
-                  );
+                  addResultCase(resolveField(fd, symLit.pos));
                   false
                 | None() -> true
                 }
@@ -2321,23 +2331,12 @@ extension class TypeChecker {
                 fatalError(msgs.toArray(), TSCode(2339))
               }
             | Some(index) ->
-              ty = if (isLValue) index.set else {
-                TType::unionUndefined(tcenv.subst, this, index.get, pos)
-              };
-              addResultCase(ty);
+              addResultCase(resolveIndex(index));
               // A general symbol may also name any declared symbol field.
               if (remainingIdxSType.primLiterals().isNone()) {
                 for (symFd in obj.namedFieldsForKeyKind(TSymbol())) {
                   this.checkFieldAccess(tcenv, symFd, idxPos);
-                  addResultCase(
-                    TFields::resolveFieldType(
-                      tcenv.subst,
-                      this,
-                      symFd,
-                      idxPos,
-                      isLValue,
-                    ),
-                  )
+                  addResultCase(resolveField(symFd, idxPos))
                 }
               }
             }
@@ -2357,15 +2356,7 @@ extension class TypeChecker {
                 } else {
                   partials.push(fieldLit.val)
                 };
-                addResultCase(
-                  TFields::resolveFieldType(
-                    tcenv.subst,
-                    this,
-                    fd,
-                    fieldLit.pos,
-                    isLValue,
-                  ),
-                );
+                addResultCase(resolveField(fd, fieldLit.pos));
                 false
               // Not a declared field: synthesize .call/.apply/.bind on a
               // function-typed receiver (read-only access).
@@ -2486,10 +2477,7 @@ extension class TypeChecker {
                 )
               }
             | Some(index) ->
-              ty = if (isLValue) index.set else {
-                TType::unionUndefined(tcenv.subst, this, index.get, pos)
-              };
-              addResultCase(ty);
+              addResultCase(resolveIndex(index));
               // A general (non-literal) key may resolve to a declared field at
               // runtime, not just the index signature, so both directions must
               // account for the declared fields it could hit:
@@ -2521,14 +2509,7 @@ extension class TypeChecker {
                     if (isLValue) {
                       addResultCase(numIdx.set)
                     } else if (!numIdx.get.isBottom()) {
-                      addResultCase(
-                        TType::unionUndefined(
-                          tcenv.subst,
-                          this,
-                          numIdx.get,
-                          pos,
-                        ),
-                      )
+                      addResultCase(resolveIndex(numIdx))
                     }
                   }
                 };
@@ -2536,15 +2517,7 @@ extension class TypeChecker {
                   remainingIdxSType.asPrimValueKind(),
                 )) {
                   this.checkFieldAccess(tcenv, namedFd, idxPos);
-                  addResultCase(
-                    TFields::resolveFieldType(
-                      tcenv.subst,
-                      this,
-                      namedFd,
-                      idxPos,
-                      isLValue,
-                    ),
-                  )
+                  addResultCase(resolveField(namedFd, idxPos))
                 }
               }
             }
@@ -4748,80 +4721,145 @@ extension class TypeChecker {
         this.writeCapturedTarget(tcenv, subExpr, setter, num);
         num
       | POExcl() ->
-        (isValid, tyWithoutNullish) = this.exprWithoutNullish(
-          pos,
-          tcenv,
-          subExpr,
-          mostPrecise,
-          true,
-        );
-        if (isValid) {
-          // Check if this is a for-in v[k]! pattern
-          forInMatch = tcenv.getForInContext().flatMap(ctx -> {
-            subExpr.value match {
-            | Get(
-              objExpr,
-              Expr(_, Var(keyName)),
-            ) if (
-              keyName.value == ctx.keyVar &&
-              ForInContext::exprToKey(objExpr) == Some(ctx.iterableKey)
-            ) ->
-              Some(ctx)
-            | _ -> None()
-            }
-          });
-          forInMatch match {
-          | Some(ForInContext{impureCall => None()}) ->
-            // Safe: v[k]! at beginning of for-in loop — allow it
-            void
-          | Some(ctx @ ForInContext{impureCall => Some(callPos)}) ->
-            // Unsafe: v[k]! after side effects in for-in loop
-            tcenv.error(
-              Array[
-                (
-                  pos,
-                  "The non-null assertion operator '!' is not allowed here",
-                ),
-                (callPos, "This call could have modified the collection"),
-                (
-                  subExpr.pos,
-                  `Move this to the beginning of the for-in loop, e.g.: const value = ${ctx.iterableKey
-                    .collect(Array)
-                    .join(".")}[${ctx.keyVar}]!`,
-                ),
-              ],
-              ESLintCode("@typescript-eslint/no-non-null-assertion"),
-            )
-          | None() ->
-            // Not a for-in pattern — original error
-            tcenv.error(
-              Array[
-                (pos, "The non-null assertion operator '!' is not allowed"),
-                (
-                  subExpr.pos,
-                  "This assertion is unsound and may cause runtime errors",
-                ),
-              ],
-              ESLintCode("@typescript-eslint/no-non-null-assertion"),
-            )
+        // Check whether this is a safe `for (const k in v) { ... v[k]! ... }`
+        // access before side effects. Inside such a loop, `k` is guaranteed to
+        // be a present key of `v`, so `v[k]!` soundly omits ONLY the synthetic
+        // absence `undefined` added by index / optional-field lookup — never
+        // `null`, an explicit `undefined` in the index or any reachable field,
+        // or `unknown`.
+        forInMatch = tcenv.getForInContext().flatMap(ctx -> {
+          subExpr.value match {
+          | Get(
+            objExpr,
+            Expr(_, Var(keyName)),
+          ) if (
+            keyName.value == ctx.keyVar &&
+            ForInContext::exprToKey(objExpr) == Some(ctx.iterableKey)
+          ) ->
+            Some(ctx)
+          | _ -> None()
           }
-        };
-        // ! changes reference nullishness, not the lasting contents of an
-        // aliased object. Apply the same null removal to its stable contract.
-        stableOperand = this.stableAliasExprType(
-          tcenv,
-          subExpr,
-          this.lookupExprType(tcenv, subExpr),
-        );
-        tcenv.!stableExprTypes[
-          (pos, tyWithoutNullish),
-        ] = stableOperand.mapSTypes(
-          tcenv.subst,
-          this,
-          Some(Covariant()),
-          stypes -> stypes.map(ss -> ss.filterSTypes(st -> !st.isNullish())),
-        );
-        tyWithoutNullish
+        });
+        forInMatch match {
+        | Some(ForInContext{impureCall => None()}) ->
+          subExpr.value match {
+          | Get(arr, idx) ->
+            // Replicate `Get` typing with `AKPresentKey()` so `arr` and `idx`
+            // are each typechecked once and `subExpr` is recorded in
+            // `exprTypes` for CFG/absint consumers.
+            this.warnAmbiguousEnumReverseAccess(tcenv, arr, idx);
+            objOrArray = this.expr(tcenv, arr, mostPrecise);
+            stableReceiver = this.stableAliasExprType(tcenv, arr, objOrArray);
+            idxType = this.expr(tcenv, idx, true);
+            !objOrArray = this.indexedReadReceiver(
+              tcenv,
+              objOrArray,
+              stableReceiver,
+              idx,
+            );
+            rawResult = this.getWithIndexType(
+              tcenv,
+              subExpr.pos,
+              objOrArray,
+              idxType,
+              idx.pos,
+              AKPresentKey(),
+              this.exprInvalidationNotes(tcenv, arr),
+            );
+            presentType = this.propertyReadType(
+              tcenv,
+              subExpr.pos,
+              objOrArray,
+              stableReceiver,
+              idxType,
+              rawResult,
+            );
+            tcenv.!exprEffectEpochs[subExpr.pos] = tcenv.effectEpoch;
+            tcenv.!exprTypes[(subExpr.pos, mostPrecise, false)] = presentType;
+            // Preserve the void hygiene warning if the present value contains `void`.
+            if (this.nonTopContainsVoid(tcenv, presentType)) {
+              tcenv.warning(
+                Array[
+                  (pos, "An expression of type 'void' cannot be used here"),
+                  (
+                    subExpr.pos,
+                    `This expression has type ${this.ppType(
+                      tcenv,
+                      presentType,
+                    )}`,
+                  ),
+                ],
+                ESLintCode("@typescript-eslint/no-confusing-void-expression"),
+              )
+            };
+            // Preserve the stable alias contract produced by `propertyReadType`.
+            tcenv.stableExprTypes
+              .maybeGet((subExpr.pos, presentType))
+              .each(stableTy ->
+                tcenv.!stableExprTypes[(pos, presentType)] = stableTy
+              );
+            presentType
+          | _ -> invariant_violation("forInMatch matched non-Get expression")
+          }
+        | _ ->
+          (isValid, tyWithoutNullish) = this.exprWithoutNullish(
+            pos,
+            tcenv,
+            subExpr,
+            mostPrecise,
+            true,
+          );
+          if (isValid) {
+            forInMatch match {
+            | Some(ctx @ ForInContext{impureCall => Some(callPos)}) ->
+              // Unsafe: v[k]! after side effects in for-in loop
+              tcenv.error(
+                Array[
+                  (
+                    pos,
+                    "The non-null assertion operator '!' is not allowed here",
+                  ),
+                  (callPos, "This call could have modified the collection"),
+                  (
+                    subExpr.pos,
+                    `Move this to the beginning of the for-in loop, e.g.: const value = ${ctx.iterableKey
+                      .collect(Array)
+                      .join(".")}[${ctx.keyVar}]!`,
+                  ),
+                ],
+                ESLintCode("@typescript-eslint/no-non-null-assertion"),
+              )
+            | _ ->
+              // Not a for-in pattern — original error
+              tcenv.error(
+                Array[
+                  (pos, "The non-null assertion operator '!' is not allowed"),
+                  (
+                    subExpr.pos,
+                    "This assertion is unsound and may cause runtime errors",
+                  ),
+                ],
+                ESLintCode("@typescript-eslint/no-non-null-assertion"),
+              )
+            }
+          };
+          // ! changes reference nullishness, not the lasting contents of an
+          // aliased object. Apply the same null removal to its stable contract.
+          stableOperand = this.stableAliasExprType(
+            tcenv,
+            subExpr,
+            this.lookupExprType(tcenv, subExpr),
+          );
+          tcenv.!stableExprTypes[
+            (pos, tyWithoutNullish),
+          ] = stableOperand.mapSTypes(
+            tcenv.subst,
+            this,
+            Some(Covariant()),
+            stypes -> stypes.map(ss -> ss.filterSTypes(st -> !st.isNullish())),
+          );
+          tyWithoutNullish
+        }
       }
 
     | c @ Closure(tparams, params, retTypeAstOpt, body) ->
