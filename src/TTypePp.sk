@@ -1142,16 +1142,7 @@ mutable class TypePp{
               pp.type(level, margin, eltTy);
             };
             pp.out(level, margin, ">")
-          | TInter(tys) ->
-            j = 0;
-            for (ity in tys) {
-              needsParens = pp.compositeNeedsParens(ity);
-              if (needsParens) pp.out(level, margin, "(");
-              pp.type(level, margin, ity);
-              if (needsParens) pp.out(level, margin, ")");
-              if (j < tys.size() - 1) pp.out(level, margin, " & ");
-              !j = j + 1;
-            }
+          | TInter(tys) -> pp.inter(level, margin, tys)
           | TClosed(_, inner) ->
             pp.out(level, margin, "Closed<");
             pp.type(level, margin, inner);
@@ -1177,16 +1168,7 @@ mutable class TypePp{
               pp.type(level, margin, eltTy);
             };
             pp.out(level, margin, ">")
-          | TInter(tys) ->
-            i = 0;
-            for (ity in tys) {
-              needsParens = pp.compositeNeedsParens(ity);
-              if (needsParens) pp.out(level, margin, "(");
-              pp.type(level, margin, ity);
-              if (needsParens) pp.out(level, margin, ")");
-              if (i < tys.size() - 1) pp.out(level, margin, " & ");
-              !i = i + 1;
-            }
+          | TInter(tys) -> pp.inter(level, margin, tys)
           | TClosed(_, inner) ->
             pp.out(level, margin, "Closed<");
             pp.type(level, margin, inner);
@@ -1196,6 +1178,41 @@ mutable class TypePp{
         }
       },
     );
+  }
+
+  // Render intersection members in deterministic lexicographical order of
+  // their rendered strings rather than TType's XXHash-based ArraySet order,
+  // so diagnostic output does not depend on hash function details.
+  private mutable fun inter(
+    level: Int,
+    margin: Margin,
+    tys: ArraySet<TType>,
+  ): void {
+    // Render each member in a scratch printer (without mutating `this.names`
+    // yet) solely to establish a stable display order; then emit into `this`
+    // in that order so line wrapping and `PpNames` recording stay intact.
+    ordered = tys
+      .values()
+      .map(ity -> {
+        key = rawPrettyPrint(
+          true,
+          pp -> pp.type(0, Margin{max_depth => margin.max_depth}, ity),
+          this.substValues,
+          this.verbose,
+          this.applyType,
+        );
+        (key, ity)
+      })
+      .collect(Array)
+      .sortedBy(p ~> p.i0);
+    for (i => pair in ordered) {
+      ity = pair.i1;
+      needsParens = this.compositeNeedsParens(ity);
+      if (needsParens) this.out(level, margin, "(");
+      this.type(level, margin, ity);
+      if (needsParens) this.out(level, margin, ")");
+      if (i < ordered.size() - 1) this.out(level, margin, " & ");
+    }
   }
 
   // Whether `ty` must be parenthesized when embedded in a composite

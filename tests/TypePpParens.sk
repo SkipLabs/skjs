@@ -28,9 +28,17 @@ fun testInterAtomMembersUnparenthesized(): void {
 }
 
 @test
+fun testInterMembersSortedDeterministically(): void {
+  ty1 = SKJS.TType::unexpandedInter(namedInst("Z"), namedInst("A"));
+  ty2 = SKJS.TType::unexpandedInter(namedInst("A"), namedInst("Z"));
+  SKTest.expectEq("A & Z", renderType(ty1));
+  SKTest.expectEq("A & Z", renderType(ty2));
+}
+
+@test
 fun testInterUnionMemberParenthesized(): void {
   ty = SKJS.TType::unexpandedInter(numberLiteralUnion(), namedInst("A"));
-  SKTest.expectEq("A & (1 | 2)", renderType(ty));
+  SKTest.expectEq("(1 | 2) & A", renderType(ty));
 }
 
 fun arrayOf(name: String, elt: SKJS.TType): SKJS.TType {
