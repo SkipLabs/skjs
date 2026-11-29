@@ -1946,6 +1946,11 @@ extension class TType {
     if (subst.isObservingTypeReads()) {
       return None()
     };
+    // When openTy contains no TVars anywhere, there is nothing to grow or
+    // structurally decompose for TVars. Skip expanding openTy and boundTy!
+    if (subst.caches().isVarFree(openTy)) {
+      return None()
+    };
     // First failed constraint check from speculative growth. It is only
     // rendered by isSub_ if the overall subtyping check also fails. Note the
     // approximation: this is the first failure on *any* TVar reached by the
@@ -1985,7 +1990,16 @@ extension class TType {
     // individually, growing only the uncovered ones. expand(None()) unfolds
     // TSInst/TInter/TArrayLit into clauses so aliases on boundTy are
     // decomposed the same way openTy's are, giving symmetric precision.
-    expandedBound = boundTy.expand(subst, tenv, None());
+    expandedBoundOpt: ?TType = None();
+    getExpandedBound = () -> {
+      expandedBoundOpt match {
+      | Some(b) -> b
+      | None() ->
+        b = boundTy.expand(subst, tenv, None());
+        !expandedBoundOpt = Some(b);
+        b
+      }
+    };
     growUncovered = (
       tvar: TVar,
       boundBeforeConstraint: ?SortedMap<TVarID, SubstValue>,
@@ -1993,6 +2007,7 @@ extension class TType {
       if (expandedOpen.clauses.isEmpty()) {
         subst.grow(tenv, tvar, boundTy, variance, boundBeforeConstraint)
       } else {
+        expandedBound = getExpandedBound();
         for (boundInst in expandedBound.insts) {
           boundInst match {
           | tv @ TVar _ ->
