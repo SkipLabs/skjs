@@ -548,8 +548,110 @@ function testFreshLiteralToExplicitJsonGeneric(): void {
 // gate never fires; catching it needs a separate escape-seal at the inference
 // grow site.
 declare function idObj<T>(x: T): T;
+declare function idArr<T>(x: Array<T>): Array<T>;
+declare function dupObj<T>(x: T): [T, T];
+declare function idHasX<T extends { x: string }>(x: T): T;
+
+class GenericBox<T> {
+  value: T;
+  constructor(value: T) {
+    this.value = value;
+  }
+}
+
 function testEscapedInferredLiteralStaysClosed(): void {
   const r = idObj({ x: 1 });
   // TODO(#678): still accepted — needs an escape-seal at the generic grow site.
   const v: { [k: string]: number } = r;
+}
+
+function testEscapedInferredLiteralReadonlyIndex(): void {
+  const r = idObj({ x: 1 });
+  // TODO(#678): still accepted — needs an escape-seal at the generic grow site.
+  const v: { readonly [k: string]: number } = r;
+}
+
+function testEscapedLocalObjectVarThroughGeneric(): void {
+  const o = { x: 1 };
+  const r = idObj(o);
+  // TODO(#678): still accepted — needs an escape-seal at the generic grow site.
+  const v: { [k: string]: number } = r;
+}
+
+function testEscapedLocalWithPriorResidualIndexThroughGeneric(): void {
+  const o = {};
+  const c: { a?: number; [k: string]: string } = o;
+  const r = idObj(o);
+  // TODO(#678): still accepted — `c.a = 1` then `g["a"]` reads `1` as `string`.
+  const g: { [k: string]: string } = r;
+}
+
+function testEscapedLocalWithPriorResidualIndexThroughConstrainedGeneric(): void {
+  const o = { x: "a" };
+  const c: { x: string; a?: number; [k: string]: string } = o;
+  const r = idHasX(o);
+  // TODO(#678): still accepted — prior synthetic index survives constrained generic grow.
+  const g: { [k: string]: string } = r;
+}
+
+function testEscapedNestedLiteralThroughGeneric(): void {
+  const r = idObj({ inner: { x: 1 } });
+  // TODO(#678): still accepted — nested literal keeps its synthetic index across generic grow.
+  const v: { [k: string]: number } = r.inner;
+}
+
+function testEscapedArrayOfLiteralThroughGeneric(): void {
+  const r = idArr([{ x: 1 }]);
+  const first = r[0];
+  if (first !== undefined) {
+    // TODO(#678): still accepted — array-element literal keeps its synthetic index across generic grow.
+    const v: { [k: string]: number } = first;
+  }
+}
+
+function testEscapedTupleOfLiteralThroughGeneric(): void {
+  const r = idObj([{ x: 1 }]);
+  // TODO(#678): still accepted — tuple-element literal keeps its synthetic index across generic grow.
+  const v: { [k: string]: number } = r[0];
+}
+
+function testEscapedDupConflictingViews(): void {
+  const pair = dupObj({ x: 1 });
+  // TODO(#678): still accepted — both aliases keep the synthetic index, allowing conflicting writes.
+  const a: { x: number; y?: string } = pair[0];
+  const b: { [k: string]: number } = pair[1];
+}
+
+function testEscapedLiteralThroughGenericClass(): void {
+  const b = new GenericBox({ x: 1 });
+  // TODO(#678): still accepted — literal escaping through generic class keeps its synthetic index.
+  const v: { [k: string]: number } = b.value;
+}
+
+function testEscapedConstrainedJsonIncompatibleOptional(): void {
+  const r = processJsonRec({ name: "test", nested: { value: 42 } });
+  // TODO(#678): still accepted — bound synthetic index bypasses optional-field check.
+  const a: { name: JsonRec; extra?: boolean } = r;
+}
+
+// Legitimate non-escaping / explicit-index / property-access uses stay accepted.
+function testEscapedInferredLiteralLegitimateUses(): void {
+  const r = idObj({ x: 1 });
+  const x: number = r.x;
+
+  const explicit: { [k: string]: number } = idObj<{ [k: string]: number }>({
+    x: 1,
+  });
+
+  const indexed: { [k: string]: number } = { x: 1 };
+  const roundtrip = idObj(indexed);
+  const okIndexed: { [k: string]: number } = roundtrip;
+
+  const constObj = idObj({ x: 1 } as const);
+  const okReadonly: { readonly [k: string]: number } = constObj;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  const badMutable: { [k: string]: number } = constObj;
+
+  const json = processJsonRec({ name: "test", nested: { value: 42 } });
+  const okJson: JsonRec = json;
 }
