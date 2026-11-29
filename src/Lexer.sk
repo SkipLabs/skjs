@@ -319,6 +319,19 @@ mutable class Lexer private {
     this.peek().map(x -> x.kind)
   }
 
+  // Returns true if there is a JS line terminator between `this.pos` and the
+  // start of the next token (including inside a block comment).
+  readonly fun hasLineTerminatorBeforeNext(): Bool {
+    this.peek() match {
+    | None() -> false
+    | Some(tok) ->
+      for (i in Range(this.pos, tok.posStart.value)) {
+        if (isJSLineTerminator(this.contents[i])) return true
+      };
+      false
+    }
+  }
+
   readonly fun peekRawStr(): ?String {
     this.peek().map(this.getTokenRawStringContent)
   }
