@@ -196,3 +196,182 @@ function fullReadonlyWithSink<T extends readonly string[]>(
   // If T = string[], mutator could call .push() on the rest array.
   mutator(args);
 }
+
+///////////////////////////////////////////////////////////////////////////////
+// Additional tuple, alias, union, intersection, arrow, method, and constructor
+// rest-parameter cases (pinned before the fix)
+///////////////////////////////////////////////////////////////////////////////
+
+type Pair = [string, number];
+type NestedNumbers = Numbers;
+type NestedPair = Pair;
+type GenericItems<T> = T[];
+type GenericPair<A, B> = [A, B];
+type ArrayOrTuple = number[] | [string, number];
+type TupleUnion = [string, number] | [boolean];
+type TaggedNumbers = number[] & { readonly tag?: string };
+type TaggedPair = [string, number] & { readonly tag?: string };
+
+// Tuple rest: reads and readonly tuple assignment work; mutation & mutable
+// tuple escape are unsound (pinned as accepted before fix).
+function tupleRestRead(...args: [string, number]): readonly [string, number] {
+  const _s: string = args[0];
+  const _n: number = args[1];
+  return args;
+}
+
+// FIXME: mutable tuple escape should be rejected
+function tupleRestRejectsMutableTuple(...args: [string, number]): void {
+  const mut: [string, number] = args;
+}
+
+// Tuple alias rest
+// FIXME: tuple alias rest should reject index mutation and mutable tuple escape
+function tupleAliasMutation(...args: Pair): void {
+  args[0] = "y";
+}
+
+function tupleAliasEscape(...args: Pair): void {
+  const mut: [string, number] = args;
+}
+
+function tupleAliasRead(...args: Pair): readonly [string, number] {
+  return args;
+}
+
+// Nested alias rest (alias to alias)
+// FIXME: nested array alias rest should reject mutation and Array assignment
+function nestedAliasMutation(...nums: NestedNumbers): void {
+  nums.push(1);
+}
+
+function nestedAliasEscape(...nums: NestedNumbers): void {
+  const arr: number[] = nums;
+}
+
+// FIXME: nested tuple alias rest should reject index mutation
+function nestedTupleAliasMutation(...pair: NestedPair): void {
+  pair[1] = 99;
+}
+
+// Generic type aliases
+// FIXME: generic array alias rest should reject mutation and Array assignment
+function genericAliasRest<T>(...items: GenericItems<T>): void {
+  const arr: Array<T> = items;
+}
+
+// FIXME: generic tuple alias rest should reject mutable tuple escape
+function genericTupleAliasRest<A, B>(...pair: GenericPair<A, B>): void {
+  const mut: [A, B] = pair;
+}
+
+// Union rest params containing mutable arrays / tuples
+// FIXME: union of mutable array and tuple should be readonly
+function unionArrayOrTupleMutation(...args: ArrayOrTuple): void {
+  const mut: number[] | [string, number] = args;
+}
+
+// FIXME: union of mutable tuples should reject index mutation
+function unionTupleMutation(...args: TupleUnion): void {
+  const mut: [string, number] | [boolean] = args;
+}
+
+// Intersection rest params containing mutable arrays / tuples
+// FIXME: intersection with mutable array should reject push
+function interArrayMutation(...args: TaggedNumbers): void {
+  args.push(1);
+}
+
+// FIXME: intersection with mutable tuple should reject index mutation
+function interTupleMutation(...args: TaggedPair): void {
+  args[0] = "z";
+}
+
+// Arrow functions
+function testArrowRestParams(): void {
+  // FIXME: arrow function tuple rest should reject index mutation
+  const arrowTupleMutation = (...args: [string, number]): void => {
+    args[0] = "x";
+  };
+
+  // FIXME: arrow function alias rest should reject push
+  const arrowAliasMutation = (...nums: Numbers): void => {
+    nums.push(1);
+  };
+
+  arrowTupleMutation("a", 1);
+  arrowAliasMutation(1, 2);
+}
+
+// Generic rest parameter with mutable tuple or nested alias constraint
+// FIXME: mutable tuple constraint on generic rest param should be rejected
+function genericMutableTupleConstraint<T extends [string, number]>(
+  ...args: T
+): void {
+  args[0] = "x";
+}
+
+// FIXME: nested mutable alias constraint on generic rest param should be rejected
+function genericNestedAliasConstraint<T extends NestedNumbers>(
+  ...args: T
+): void {
+  args.push(1);
+}
+
+// Class methods and constructors
+class RestParamClass {
+  // FIXME: constructor tuple rest should reject index mutation
+  constructor(...args: [string, number]) {
+    args[0] = "x";
+  }
+
+  // FIXME: method tuple rest should reject index mutation
+  methodTuple(...args: [string, number]): void {
+    args[1] = 2;
+  }
+
+  // FIXME: method alias rest should reject push
+  methodAlias(...nums: Numbers): void {
+    nums.push(1);
+  }
+}
+
+// Callers and function-type subtyping with tuple & alias rest params
+function testTupleAndAliasCallers(): void {
+  const _r1 = tupleRestRead("a", 1);
+  const tup: [string, number] = ["a", 1];
+  const roTup: readonly [string, number] = ["a", 1];
+  const _r2 = tupleRestRead(...tup);
+  const _r3 = tupleRestRead(...roTup);
+  const _r4 = tupleAliasRead("a", 1);
+  const _r5 = tupleAliasRead(...tup);
+  const _r6 = tupleAliasRead(...roTup);
+
+  const arr: number[] = [1, 2];
+  const roArr: readonly number[] = [1, 2];
+  const _r7 = aliasRest(1, 2);
+  const _r8 = aliasRest(...arr);
+  const _r9 = aliasRest(...roArr);
+
+  const _fn1: (...args: [string, number]) => readonly [string, number] =
+    tupleRestRead;
+  const _fn2: (a: string, b: number) => readonly [string, number] =
+    tupleRestRead;
+  const _fn3: (...args: Pair) => void = (_a: string, _b: number): void => {};
+  const _fn4: (
+    ...args: readonly [string, number]
+  ) => readonly [string, number] = tupleRestRead;
+  const _fn5: (...args: [string, number]) => void = (
+    ..._args: readonly [string, number]
+  ): void => {};
+  const _fn6: (...nums: Numbers) => void = (
+    ..._nums: readonly number[]
+  ): void => {};
+  const _fn7: (...args: [string, number]) => void = (
+    ..._args: [string, number]
+  ): void => {};
+
+  const c = new RestParamClass("a", 1);
+  c.methodTuple("a", 1);
+  c.methodAlias(1, 2);
+}
