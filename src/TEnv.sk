@@ -1373,6 +1373,8 @@ base class TEnv{
     fields = mutable Map[];
     symbolFields = mutable Map[];
     indexes = mutable Vector[];
+    callSigs = mutable Vector[];
+    newSigs = mutable Vector[];
     thisType = TType::inst(className, TArgs(targs));
     !this.bindings["this"] = thisType;
     this.addFields(
@@ -1384,6 +1386,8 @@ base class TEnv{
       None(),
       className,
       targs,
+      callSigs,
+      newSigs,
       fieldType ~> {
         filter(fieldType) && !fieldType.isStatic()
       },
@@ -1393,11 +1397,25 @@ base class TEnv{
     // instance type is structural -- interfaces, and ambient classes from
     // .d.ts stubs (rule 35) -- so an array or function carrying the members
     // inhabits it and those facts are unknown (unless the isArray brand field
-    // overrides, as for Array itself).
+    // overrides, as for Array itself). A declared call/construct signature
+    // (interface bodies only) upgrades that to present-with-signature.
     classIds = this.classIdentity(tcenvb, c);
     (isArray, call, new) = classIds match {
     | Some _ -> (Some(false), CAbsent(), CAbsent())
-    | None() -> (None(), CUnknown(), CUnknown())
+    | None() ->
+      (
+        None(),
+        if (callSigs.isEmpty()) {
+          CUnknown()
+        } else {
+          CPresent(TFuns::multiple(callSigs.toArray(), className.pos))
+        },
+        if (newSigs.isEmpty()) {
+          CUnknown()
+        } else {
+          CPresent(TFuns::multiple(newSigs.toArray(), className.pos))
+        },
+      )
     };
     tIndexes = TIndexes::create(tcenvb, this, indexes);
     TFields::create{
@@ -1523,6 +1541,8 @@ base class TEnv{
       Some(c.tparams),
       className,
       targs,
+      mutable Vector[],
+      mutable Vector[],
       fieldType ~> fieldType.isStatic(),
     );
     // Collect static members without instance arguments. The construct
@@ -1855,6 +1875,8 @@ base class TEnv{
     isStatic: ?Array<TypeParam>,
     className: Name,
     targs: Array<TType>,
+    callSigs: mutable Vector<TFun>,
+    newSigs: mutable Vector<TFun>,
     filter: ClassFieldValue ~> Bool,
   ): void {
     (!this, clss) = this.processClassSetup(
@@ -1875,6 +1897,13 @@ base class TEnv{
     // bases pay for it, and normalizing an extends clause can disturb the
     // tparam bindings of the enclosing class). An identical repeat is walked
     // only once.
+    // Collect each base's call/construct signatures into fresh vectors and
+    // append them in left-to-right `extends` order. Sharing the caller's
+    // vectors directly would let a second base prepend its own signatures
+    // ahead of the first base's (`interface C extends A, B` must keep A
+    // before B, matching tsc).
+    baseCallSigs = mutable Vector<TFun>[];
+    baseNewSigs = mutable Vector<TFun>[];
     baseTypes = mutable Map<String, Type>[];
     for (cls in clss) {
       for (extend in cls.extends_) {
@@ -1911,6 +1940,8 @@ base class TEnv{
           | None() ->
             baseTypes![parentName.value] = extend;
             if (this.hasClassDef(tcenvb, parentName)) {
+              extCallSigs = mutable Vector<TFun>[];
+              extNewSigs = mutable Vector<TFun>[];
               this.addFields(
                 tcenvb,
                 acc,
@@ -1922,8 +1953,12 @@ base class TEnv{
                 if (isStatic is Some _) Array[] else {
                   paramTArgs.map(targ -> this.normalize(tcenvb, targ))
                 },
+                extCallSigs,
+                extNewSigs,
                 filter,
-              )
+              );
+              for (tf in extCallSigs) baseCallSigs.push(tf);
+              for (tf in extNewSigs) baseNewSigs.push(tf);
             } else {
               // The extends target is not a class or interface. tsc allows an
               // interface to extend a type alias as long as the alias resolves to
@@ -1962,24 +1997,33 @@ base class TEnv{
     ownFields = mutable Map<FieldNameString, TField>[];
     ownMethods = mutable Set<FieldNameString>[];
     ownIndexKinds = mutable Set<String>[];
-    ownFieldEntries = mutable Vector<(Class, ClassField)>[];
-    for (cls in clss) {
+    ownFieldEntries = mutable Vector<(Int, Class, ClassField)>[];
+    for (declIdx => cls in clss) {
       for (field in this.getClassFields(tcenvb.context, cls)) {
-        ownFieldEntries.push((cls, field))
+        ownFieldEntries.push((declIdx, cls, field))
       }
     };
+    // Call/construct signatures declared directly by these declarations
+    // (interface bodies only), bucketed per declaration so merged interfaces
+    // emit later declarations first (preserving top-to-bottom order within
+    // each declaration, matching tsc) before inherited signatures.
+    reverseMergedDecls =
+      clss.size() > 1 &&
+      clss.all(c -> c.kind is CKInterface());
+    ownCallSigBuckets = Array::fillBy(clss.size(), _ -> mutable Vector<TFun>[]);
+    ownNewSigBuckets = Array::fillBy(clss.size(), _ -> mutable Vector<TFun>[]);
     // Same-name method declarations accumulate as an overload set (tsc
     // merges them within a class body and across merged interface
     // declarations). methodGroups[name] tracks the first member's field plus
-    // every member's signature, in declaration order; the field stored in
-    // `acc` is rebuilt after the loop with the merged TFuns. Like top-level
-    // functions, the implementation (body-bearing) signature is excluded
-    // from the callable set when signature-only overloads exist.
+    // per-declaration buckets of all/sig-only signatures; merged interfaces
+    // emit later declarations first (preserving intra-declaration order).
+    // Like top-level functions, the implementation (body-bearing) signature is
+    // excluded from the callable set when signature-only overloads exist.
     methodGroups = mutable Map<
       FieldNameString,
-      (TField, Array<TFun>, Array<TFun>),
+      (TField, Array<mutable Vector<TFun>>, Array<mutable Vector<TFun>>),
     >[];
-    for ((cls, fieldType) in ownFieldEntries) {
+    for ((declIdx, cls, fieldType) in ownFieldEntries) {
       fieldType match {
       | field @ ClassFieldValue _ ->
         if (!filter(field)) continue;
@@ -2121,6 +2165,34 @@ base class TEnv{
       | fd @ ClassFieldMethod _ ->
         metIsStatic = fd.isStatic();
         if (metIsStatic != isStatic.isSome()) continue;
+        // Interface call/construct signatures are not named fields: collect
+        // them into the signature sets instead of `acc`. A `new (...)` member
+        // of an interface is a construct signature (in a class it stays a
+        // plain method named "new"); an optional `new?(): T` is an optional
+        // method named "new", not a construct signature (matching tsc).
+        // Instance side only; like object type literals, the signatures carry
+        // no implicit `this`.
+        sigTarget = if (
+          isStatic is None() &&
+          cls.kind is CKInterface() &&
+          fd.optional is None()
+        ) {
+          fd.name match {
+          | FNEmpty(_) -> Some(ownCallSigBuckets[declIdx])
+          | FNNormal(Name(_, "new")) -> Some(ownNewSigBuckets[declIdx])
+          | _ -> None()
+          }
+        } else {
+          None()
+        };
+        sigTarget match {
+        | Some(target) ->
+          sigCgNode = CGNode::create(Method(fd.name, className, false));
+          sigFuns = this.funDecl(tcenvb, None(), fd, sigCgNode);
+          for (tf in sigFuns.allFuns()) target.push(tf);
+          continue
+        | None() -> void
+        };
         cgNode = CGNode::create(Method(fd.name, className, metIsStatic));
         // Populate the implicit `this` type (the enclosing class instance) for
         // every non-static method. This closes the "detached method call"
@@ -2149,6 +2221,19 @@ base class TEnv{
         | FNNormal(name) -> FKName(name, TString())
         | FNComputed(keyExpr) ->
           this.resolveComputedKeyFieldKey(tcenvb, keyExpr)
+        | other ->
+          // Unreachable today: call signatures (FNEmpty) are routed to the
+          // signature sets above, and index names never become methods.
+          tcenvb.error(
+            Array[
+              (
+                other.getPos(),
+                "This field name syntax is not supported by SKJS",
+              ),
+            ],
+            SKJSCode(2024),
+          );
+          FKName(Name(other.getPos(), other.getName()), TString())
         } match {
         | FKSymbol(exprPos, uniqueId) ->
           field = TField::create{
@@ -2176,34 +2261,61 @@ base class TEnv{
 
           this.recordOwnField(tcenvb, ownFields, ownMethods, field, true);
           acc![field.name] = field;
-          // Accumulate same-name methods into one overload set, in
-          // declaration order. Get/set accessors are not overloads, so they
-          // never merge.
+          // Accumulate same-name methods into one overload set, bucketed per
+          // declaration so merged interfaces emit later declarations first
+          // while preserving order within each declaration. Get/set accessors
+          // are not overloads, so they never merge.
           if (fd.isGetSet is None()) {
-            entry = methodGroups.maybeGet(field.name);
-            (firstField, allFuns, sigFuns) = entry match {
+            (firstField, allBuckets, sigBuckets) = methodGroups.maybeGet(
+              field.name,
+            ) match {
             | Some(e) -> e
-            | None() -> (field, Array[], Array[])
+            | None() ->
+              e = (
+                field,
+                Array::fillBy(clss.size(), _ -> mutable Vector<TFun>[]),
+                Array::fillBy(clss.size(), _ -> mutable Vector<TFun>[]),
+              );
+              methodGroups![field.name] = e;
+              e
             };
-            newAll = allFuns.concat(metTFuns.allFuns());
-            newSig = if (fd.hasBody) {
-              sigFuns
-            } else {
-              sigFuns.concat(metTFuns.allFuns())
+            for (tf in metTFuns.allFuns()) {
+              allBuckets[declIdx].push(tf);
+              if (!fd.hasBody) sigBuckets[declIdx].push(tf)
             };
-            methodGroups![field.name] = (firstField, newAll, newSig)
+            _ = firstField
           }
         }
       }
     };
+    flattenBuckets = (buckets: Array<mutable Vector<TFun>>) -> {
+      out = mutable Vector<TFun>[];
+      if (reverseMergedDecls) {
+        for (i in Range(0, buckets.size())) {
+          for (tf in buckets[buckets.size() - 1 - i]) out.push(tf)
+        }
+      } else {
+        for (bucket in buckets) {
+          for (tf in bucket) out.push(tf)
+        }
+      };
+      out.toArray()
+    };
+    // Emit own call/construct signatures first (derived-first, and later
+    // merged interface declarations before earlier ones), then inherited ones
+    // in left-to-right `extends` order — matching tsc.
+    for (tf in flattenBuckets(ownCallSigBuckets)) callSigs.push(tf);
+    for (tf in baseCallSigs) callSigs.push(tf);
+    for (tf in flattenBuckets(ownNewSigBuckets)) newSigs.push(tf);
+    for (tf in baseNewSigs) newSigs.push(tf);
     // Rebuild overloaded method fields now that every declaration of the
     // merged name has been seen: the sig-only/impl split is only final once
     // all members are in, and the callable set excludes the implementation
     // signature whenever at least one signature-only overload exists.
     methodGroups.each((name, grp) -> {
       firstField = grp.i0;
-      allFuns = grp.i1;
-      sigFuns = grp.i2;
+      allFuns = flattenBuckets(grp.i1);
+      sigFuns = flattenBuckets(grp.i2);
       finalFuns = if (sigFuns.isEmpty()) allFuns else sigFuns;
       mergedType = TType::single(
         TObject::createCall(TFuns::multiple(finalFuns, firstField.pos)),
@@ -5352,10 +5464,11 @@ base class TEnv{
         cgNode = CGNode::create(AnonymousFunDef(fd));
         // Named method-syntax members are attach-only shape methods; the
         // object's call/new signatures are not (the object itself is invoked).
+        // An optional `new?(): T` is an optional method named "new", not a
+        // construct signature (matching tsc).
         isShapeMethod = fd.name match {
-        | FNNormal(Name(_, "new"))
-        | FNEmpty(_) ->
-          false
+        | FNNormal(Name(_, "new")) if (fd.optional is None()) -> false
+        | FNEmpty(_) -> false
         | SimpleFieldName _ -> true
         };
         isConstructSig = fd.name is FNNormal(Name(_, "new"));
@@ -5368,7 +5481,7 @@ base class TEnv{
           !isConstructSig,
         );
         fd.name match {
-        | FNNormal(Name(_, "new")) ->
+        | FNNormal(Name(_, "new")) if (fd.optional is None()) ->
           // Construct signatures accumulate: `{ new (x: string): A; new (x: number): A }`
           // is a construct overload set, resolved like call overloads.
           !new = Some(static::mergeSigSet(new, tFuns, fd.name.getPos()))
