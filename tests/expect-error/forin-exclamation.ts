@@ -202,6 +202,183 @@ function testForInAssignToIterableProperty(v: { [key: string]: number }): void {
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+// Soundness: v[k]! in for-in must only drop synthetic absence `undefined`,
+// never explicit `null`, explicit `undefined`, or `unknown` from index
+// signatures, reachable named fields, or dual number indexes.
+///////////////////////////////////////////////////////////////////////////////
+
+// Positive cases: named fields / exact optional fields / non-nullish values
+function testForInWithNamedFieldSafe(v: {
+  a: string;
+  [k: string]: number;
+}): void {
+  for (const k in v) {
+    const val: number | string = v[k]!;
+  }
+}
+
+function testForInWithExactOptionalFieldSafe(v: {
+  a?: string;
+  [k: string]: number;
+}): void {
+  for (const k in v) {
+    // Under exact optionality, if key "a" is present it holds `string`, not `undefined`
+    const val: number | string = v[k]!;
+  }
+}
+
+function testForInDualIndexSafe(v: {
+  [k: string]: number;
+  [k: number]: string;
+}): void {
+  for (const k in v) {
+    const val: number | string = v[k]!;
+  }
+}
+
+function testForInTypeParamSafe<T>(v: { [k: string]: T }): void {
+  for (const k in v) {
+    const val: T = v[k]!;
+  }
+}
+
+function testForInUnknownSafe(v: { [k: string]: unknown }): void {
+  for (const k in v) {
+    const val: unknown = v[k]!;
+  }
+}
+
+function testForInNullableAcceptedAtNullableType(v: {
+  [k: string]: number | null;
+}): void {
+  for (const k in v) {
+    const val: number | null = v[k]!;
+  }
+}
+
+function testForInUndefinedAcceptedAtUndefinedType(v: {
+  [k: string]: number | undefined;
+}): void {
+  for (const k in v) {
+    const val: number | undefined = v[k]!;
+  }
+}
+
+// Unsound narrowing cases (currently accepted because v[k]! strips all nullish)
+function testForInIndexNullableUnsound(v: {
+  [k: string]: number | null;
+}): void {
+  for (const k in v) {
+    const val: number = v[k]!;
+  }
+}
+
+function testForInIndexUndefinedUnsound(v: {
+  [k: string]: number | undefined;
+}): void {
+  for (const k in v) {
+    const val: number = v[k]!;
+  }
+}
+
+function testForInIndexUnknownNotObject(v: { [k: string]: unknown }): void {
+  for (const k in v) {
+    // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+    const val: {} = v[k]!;
+  }
+}
+
+function testForInNamedFieldNullUnsound(v: {
+  a: null;
+  [k: string]: number;
+}): void {
+  for (const k in v) {
+    const val: number = v[k]!;
+  }
+}
+
+function testForInNamedFieldUndefinedUnsound(v: {
+  a: number | undefined;
+  [k: string]: number;
+}): void {
+  for (const k in v) {
+    const val: number = v[k]!;
+  }
+}
+
+function testForInOptionalFieldExplicitUndefinedUnsound(v: {
+  a?: number | undefined;
+  [k: string]: number;
+}): void {
+  for (const k in v) {
+    const val: number = v[k]!;
+  }
+}
+
+function testForInDualIndexNullUnsound(v: {
+  [k: string]: number;
+  [k: number]: string | null;
+}): void {
+  for (const k in v) {
+    const val: number | string = v[k]!;
+  }
+}
+
+function testForInDualIndexUndefinedUnsound(v: {
+  [k: string]: number;
+  [k: number]: string | undefined;
+}): void {
+  for (const k in v) {
+    const val: number | string = v[k]!;
+  }
+}
+
+function testForInTypeParamNullableUnsound<T>(v: {
+  [k: string]: T | null;
+}): void {
+  for (const k in v) {
+    const val: T = v[k]!;
+  }
+}
+
+function testForInTypeParamUndefinedUnsound<T>(v: {
+  [k: string]: T | undefined;
+}): void {
+  for (const k in v) {
+    const val: T = v[k]!;
+  }
+}
+
+function testForInUnionObjectNullableUnsound(
+  v: { [k: string]: number } | { [k: string]: string | null },
+): void {
+  for (const k in v) {
+    const val: number | string = v[k]!;
+  }
+}
+
+function testForInAlwaysNullIndex(v: { [k: string]: null }): void {
+  for (const k in v) {
+    // @skjs-expect-error This operator has no effect; the operand is always null or undefined
+    const val: null = v[k]!;
+  }
+}
+
+function testForInAlwaysUndefinedIndex(v: { [k: string]: undefined }): void {
+  for (const k in v) {
+    // @skjs-expect-error This operator has no effect; the operand is always null or undefined
+    const val: undefined = v[k]!;
+  }
+}
+
+function testForInAlwaysNullNotArbitraryType(v: { [k: string]: null }): void {
+  for (const k in v) {
+    // @skjs-expect-error This operator has no effect; the operand is always null or undefined
+    const val: number = v[k]!;
+  }
+}
+
+///////////////////////////////////////////////////////////////////////////////
 // Helpers (type-only, never called)
 ///////////////////////////////////////////////////////////////////////////////
 
