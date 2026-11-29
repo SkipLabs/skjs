@@ -324,6 +324,58 @@ fun testNormalizeJSBigInt(): void {
   SKTest.expectEq("255n", SKJS.normalizeJSBigInt("0xF_Fn"));
 }
 
+// --- bitwiseNotJSNumberLiteral / bitwiseNotJSBigIntLiteral tests -----------
+
+@test
+fun testBitwiseNotJSNumberLiteral(): void {
+  SKTest.expectEq(Some("-1"), SKJS.bitwiseNotJSNumberLiteral("0"));
+  SKTest.expectEq(Some("0"), SKJS.bitwiseNotJSNumberLiteral("-1"));
+  SKTest.expectEq(Some("-2"), SKJS.bitwiseNotJSNumberLiteral("1"));
+  SKTest.expectEq(Some("-2"), SKJS.bitwiseNotJSNumberLiteral("1.9"));
+  SKTest.expectEq(Some("0"), SKJS.bitwiseNotJSNumberLiteral("-1.9"));
+  SKTest.expectEq(
+    Some("-2147483648"),
+    SKJS.bitwiseNotJSNumberLiteral("2147483647"),
+  );
+  SKTest.expectEq(
+    Some("2147483647"),
+    SKJS.bitwiseNotJSNumberLiteral("-2147483648"),
+  );
+  SKTest.expectEq(Some("-1"), SKJS.bitwiseNotJSNumberLiteral("4294967296"));
+  SKTest.expectEq(Some("-1"), SKJS.bitwiseNotJSNumberLiteral("-4294967296"));
+  SKTest.expectEq(Some("0"), SKJS.bitwiseNotJSNumberLiteral("4294967295"));
+  SKTest.expectEq(
+    Some("0"),
+    SKJS.bitwiseNotJSNumberLiteral("9007199254740991"),
+  );
+  SKTest.expectEq(
+    Some("-2"),
+    SKJS.bitwiseNotJSNumberLiteral("-9007199254740991"),
+  );
+  SKTest.expectEq(Some("-1661992961"), SKJS.bitwiseNotJSNumberLiteral("1e+20"));
+  SKTest.expectEq(Some("-1"), SKJS.bitwiseNotJSNumberLiteral("Infinity"));
+  SKTest.expectEq(Some("-1"), SKJS.bitwiseNotJSNumberLiteral("-Infinity"));
+  SKTest.expectEq(None(), SKJS.bitwiseNotJSNumberLiteral("not-a-number"));
+}
+
+@test
+fun testBitwiseNotJSBigIntLiteral(): void {
+  SKTest.expectEq(Some("-1n"), SKJS.bitwiseNotJSBigIntLiteral("0n"));
+  SKTest.expectEq(Some("0n"), SKJS.bitwiseNotJSBigIntLiteral("-1n"));
+  SKTest.expectEq(Some("-2n"), SKJS.bitwiseNotJSBigIntLiteral("1n"));
+  SKTest.expectEq(Some("1n"), SKJS.bitwiseNotJSBigIntLiteral("-2n"));
+  SKTest.expectEq(
+    Some("-900719925474099200000000n"),
+    SKJS.bitwiseNotJSBigIntLiteral("900719925474099199999999n"),
+  );
+  SKTest.expectEq(
+    Some("900719925474099199999998n"),
+    SKJS.bitwiseNotJSBigIntLiteral("-900719925474099199999999n"),
+  );
+  SKTest.expectEq(None(), SKJS.bitwiseNotJSBigIntLiteral("0"));
+  SKTest.expectEq(None(), SKJS.bitwiseNotJSBigIntLiteral("badn"));
+}
+
 // --- jsNumberLiteralDouble / isExactJSNumberName tests ---------------------
 
 // jsNumberLiteralDouble is total: invalid radix digits parse to None rather

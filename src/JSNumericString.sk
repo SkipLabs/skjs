@@ -430,6 +430,58 @@ fun negateJSNumberLiteral(canonical: String): String {
   }
 }
 
+// JS ToUint32 of an integer congruent mod 2^32 to the double's truncated
+// integer part.
+fun jsIntToUint32(x: Int): Int {
+  m = x % 4294967296;
+  if (m < 0) m + 4294967296 else m
+}
+
+// JS ToInt32 of an integer congruent mod 2^32 to the double's truncated
+// integer part.
+fun jsIntToInt32(x: Int): Int {
+  u = jsIntToUint32(x);
+  if (u >= 2147483648) u - 4294967296 else u
+}
+
+// An Int congruent modulo 2^32 to the truncated integer part of a double (0
+// for NaN and the infinities): jsIntToInt32 / jsIntToUint32 of it are JS
+// ToInt32 / ToUint32 of the double (ECMA-262 §7.1.6 / §7.1.7). Math.fmod is
+// exact and correctly rounded, and truncating its result gives the integer
+// part for every finite double, at any magnitude.
+fun jsDoubleInt32Base(f: Float): Int {
+  if (f.isNaN() || f == Float::inf || f == -Float::inf) {
+    0
+  } else {
+    Math.fmod(f, 4294967296.0).toInt()
+  }
+}
+
+// JS ToInt32 of an IEEE-754 double (ECMA-262 §7.1.6).
+fun jsToInt32(f: Float): Int {
+  jsIntToInt32(jsDoubleInt32Base(f))
+}
+
+// Bitwise NOT (`~`) on a canonical JS number literal name, returning the
+// canonical decimal string of the 32-bit signed result, or None if the literal
+// spelling cannot be parsed to a double (e.g. a >=250-char spelling).
+// For every 32-bit signed int n in [-2^31, 2^31 - 1], -(n + 1) stays in
+// [-2^31, 2^31 - 1], matching ECMAScript Number::bitwiseNOT (ECMA-262 §6.1.6.1.2).
+fun bitwiseNotJSNumberLiteral(canonical: String): ?String {
+  jsNumberLiteralDouble(canonical).map(f -> (-(jsToInt32(f) + 1)).toString())
+}
+
+// Bitwise NOT (`~`) on a canonical JS bigint literal name (trailing 'n'
+// included): ECMAScript BigInt::bitwiseNOT(n) = -(n + 1) (ECMA-262 §6.1.6.2.2)
+// at arbitrary precision via skbigint. Returns None if the literal cannot be
+// parsed.
+fun bitwiseNotJSBigIntLiteral(canonical: String): ?String {
+  if (!canonical.endsWith("n")) return None();
+  SKBigInt.BigInt::fromString(canonical.stripSuffix("n")).map(bi ->
+    bi.add(SKBigInt.BigInt::fromInt(1)).neg().toString() + "n"
+  )
+}
+
 // The ECMAScript String() form of a double (Number::toString, ECMA-262
 // 6.1.6.1.20): "NaN", "Infinity", "-Infinity", "0" for both zeros, otherwise
 // the shortest digits that round-trip, laid out by formatCanonicalJSNumber.

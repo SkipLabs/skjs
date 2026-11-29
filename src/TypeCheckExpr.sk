@@ -5076,7 +5076,34 @@ extension class TypeChecker {
           )
         }
       )
-    | Unop(UOTild(), _) -> /* TODO */ None()
+    | Unop(UOTild(), subE) ->
+      this.asConstExpr(tcenv, subE).flatMap(ty ->
+        ty.getSingleConstant() match {
+        | Some(TPrimValue(k @ TNum(), valuesOpt, _)) ->
+          valuesOpt.flatMap(v -> v.singleElt()) match {
+          | None() ->
+            internal_error(
+              "asConstExpr should return literals with a single value",
+            )
+          | Some(lit) ->
+            bitwiseNotJSNumberLiteral(lit.val).map(res ->
+              TType::single(TPrimValue::single(k, res, pos))
+            )
+          }
+        | Some(TPrimValue(k @ TBigInt(), valuesOpt, _)) ->
+          valuesOpt.flatMap(v -> v.singleElt()) match {
+          | None() ->
+            internal_error(
+              "asConstExpr should return literals with a single value",
+            )
+          | Some(lit) ->
+            bitwiseNotJSBigIntLiteral(lit.val).map(res ->
+              TType::single(TPrimValue::single(k, res, pos))
+            )
+          }
+        | _ -> None()
+        }
+      )
     | Unop(nuop @ ArithmeticUnaryOperator(), subE) ->
       this.asConstExpr(tcenv, subE).flatMap(ty ->
         ty.getSingleConstant() match {
