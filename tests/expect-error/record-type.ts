@@ -182,10 +182,14 @@ function badKeyUse(): BadKey<number> {
   return {};
 }
 
-// V references P → poison alias surfaces a clear unbound-type error
-// @skjs-expect-error Cannot find type 'SKJS_unsupported_key_type_reference_in_mapped_type_value'
+// V references P → per-key P binding resolves each property's key literal type
 type Boxed<K extends string> = { [P in K]: { key: P } };
 
 function boxedUse(): Boxed<"a"> {
   return { a: { key: "a" } };
+}
+
+function boxedMismatch(): Boxed<"a"> {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return { a: { key: "b" } };
 }

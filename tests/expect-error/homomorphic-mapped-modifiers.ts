@@ -49,80 +49,44 @@ type RoSymIdx = { readonly [k: symbol]: boolean };
 
 // 1. Generic homomorphic aliases using `K extends keyof T` and `keyof T`
 
-// @skjs-expect-error Cannot find type 'SKJS_unsupported_key_type_reference_in_mapped_type_value'
-// @skjs-expect-error keyof on an abstract type is not yet supported by SKJS; use a known object or array shape with explicit type parameters
 type MyPick<T, K extends keyof T> = { [P in K]: T[P] };
-// @skjs-expect-error Cannot find type 'SKJS_unsupported_key_type_reference_in_mapped_type_value'
-// @skjs-expect-error keyof on an abstract type is not yet supported by SKJS; use a known object or array shape with explicit type parameters
 type MyPickRo<T, K extends keyof T> = { readonly [P in K]: T[P] };
-// @skjs-expect-error Cannot find type 'SKJS_unsupported_key_type_reference_in_mapped_type_value'
-// @skjs-expect-error keyof on an abstract type is not yet supported by SKJS; use a known object or array shape with explicit type parameters
 type MyPickPlusRo<T, K extends keyof T> = { +readonly [P in K]: T[P] };
-// @skjs-expect-error Cannot find type 'SKJS_unsupported_key_type_reference_in_mapped_type_value'
-// @skjs-expect-error keyof on an abstract type is not yet supported by SKJS; use a known object or array shape with explicit type parameters
 type MyPickMut<T, K extends keyof T> = { -readonly [P in K]: T[P] };
-// @skjs-expect-error Cannot find type 'SKJS_unsupported_key_type_reference_in_mapped_type_value'
-// @skjs-expect-error keyof on an abstract type is not yet supported by SKJS; use a known object or array shape with explicit type parameters
 type MyPickOpt<T, K extends keyof T> = { [P in K]?: T[P] };
-// @skjs-expect-error keyof on an abstract type is not yet supported by SKJS; use a known object or array shape with explicit type parameters
 type MyPickPlusOpt<T, K extends keyof T> = { [P in K]+?: T[P] };
-// @skjs-expect-error Cannot find type 'SKJS_unsupported_key_type_reference_in_mapped_type_value'
-// @skjs-expect-error keyof on an abstract type is not yet supported by SKJS; use a known object or array shape with explicit type parameters
 type MyPickReq<T, K extends keyof T> = { [P in K]-?: T[P] };
-// @skjs-expect-error Cannot find type 'SKJS_unsupported_key_type_reference_in_mapped_type_value'
-// @skjs-expect-error keyof on an abstract type is not yet supported by SKJS; use a known object or array shape with explicit type parameters
 type MyPickMutReq<T, K extends keyof T> = { -readonly [P in K]-?: T[P] };
-// @skjs-expect-error Cannot find type 'SKJS_unsupported_key_type_reference_in_mapped_type_value'
-// @skjs-expect-error keyof on an abstract type is not yet supported by SKJS; use a known object or array shape with explicit type parameters
 type MyPickRoOpt<T, K extends keyof T> = { +readonly [P in K]+?: T[P] };
 
 // Homomorphic with template that does NOT mention `T[P]` still preserves modifiers
-// @skjs-expect-error keyof on an abstract type is not yet supported by SKJS; use a known object or array shape with explicit type parameters
 type HomConstVal<T, K extends keyof T> = { [P in K]: number };
 
 // Default type parameter `K extends keyof T = keyof T`
-// @skjs-expect-error Cannot find type 'SKJS_unsupported_key_type_reference_in_mapped_type_value'
-// @skjs-expect-error keyof on an abstract type is not yet supported by SKJS; use a known object or array shape with explicit type parameters
 type PickOrAll<T, K extends keyof T = keyof T> = { [P in K]: T[P] };
 
 // Wrapper alias forwarding `K extends keyof T`
-// @skjs-expect-error keyof on an abstract type is not yet supported by SKJS; use a known object or array shape with explicit type parameters
 type MyPickWrap<T, K extends keyof T> = MyPick<T, K>;
 
 // Direct `keyof T` homomorphic object mapped types
-// @skjs-expect-error Cannot find type 'SKJS_unsupported_key_type_reference_in_mapped_type_value'
 type MyPartial<T> = { [P in keyof T]?: T[P] };
-// @skjs-expect-error Cannot find type 'SKJS_unsupported_key_type_reference_in_mapped_type_value'
 type MyRequired<T> = { [P in keyof T]-?: T[P] };
-// @skjs-expect-error Cannot find type 'SKJS_unsupported_key_type_reference_in_mapped_type_value'
 type MyReadonly<T> = { readonly [P in keyof T]: T[P] };
-// @skjs-expect-error Cannot find type 'SKJS_unsupported_key_type_reference_in_mapped_type_value'
 type MyMutable<T> = { -readonly [P in keyof T]: T[P] };
-// @skjs-expect-error Cannot find type 'SKJS_unsupported_key_type_reference_in_mapped_type_value'
 type MyIdentity<T> = { [P in keyof T]: T[P] };
 
 // Direct `keyof Concrete` homomorphic mapped types
-// @skjs-expect-error Cannot find type 'SKJS_unsupported_key_type_reference_in_mapped_type_value'
 type DirectKeyofConcrete = { [P in keyof Src]: Src[P] };
-// @skjs-expect-error Cannot find type 'SKJS_unsupported_key_type_reference_in_mapped_type_value'
 type DirectKeyofConcreteReq = { [P in keyof Src]-?: Src[P] };
 
 // Non-homomorphic mapped types (must NOT preserve source modifiers)
-// @skjs-expect-error Cannot find type 'SKJS_unsupported_key_type_reference_in_mapped_type_value'
 type NonHomLiterals = { [P in "roReq" | "roOpt"]: Src[P] };
 type NonHomStringK<K extends string> = { [P in K]: number };
-// @skjs-expect-error Cannot find type 'SKJS_unsupported_key_type_reference_in_mapped_type_value'
 type NonHomKeyofConcrete<K extends keyof Src> = { [P in K]: Src[P] };
-// @skjs-expect-error Cannot find type 'SKJS_unsupported_key_type_reference_in_mapped_type_value'
-// @skjs-expect-error keyof on an abstract type is not yet supported by SKJS; use a known object or array shape with explicit type parameters
 type NonHomChained<T, K1 extends keyof T, K2 extends K1> = { [P in K2]: T[P] };
 
 // Value template using `T[P]` inside a union or nested structure
-// @skjs-expect-error Cannot find type 'SKJS_unsupported_key_type_reference_in_mapped_type_value'
-// @skjs-expect-error keyof on an abstract type is not yet supported by SKJS; use a known object or array shape with explicit type parameters
 type PickPlusBool<T, K extends keyof T> = { [P in K]: T[P] | boolean };
-// @skjs-expect-error Cannot find type 'SKJS_unsupported_key_type_reference_in_mapped_type_value'
-// @skjs-expect-error keyof on an abstract type is not yet supported by SKJS; use a known object or array shape with explicit type parameters
 type PickInTuple<T, K extends keyof T> = { [P in K]: [T[P]] };
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -130,14 +94,17 @@ type PickInTuple<T, K extends keyof T> = { [P in K]: [T[P]] };
 ///////////////////////////////////////////////////////////////////////////////
 
 function pickPreservesReadonlyReq(p: MyPick<Src, "roReq">): void {
+  // @skjs-expect-error Type is not assignable to the assignment target's type
   p.roReq = 1;
 }
 
 function pickPreservesReadonlyOpt(p: MyPick<Src, "roOpt">): void {
+  // @skjs-expect-error Type is not assignable to the assignment target's type
   p.roOpt = "x";
 }
 
 function pickPreservesOptionalRead(p: MyPick<Src, "roOpt">): string {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return p.roOpt;
 }
 
@@ -151,12 +118,14 @@ function pickPreservesMutableAndOptional(): void {
 }
 
 function pickMissingRequiredField(): MyPick<Src, "roReq" | "mutReq"> {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return { roReq: 1 };
 }
 
 // Exact optionality (Rule 28): `mutOpt?: number` rejects explicit `undefined`,
 // while `mutOptUndef?: string | undefined` allows explicit `undefined`.
 function pickExactOptRejectsUndefined(): MyPick<Src, "mutOpt"> {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return { mutOpt: undefined };
 }
 
@@ -169,10 +138,12 @@ function pickExplicitUndefAllowsUndefined(): MyPick<Src, "mutOptUndef"> {
 ///////////////////////////////////////////////////////////////////////////////
 
 function pickAddReadonly(p: MyPickRo<Src, "mutReq">): void {
+  // @skjs-expect-error Type is not assignable to the assignment target's type
   p.mutReq = false;
 }
 
 function pickAddPlusReadonly(p: MyPickPlusRo<Src, "mutReq">): void {
+  // @skjs-expect-error Type is not assignable to the assignment target's type
   p.mutReq = false;
 }
 
@@ -184,6 +155,7 @@ function pickRemoveReadonlyKeepsOptional(): void {
 }
 
 function pickRemoveReadonlyStillOptional(p: MyPickMut<Src, "roOpt">): string {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return p.roOpt;
 }
 
@@ -194,6 +166,7 @@ function pickAddOptionalKeepsReadonly(
   const empty: MyPickOpt<Src, "roReq" | "mutReq"> = {};
   const empty2: MyPickPlusOpt<Src, "mutReq"> = {};
   p.mutReq = false;
+  // @skjs-expect-error Type is not assignable to the assignment target's type
   p.roReq = 2;
 }
 
@@ -201,6 +174,7 @@ function pickAddOptionalKeepsReadonly(
 // explicit `| undefined`) while preserving `readonly`
 function pickRemoveOptionalKeepsReadonly(p: MyPickReq<Src, "roOpt">): void {
   const s: string = p.roOpt;
+  // @skjs-expect-error Type is not assignable to the assignment target's type
   p.roOpt = s;
 }
 
@@ -213,6 +187,7 @@ function pickRemoveOptionalStripsExactUndef(
 function pickRemoveOptionalKeepsExplicitUndef(
   p: MyPickReq<Src, "mutOptUndef">,
 ): string {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return p.mutOptUndef;
 }
 
@@ -231,6 +206,7 @@ function pickMutReq(p: MyPickMutReq<Src, "roOpt">): string {
 
 function pickRoOpt(p: MyPickRoOpt<Src, "mutReq">): void {
   const empty: MyPickRoOpt<Src, "mutReq"> = {};
+  // @skjs-expect-error Type is not assignable to the assignment target's type
   p.mutReq = false;
 }
 
@@ -241,16 +217,18 @@ function pickRoOpt(p: MyPickRoOpt<Src, "mutReq">): void {
 function homConstValPreservesReadonly(
   x: HomConstVal<Src, "roReq" | "mutOpt">,
 ): void {
-  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const ok: HomConstVal<Src, "roReq" | "mutOpt"> = { roReq: 1 };
+  // @skjs-expect-error Type is not assignable to the assignment target's type
   x.roReq = 2;
 }
 
 function homConstValPreservesOptional(x: HomConstVal<Src, "mutOpt">): number {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return x.mutOpt;
 }
 
 function pickPlusBoolExactOpt(): PickPlusBool<Src, "mutOpt"> {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return { mutOpt: undefined };
 }
 
@@ -266,33 +244,38 @@ function pickInTupleKeepsUndef(): PickInTuple<Src, "mutOpt"> {
 function partialPreservesReadonly(p: MyPartial<Src>): void {
   const empty: MyPartial<Src> = {};
   p.mutReq = true;
+  // @skjs-expect-error Type is not assignable to the assignment target's type
   p.roReq = 1;
 }
 
 function requiredPreservesReadonly(p: MyRequired<Src>): void {
   const s: string = p.roOpt;
   const n: number = p.mutOpt;
+  // @skjs-expect-error Type is not assignable to the assignment target's type
   p.roOpt = s;
 }
 
 function readonlyPreservesOptional(p: MyReadonly<Src>): void {
   const ok: MyReadonly<Src> = { roReq: 1, mutReq: true };
+  // @skjs-expect-error Type is not assignable to the assignment target's type
   p.mutReq = false;
 }
 
 function mutablePreservesOptional(p: MyMutable<Src>): string {
   p.roReq = 1;
-  p.roOpt = "hi";
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return p.roOpt;
 }
 
 function identityPreservesBoth(p: MyIdentity<Src>): void {
   const ok: MyIdentity<Src> = { roReq: 1, mutReq: true };
+  // @skjs-expect-error Type is not assignable to the assignment target's type
   p.roReq = 1;
 }
 
 function directKeyofConcretePreserves(p: DirectKeyofConcrete): void {
   const ok: DirectKeyofConcrete = { roReq: 1, mutReq: true };
+  // @skjs-expect-error Type is not assignable to the assignment target's type
   p.roReq = 1;
 }
 
@@ -306,16 +289,19 @@ function directKeyofConcreteReq(p: DirectKeyofConcreteReq): number {
 
 function pickAllKeys(p: MyPick<Src, keyof Src>): void {
   const ok: MyPick<Src, keyof Src> = { roReq: 1, mutReq: true };
+  // @skjs-expect-error Type is not assignable to the assignment target's type
   p.roReq = 1;
 }
 
 function pickDefaultKeyof(p: PickOrAll<Src>): void {
   const ok: PickOrAll<Src> = { roReq: 1, mutReq: true };
+  // @skjs-expect-error Type is not assignable to the assignment target's type
   p.roReq = 1;
 }
 
 function pickWrapped(p: MyPickWrap<Src, "roReq" | "mutOpt">): void {
   const ok: MyPickWrap<Src, "roReq" | "mutOpt"> = { roReq: 1 };
+  // @skjs-expect-error Type is not assignable to the assignment target's type
   p.roReq = 1;
 }
 
@@ -330,21 +316,36 @@ function pickNever(): MyPick<Src, never> {
 function pickInterface(p: MyPick<SrcIface, "id" | "tag" | "count">): void {
   const ok: MyPick<SrcIface, "id" | "tag" | "count"> = { id: 1, count: 0 };
   p.count = 2;
+  // @skjs-expect-error Type is not assignable to the assignment target's type
   p.id = 2;
 }
 
 function pickClass(p: MyPick<SrcClass, "id" | "label" | "count">): void {
   const ok: MyPick<SrcClass, "id" | "label" | "count"> = { id: 1, count: 0 };
   p.count = 2;
+  // @skjs-expect-error Type is not assignable to the assignment target's type
   p.id = 2;
 }
 
 type InterA = { readonly a: number; b?: string; c: boolean };
 type InterB = { a: number; b: string; readonly c?: boolean };
+type InterRoA = { readonly a: number; b?: string; readonly d: boolean };
+type InterRoB = { readonly a: number; b: string };
 
-// Intersection: readonly if either side is readonly; optional only if both are optional
-function pickIntersection(p: MyPick<InterA & InterB, "a" | "b" | "c">): string {
+// Intersection: readonly iff all contributing sides are readonly; optional iff all are optional
+function pickIntersectionMutable(
+  p: MyPick<InterA & InterB, "a" | "b" | "c">,
+): string {
   const b: string = p.b;
+  p.a = 2;
+  return b;
+}
+
+function pickIntersectionReadonly(
+  p: MyPick<InterRoA & InterRoB, "a" | "b" | "d">,
+): string {
+  const b: string = p.b;
+  // @skjs-expect-error Type is not assignable to the assignment target's type
   p.a = 2;
   return b;
 }
@@ -352,36 +353,54 @@ function pickIntersection(p: MyPick<InterA & InterB, "a" | "b" | "c">): string {
 // Union: readonly if either branch is readonly; optional if either branch is optional
 function pickUnionReadonly(p: MyPick<InterA | InterB, "a" | "b" | "c">): void {
   const ok: MyPick<InterA | InterB, "a" | "b" | "c"> = { a: 1 };
+  // @skjs-expect-error Type is not assignable to the assignment target's type
   p.a = 2;
 }
 
 function pickUnionOptional(
   p: MyPick<InterA | InterB, "a" | "b" | "c">,
 ): string {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return p.b;
 }
 
 // Numeric keys
 function pickNumericKeys(p: MyPick<NumKeySrc, 0 | 1>): void {
   const ok: MyPick<NumKeySrc, 0 | 1> = { 0: "hi" };
+  // @skjs-expect-error Type is not assignable to the assignment target's type
   p[0] = "bye";
 }
 
 // Unique symbol keys
 function pickSymbolKeys(p: MyPick<SymSrc, typeof symA | typeof symB>): void {
   const ok: MyPick<SymSrc, typeof symA | typeof symB> = { [symA]: 1 };
+  // @skjs-expect-error Type is not assignable to the assignment target's type
   p[symA] = 2;
 }
 
 // Readonly index signatures
 function pickRoStrIdx(p: MyPick<RoStrIdx, string>): void {
   const n: number | undefined = p["foo"];
+  // @skjs-expect-error Type is not assignable to the assignment target's type
   p["foo"] = 1;
 }
 
 function pickRoSymIdx(p: MyPick<RoSymIdx, symbol>, s: symbol): void {
   const b: boolean | undefined = p[s];
+  // @skjs-expect-error Type is not assignable to the assignment target's type
   p[s] = true;
+}
+
+// Constraint violation on `K extends keyof T` is still enforced
+function pickInvalidKey(
+  // @skjs-expect-error Type argument does not satisfy the constraint
+  p: MyPick<Src, "nope">,
+): void {}
+
+// Abstract `K extends keyof T` inside a generic function is still rejected
+// @skjs-expect-error keyof on an abstract type is not yet supported by SKJS; use a known object or array shape with explicit type parameters
+function pickAbstractInFn<T, K extends keyof T>(p: MyPick<T, K>): MyPick<T, K> {
+  return p;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -396,6 +415,7 @@ function nonHomLiteralsAreMutableAndRequired(): void {
 }
 
 function nonHomLiteralsMissingOpt(): NonHomLiterals {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return { roReq: 1 };
 }
 
@@ -417,6 +437,7 @@ function nonHomKeyofConcreteMutable(): void {
 function nonHomKeyofConcreteMissingOpt(): NonHomKeyofConcrete<
   "roReq" | "roOpt"
 > {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return { roReq: 1 };
 }
 
@@ -434,5 +455,6 @@ function nonHomChainedMissingOpt(): NonHomChained<
   "roReq" | "roOpt",
   "roReq" | "roOpt"
 > {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return { roReq: 1 };
 }

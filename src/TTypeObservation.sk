@@ -633,6 +633,7 @@ mutable class TypeReadContext private {
     objType: TType,
     keyType: TType,
     pos: PosRange,
+    omitOptionalUndefined: Bool = false,
   ): TType {
     this.lifetime.checkActive();
     this.tenv.indexedAccessFrom(
@@ -640,7 +641,23 @@ mutable class TypeReadContext private {
       this.expandVectors(keyType, Some(Covariant())),
       pos,
       name -> this.tenv.newObject(this.declaration(), name, Array[]),
+      omitOptionalUndefined,
     )
+  }
+
+  mutable fun homomorphicSourceModifiers(
+    type: TType,
+  ): HomomorphicSourceModifiers {
+    this.lifetime.checkActive();
+    TEnv::homomorphicSourceModifiersFromClauses(
+      this.expandClauses(type, Covariant()),
+      name -> this.tenv.newObject(this.declaration(), name, Array[]),
+    )
+  }
+
+  mutable fun hasAbstractClauses(type: TType): Bool {
+    this.lifetime.checkActive();
+    this.expandClauses(type, Covariant()).any(c -> !c.vars.isEmpty())
   }
 
   // Classify `T` for homomorphic mapped types without expanding tuple/array

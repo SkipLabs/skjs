@@ -714,8 +714,8 @@ extension class TypeChecker {
     this.checkCircularDefault(tcenvl, typeDef);
 
     subst = Subst::createCheckingOwner(tcenvl);
-    !this = this.addTParams(subst, typeDef.tdefParams);
     !this.inTypeDefValidation = true;
+    !this = this.addTParams(subst, typeDef.tdefParams);
 
     body = this.getTypeDefBody(tcenvl.context, typeDef);
     tcenvl.collectErrors(() -> _ = this.normalize(subst, body));
