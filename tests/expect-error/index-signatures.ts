@@ -333,7 +333,7 @@ type ObjectIndex = { [k: object]: number };
 // @skjs-expect-error An index signature parameter type must be 'string', 'number', or 'symbol'
 type LiteralIndex = { [k: "a" | "b"]: number };
 
-// @skjs-expect-error An index signature parameter type must be 'string', 'number', or 'symbol'
+// @skjs-expect-error An index signature parameter type cannot be a literal type or generic type. Consider using a mapped object type instead.
 type GenericIndex<K> = { [k: K]: number };
 
 ///////////////////////////////////////////////////////////////////////////////

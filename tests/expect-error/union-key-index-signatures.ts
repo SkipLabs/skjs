@@ -13,25 +13,33 @@
 // 1. Built-in `PropertyKey` type alias
 ///////////////////////////////////////////////////////////////////////////////
 
-// @skjs-expect-error Cannot find type 'PropertyKey'
 type PropKeyDict = { [k: PropertyKey]: number };
 
 interface PropKeyInterface {
-  // @skjs-expect-error Cannot find type 'PropertyKey'
   [k: PropertyKey]: string;
 }
 
 class PropKeyClass {
-  // @skjs-expect-error Cannot find type 'PropertyKey'
   [k: PropertyKey]: boolean;
 }
 
-// @skjs-expect-error Cannot find type 'PropertyKey'
 type ReadonlyPropKey = { readonly [k: PropertyKey]: number };
 
-// @skjs-expect-error Cannot find type 'PropertyKey'
 function acceptsPropertyKey(k: PropertyKey): string | number | symbol {
   return k;
+}
+
+function readPropKeyDict(d: PropKeyDict, k: PropertyKey): number | undefined {
+  return d[k];
+}
+
+function writePropKeyDict(d: PropKeyDict, k: PropertyKey): void {
+  d[k] = 1;
+}
+
+function writeReadonlyPropKey(d: ReadonlyPropKey, k: PropertyKey): void {
+  // @skjs-expect-error Type is not assignable to the assignment target's type
+  d[k] = 1;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -60,7 +68,7 @@ class ReadonlySNSClass {
 // Concrete generic alias instantiation resolving to a union key type
 type Id<T> = T;
 type ConcreteUnionKey = { [k: Id<string | number>]: number };
-type ConcreteAllKeys = { [k: Id<string | number | symbol>]: string };
+type ConcreteAllKeys = { [k: Id<PropertyKey>]: string };
 
 function useConcreteUnionKey(x: ConcreteUnionKey): number | undefined {
   return x["a"] ?? x[0];
@@ -88,20 +96,23 @@ class BadUnionClass {
 //    and classes
 ///////////////////////////////////////////////////////////////////////////////
 
-// Object type literals: currently NOT checked (silently merged) — pinned here
-// before adding TS2374 enforcement to createTFields.
+// @skjs-expect-error Duplicate index signature for type 'number'.
 type DupObjOverlapNum = { [k: string | number]: number; [j: number]: number };
 type DupObjOverlapCross = {
   [k: string | number]: number;
+  // @skjs-expect-error Duplicate index signature for type 'number'.
   [j: number | symbol]: string;
 };
+// @skjs-expect-error Duplicate index signature for type 'string'.
 type DupObjSameKind = { [k: string]: number; [j: string]: string };
 type DupObjReadonlyVsMutable = {
   readonly [k: string]: number;
+  // @skjs-expect-error Duplicate index signature for type 'string'.
   [j: string]: number;
 };
 type DupObjAllAndSym = {
-  [k: string | number | symbol]: number;
+  [k: PropertyKey]: number;
+  // @skjs-expect-error Duplicate index signature for type 'symbol'.
   [j: symbol]: number;
 };
 
@@ -110,7 +121,7 @@ type OkObjStrAndNum = { [k: string]: number; [j: number]: number };
 type OkObjSNAndSym = { [k: string | number]: number; [j: symbol]: string };
 type OkObjNumAndSym = { [k: number]: number; [j: symbol]: string };
 
-// Interfaces and classes already enforce TS2374
+// Interfaces and classes enforce TS2374
 interface DupIfaceOverlap {
   [k: string | number]: number;
   // @skjs-expect-error Duplicate index signature for type 'number'.
@@ -141,30 +152,25 @@ interface SubSN extends BaseSN {
 type InterSN = { [k: string | number]: number } & { [j: number]: number };
 
 ///////////////////////////////////////////////////////////////////////////////
-// 4. Abstract type parameters in index signature keys (soundness fix)
+// 4. Abstract type parameters in index signature keys (TS1337 soundness fix)
 ///////////////////////////////////////////////////////////////////////////////
 
-// Unconstrained K is already rejected
-// @skjs-expect-error An index signature parameter type must be 'string', 'number', or 'symbol'
+// @skjs-expect-error An index signature parameter type cannot be a literal type or generic type. Consider using a mapped object type instead.
 type BadGenericUnconstrained<K> = { [k: K]: number };
 
-// Constrained K extends string | number: currently resolves via upper bound
-// (UNSOUND — allows fabricating a string index from a number-only object!).
-// Pinned here before rejecting abstract type parameters in resolveIndexKeyKinds.
+// Constrained K extends string | number must NOT expand via its upper bound
+// (otherwise a number-only object could fabricate a string index).
+// @skjs-expect-error An index signature parameter type cannot be a literal type or generic type. Consider using a mapped object type instead.
 type BadGenericConstrained<K extends string | number> = { [k: K]: number };
+// @skjs-expect-error An index signature parameter type cannot be a literal type or generic type. Consider using a mapped object type instead.
 type BadGenericString<K extends string> = { [k: K]: number };
 interface BadGenericIface<K extends string | number> {
+  // @skjs-expect-error An index signature parameter type cannot be a literal type or generic type. Consider using a mapped object type instead.
   [k: K]: number;
 }
 class BadGenericClass<K extends string | number> {
+  // @skjs-expect-error An index signature parameter type cannot be a literal type or generic type. Consider using a mapped object type instead.
   [k: K]: number;
-}
-
-function unsoundFromConstrainedGeneric<K extends string | number>(
-  x: BadGenericConstrained<K>,
-): { [k: string]: number } {
-  // Currently silently accepted because K expanded to its upper bound `string | number`!
-  return x;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -172,22 +178,18 @@ function unsoundFromConstrainedGeneric<K extends string | number>(
 ///////////////////////////////////////////////////////////////////////////////
 
 function readSN(x: SN, k: string | number): number | undefined {
-  // @skjs-expect-error This type cannot be used as an index
   return x[k];
 }
 
 function readSS(x: SS, k: string | symbol): number | undefined {
-  // @skjs-expect-error This type cannot be used as an index
   return x[k];
 }
 
 function readNS(x: NS, k: number | symbol): number | undefined {
-  // @skjs-expect-error This type cannot be used as an index
   return x[k];
 }
 
 function readSNS(x: SNS, k: string | number | symbol): number | undefined {
-  // @skjs-expect-error This type cannot be used as an index
   return x[k];
 }
 
@@ -196,7 +198,6 @@ function readStringOnlyWithSN(
   x: { [k: string]: number },
   k: string | number,
 ): number | undefined {
-  // @skjs-expect-error This type cannot be used as an index
   return x[k];
 }
 
@@ -205,13 +206,13 @@ function readNumberOnlyWithSN(
   x: { [k: number]: number },
   k: string | number,
 ): number | undefined {
-  // @skjs-expect-error This type cannot be used as an index
+  // @skjs-expect-error This index key is not assignable to the index signature: expected 'number', got 'string'
   return x[k];
 }
 
 // `string | number` index does NOT cover `string | number | symbol`
 function readSNWithSNS(x: SN, k: string | number | symbol): number | undefined {
-  // @skjs-expect-error This type cannot be used as an index
+  // @skjs-expect-error Cannot index this type with a non-literal key: it has no index signature
   return x[k];
 }
 
@@ -223,17 +224,15 @@ function readWithInvalidUnionKey(x: SNS, k: string | boolean): unknown {
 
 // Writes with union keys
 function writeSN(x: SN, k: string | number): void {
-  // @skjs-expect-error This type cannot be used as an index
   x[k] = 42;
 }
 
 function writeSNS(x: SNS, k: string | number | symbol): void {
-  // @skjs-expect-error This type cannot be used as an index
   x[k] = 42;
 }
 
 function writeWrongValueSN(x: SN, k: string | number): void {
-  // @skjs-expect-error This type cannot be used as an index
+  // @skjs-expect-error Type is not assignable to the assignment target's type
   x[k] = "not a number";
 }
 
@@ -241,7 +240,7 @@ function writeReadonlySN(
   x: { readonly [k: string | number]: number },
   k: string | number,
 ): void {
-  // @skjs-expect-error This type cannot be used as an index
+  // @skjs-expect-error Type is not assignable to the assignment target's type
   x[k] = 42;
 }
 
@@ -250,7 +249,6 @@ function readDualDiffTypes(
   x: { [k: string]: number | string; [k: number]: number },
   k: string | number,
 ): number | string | undefined {
-  // @skjs-expect-error This type cannot be used as an index
   return x[k];
 }
 
@@ -258,7 +256,6 @@ function writeDualDiffTypesOk(
   x: { [k: string]: number | string; [k: number]: number },
   k: string | number,
 ): void {
-  // @skjs-expect-error This type cannot be used as an index
   x[k] = 42;
 }
 
@@ -266,7 +263,7 @@ function writeDualDiffTypesBad(
   x: { [k: string]: number | string; [k: number]: number },
   k: string | number,
 ): void {
-  // @skjs-expect-error This type cannot be used as an index
+  // @skjs-expect-error Type is not assignable to the assignment target's type
   x[k] = "oops";
 }
 
@@ -277,7 +274,6 @@ function readMixedNamedSN(
   x: { a: number; 0: string; [k: string | number]: boolean },
   k: string | number,
 ): number | string | boolean | undefined {
-  // @skjs-expect-error This type cannot be used as an index
   return x[k];
 }
 
@@ -285,7 +281,7 @@ function writeMixedReadonlyNamedSN(
   x: { readonly a: number; [k: string | number]: number },
   k: string | number,
 ): void {
-  // @skjs-expect-error This type cannot be used as an index
+  // @skjs-expect-error Type is not assignable to the assignment target's type
   x[k] = 1;
 }
 
@@ -294,7 +290,6 @@ function readLiteralCrossKind(
   x: { a: string; 0: number },
   k: "a" | 0,
 ): string | number {
-  // @skjs-expect-error This type cannot be used as an index
   return x[k];
 }
 
@@ -302,16 +297,15 @@ function writeLiteralCrossKindBad(
   x: { a: string; 0: number },
   k: "a" | 0,
 ): void {
-  // @skjs-expect-error This type cannot be used as an index
+  // @skjs-expect-error Type is not assignable to the assignment target's type
   x[k] = "only string";
 }
 
-// Narrowed receiver with union key (from union of indexed types)
+// Union receiver with union key
 function readUnionReceiverSN(
   x: SN | { [k: string | number]: string },
   k: string | number,
 ): number | string | undefined {
-  // @skjs-expect-error This type cannot be used as an index
   return x[k];
 }
 

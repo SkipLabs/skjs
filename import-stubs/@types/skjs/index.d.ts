@@ -579,11 +579,13 @@ declare class Promise<T> {
   static all<T>(values: ReadonlyArray<Promise<T>>): Promise<Array<T>>;
 }
 
+declare type PropertyKey = string | number | symbol;
+
 declare type StringRecord<V> = {
   [index: string]: V;
 };
 
-declare type Record<K extends string | number | symbol, V> = { [P in K]: V };
+declare type Record<K extends PropertyKey, V> = { [P in K]: V };
 
 type NonNullable<T> = T & {};
 
