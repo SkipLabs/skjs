@@ -404,6 +404,115 @@ class VariadicTyping() {
     | _ -> void
     }
   }
+
+  // Checks that a rest parameter's type is an array (or tuple) type, matching
+  // TypeScript's TS2370. Every concrete union branch must be an array-branded
+  // object (`isArray == Some(true)`), which covers arrays, readonly arrays,
+  // tuples, aliases resolving to them, array subclasses/sub-interfaces,
+  // array-constrained generics, unions of arrays/tuples, intersections with at
+  // least one array constituent, and `never` (zero clauses).
+  static fun checkRestParamArrayType(
+    tcenvb: mutable TCEnvBase,
+    tenv: TEnv,
+    restPos: PosRange,
+    paramType: TType,
+  ): void {
+    isArrayType = tenv.materializeReadContext<Bool>(
+      tcenvb,
+      restPos,
+      context -> context.isRestParamArrayType(paramType),
+      (scratch, readEnv) ->
+        VariadicTyping::isRestParamArrayTypeDetached(
+          scratch,
+          readEnv,
+          paramType,
+        )
+      ,
+    );
+    if (!isArrayType) {
+      tcenvb.error(
+        Array[(restPos, "A rest parameter must be of an array type.")],
+        TSCode(2370),
+      )
+    }
+  }
+
+  private static fun isRestParamArrayTypeDetached(
+    scratch: mutable Subst,
+    readEnv: TEnv,
+    paramType: TType,
+  ): Bool {
+    paramType.expandGraph((inst, useSitePos) ->
+      inst match {
+      | tInter @ TInter(tys) ->
+        hasArray = false;
+        for (t in tys) {
+          if (
+            VariadicTyping::isRestParamArrayTypeDetached(scratch, readEnv, t)
+          ) {
+            !hasArray = true;
+            break void
+          }
+        };
+        if (hasArray) {
+          Some(TType::bottom(paramType.pos))
+        } else {
+          Some(tInter.expand(scratch, readEnv))
+        }
+      | TSInst(name, targs) -> Some(readEnv.expandNamed(scratch, name, targs))
+      | TClosed(closedPos, inner) ->
+        Some(
+          readEnv.closeObjectType(
+            scratch,
+            useSitePos.default(closedPos),
+            inner,
+          ),
+        )
+      | TVar _ -> None()
+      | arrLit @ TArrayLit _ ->
+        Some(ArrayLitTyping::expand(scratch, readEnv, arrLit))
+      }
+    ) match {
+    | None() -> false
+    | Some((insts, clauses)) ->
+      for (inst in insts) {
+        inst match {
+        | tv @ TVar _ ->
+          if (
+            tv.constraints.isEmpty() ||
+            !tv.constraints.any(cstr ->
+              VariadicTyping::isRestParamArrayTypeDetached(
+                scratch,
+                readEnv,
+                cstr,
+              )
+            )
+          ) {
+            return false
+          }
+        | _ -> return false
+        }
+      };
+      VariadicTyping::stypesAreAllArrays(Clauses::unionN(clauses).getSTypes())
+    }
+  }
+
+  static fun stypesAreAllArrays(stypesOpt: ?STypes): Bool {
+    stypesOpt match {
+    | None() -> false
+    | Some(stypes) ->
+      for (stype in stypes) {
+        stype match {
+        | obj @ TObject _ ->
+          if (!obj.getBranches().all(branch -> branch.isArray == Some(true))) {
+            return false
+          }
+        | TPrim _ -> return false
+        }
+      };
+      true
+    }
+  }
 }
 
 module end;

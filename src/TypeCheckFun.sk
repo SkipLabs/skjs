@@ -348,9 +348,15 @@ extension class TypeChecker {
         | _ -> this.normalize(tcenv.subst, param.requiredType())
         }
       };
-      param.isRest.each(_ ->
+      param.isRest.each(restPos -> {
+        VariadicTyping::checkRestParamArrayType(
+          tcenv,
+          this,
+          restPos,
+          paramType,
+        );
         !paramType = TType::arrayToReadonlyArray(paramType)
-      );
+      });
       if (i > 0 && !param.isOmittable() && params[i - 1].isOmittable()) {
         tcenv.error(
           Array[

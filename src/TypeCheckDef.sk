@@ -214,10 +214,14 @@ extension class TypeChecker {
         | ClassFieldValue{type => Some(ty)} -> _ = this.normalize(subst, ty)
         | ClassFieldValue{type => None()} -> void
         | fd @ ClassFieldMethod _ ->
-          // Skip constructors: they have no return type annotation by design,
-          // so funDef would always emit "must have an explicit return type".
           if (fd.name is FNNormal(Name(_, "constructor"))) {
-            void
+            // Constructors omit a return type by design, so call funDefSetup
+            // (which validates parameters and type params) without funDef's
+            // missing-return-type check.
+            cgNode = CGNode::create(Method(fd.name, c.name, fd.isStatic()));
+            tcenvl.collectErrors(() -> {
+              _ = this.funDefSetup(subst, None(), fd, cgNode)
+            })
           } else {
             // Pass thisTypeOpt = None() so FDBNone() does not trigger
             // "Method implementation is missing" (ambient methods have no body).
