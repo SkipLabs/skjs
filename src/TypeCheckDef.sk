@@ -703,8 +703,16 @@ extension class TypeChecker {
         )
       };
       if (kind is VDKConst() || !this.allowToplevelLetVar) {
+        // Seed `typeofValues` when validating an unannotated top-level const so
+        // self-referential initializers (`const X = X`, `const X = 3 as typeof X`)
+        // are caught directly on `X` instead of waiting for a second hop.
+        checker = (varDef.type, bindingName) match {
+        | (None(), Some(name)) ->
+          this with {typeofValues => this.typeofValues.set(name)}
+        | _ -> this
+        };
         // Validate the const declaration
-        this.validateToplevelConst(
+        checker.validateToplevelConst(
           tcenvl,
           varDef.pat.pos,
           varDef.type,

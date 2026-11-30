@@ -3737,7 +3737,7 @@ base class TEnv{
             // v's type is `typeof v`, directly or through other values — it
             // refers to itself, so it denotes nothing. Report it and stop,
             // rather than resolve it forever.
-            tcenvb.error(
+            tcenvb.typeofCycleError(
               Array[
                 (
                   varName.pos,
@@ -3771,7 +3771,7 @@ base class TEnv{
         | en @ Enum _ -> return this.enumStatic(tcenvb, en)
         | FDVar(kind, declName, None(), Some(init)) ->
           if (this.typeofValues.contains(varName.value)) {
-            tcenvb.error(
+            tcenvb.typeofCycleError(
               Array[
                 (
                   varName.pos,
@@ -3867,21 +3867,12 @@ base class TEnv{
         ty = tc.expr(scratch, init, isConst);
         !cell.value = Some(ty.expandTVarsForPp(subst, tc))
       });
-      // Propagate circular-initializer errors detected while typing `init`
+      // Propagate any typeof/initializer cycles detected while typing `init`
       // back to the caller so `typeof Circ` is not silently accepted.
-      sawCycle = false;
-      for (err in results.errors) {
-        err match {
-        | NamingError(
-          messages,
-          code,
-        ) if (code == TSCode(7022) || code == TSCode(2502)) ->
-          !sawCycle = true;
-          tcenvb.error(messages, code)
-        | _ -> void
-        }
-      };
-      if (sawCycle) {
+      if (!results.typeofCycles.isEmpty()) {
+        for (cycle in results.typeofCycles) {
+          tcenvb.typeofCycleError(cycle.messages, cycle.code)
+        };
         TType::bottom(varName.pos)
       } else {
         cell.value match {

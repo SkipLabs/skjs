@@ -3422,7 +3422,7 @@ extension class TypeChecker {
                     | Some(ty) -> ty
                     | None() ->
                       if (this.typeofValues.contains(local.value)) {
-                        tcenv.error(
+                        tcenv.typeofCycleError(
                           Array[
                             (
                               local.pos,
