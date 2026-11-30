@@ -18,6 +18,7 @@ class WithHasInstance {
 function customHasInstance(x: unknown): number {
   if (x instanceof WithHasInstance) {
     // @skjs-expect-error Cannot access a property on type 'unknown'
+    // @skjs-expect-error-line2 'WithHasInstance' has a custom '[Symbol.hasInstance]', so 'instanceof' does not narrow 'x'
     return x.a;
   }
   return 0;
@@ -28,6 +29,7 @@ function earlyReturnHasInstance(x: unknown): number {
     return 0;
   }
   // @skjs-expect-error Cannot access a property on type 'unknown'
+  // @skjs-expect-error-line2 'WithHasInstance' has a custom '[Symbol.hasInstance]', so 'instanceof' does not narrow 'x'
   return x.a;
 }
 
@@ -73,6 +75,7 @@ class DerivedHasInstance extends BaseHasInstance {
 function inheritedHasInstance(x: unknown): number {
   if (x instanceof DerivedHasInstance) {
     // @skjs-expect-error Cannot access a property on type 'unknown'
+    // @skjs-expect-error-line2 'DerivedHasInstance' has a custom '[Symbol.hasInstance]', so 'instanceof' does not narrow 'x'
     return x.b;
   }
   return 0;

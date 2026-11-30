@@ -881,32 +881,37 @@ extension class TypeChecker {
     )
   }
 
-  // True when the `instanceof` RHS value (a class's static side, `typeof C`)
-  // declares a `[Symbol.hasInstance]` member, directly or inherited. Such a
-  // class overrides the default `instanceof` membership test, so `x instanceof
-  // C` no longer implies `x` is a `C` -- the method decides membership and may
+  // Returns the declaration PosRange of `[Symbol.hasInstance]` when the
+  // `instanceof` RHS value (a class's static side, `typeof C`) declares a
+  // `[Symbol.hasInstance]` member, directly or inherited. Such a class
+  // overrides the default `instanceof` membership test, so `x instanceof C`
+  // no longer implies `x` is a `C` -- the method decides membership and may
   // accept non-instances or reject instances. Narrowing must therefore be
   // suppressed (issue #776); tsc narrows there anyway, unsoundly.
-  fun rhsDeclaresHasInstance(tcenv: mutable TCEnv, rhs: Expr): Bool {
+  fun rhsHasInstancePos(tcenv: mutable TCEnv, rhs: Expr): ?PosRange {
     this.getWellKnownSymbolUniqueId(tcenv.subst, rhs.pos, "hasInstance") match {
-    | None() -> false
+    | None() -> None()
     | Some(uniqueId) ->
       this.lookupExprType(tcenv, rhs).getSTypes(
         tcenv.subst,
         this,
         Covariant(),
       ) match {
-      | None() -> false
+      | None() -> None()
       | Some(stypes) ->
-        stypes.any(stype ->
+        for (stype in stypes) {
           stype match {
           | obj @ TObject _ ->
-            obj.getBranches().any(fields ->
-              fields.maybeGetSymbol(uniqueId).isSome()
-            )
-          | _ -> false
+            for (fields in obj.getBranches()) {
+              fields.maybeGetSymbol(uniqueId) match {
+              | Some(field) -> return Some(field.pos)
+              | None() -> void
+              }
+            }
+          | _ -> void
           }
-        )
+        };
+        None()
       }
     }
   }
@@ -1128,7 +1133,18 @@ extension class TypeChecker {
       if (tcenv.scope.maybeGet(className) is None()) {
         this.defMap.getAll(tcenv, className).find(def -> def.hasValue()) match {
         | Some(cls @ Class{kind => CKClass()}) ->
-          if (!this.rhsDeclaresHasInstance(tcenv, rhs)) {
+          this.rhsHasInstancePos(tcenv, rhs) match {
+          | Some(hasInstPos) ->
+            // Record why `instanceof` did not narrow `local` so diagnostics
+            // inside the guarded branch (or inside a bodied type predicate)
+            // explain the custom `[Symbol.hasInstance]` hook.
+            if (target || this.activeTypePred is Some _) {
+              tcenv.scope.recordInvalidation(
+                local,
+                NICustomHasInstance(hasInstPos, className.value, target),
+              )
+            }
+          | None() ->
             runtimeName = this.runtimeClassName(tcenv, className, cls);
             if (target) {
               this.evalInstanceof(tcenv, local, runtimeName)

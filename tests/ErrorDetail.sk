@@ -565,8 +565,8 @@ fun renderSingleNamingErrorLines(source: String): Array<String> {
 
 @test
 fun testCustomHasInstanceErrorNotes(): void {
-  // Currently, custom `[Symbol.hasInstance]` suppresses `instanceof` narrowing
-  // without attaching a note explaining why `x` stayed `unknown`.
+  // Custom `[Symbol.hasInstance]` suppresses `instanceof` narrowing and
+  // attaches a continuation note explaining why `x` stayed `unknown`.
   predSource =
     "class C {\n" +
     "  readonly a: number = 1;\n" +
@@ -582,6 +582,7 @@ fun testCustomHasInstanceErrorNotes(): void {
     Array[
       "Cannot prove 'x' is 'C' when returning 'true': 'x' has type 'unknown'",
       "The type predicate is declared here",
+      "'C' has a custom '[Symbol.hasInstance]', so 'instanceof' does not narrow 'x'",
     ],
     "predicate error lines",
   );

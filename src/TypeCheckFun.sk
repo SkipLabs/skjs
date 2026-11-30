@@ -103,7 +103,7 @@ extension class TypeChecker {
               // caller's variable, so proving the postcondition on a
               // reassigned parameter would be unsound. Make the asserted
               // parameter immutable for the duration of the body.
-              tcenv.scope.setImmutable(name);
+              tcenv.scope.setImmutable(name, Some(IRAssertedParam(rty.pos)));
               !this.activeAssert = Some(
                 ActiveAssert(name.value, name.pos, pred, rty.pos),
               )
@@ -148,7 +148,7 @@ extension class TypeChecker {
               | PVar(name) ->
                 // Reassigning the predicate parameter locally does not
                 // update the caller's variable; keep it immutable.
-                tcenv.scope.setImmutable(name);
+                tcenv.scope.setImmutable(name, Some(IRTypePredParam(rty.pos)));
                 !this.activeTypePred = Some(
                   ActiveTypePred(name.value, name.pos, pred, rty.pos),
                 )
@@ -202,6 +202,10 @@ extension class TypeChecker {
         } else {
           ref.type
         };
+        invalidationNotes = ref.invalidation match {
+        | Some(inv) -> Array[inv.toNote(aa.subjectName)]
+        | None() -> Array[]
+        };
         aa.pred.kind match {
         | AKIs(target) ->
           TType::isSub(tcenv.subst, this, subjectType, target) match {
@@ -221,6 +225,7 @@ extension class TypeChecker {
               ],
               err,
               SKJSCode(2083),
+              invalidationNotes,
             )
           }
         | AKTruthy() ->
@@ -245,7 +250,7 @@ extension class TypeChecker {
                   )})`,
                 ),
                 (aa.retPos, "Assertion signature declared here"),
-              ],
+              ].concat(invalidationNotes),
               SKJSCode(2083),
             )
           }
@@ -352,6 +357,10 @@ extension class TypeChecker {
           if (
             !(TType::isSub(tcenv.subst, this, subjectTrueTy, target) is STOk())
           ) {
+            trueNotes = trueRef.invalidation match {
+            | Some(inv) -> Array[inv.toNote(active.subjectName)]
+            | None() -> Array[]
+            };
             tcenv.error(
               Array[
                 (
@@ -364,7 +373,7 @@ extension class TypeChecker {
                   }' has type ${this.ppType(tcenv, subjectTrueTy)}`,
                 ),
                 (active.retPos, "The type predicate is declared here"),
-              ],
+              ].concat(trueNotes),
               SKJSCode(2085),
             );
             return void
@@ -477,6 +486,10 @@ extension class TypeChecker {
             })
           };
           if (!residual.isBottom()) {
+            falseNotes = falseRef.invalidation match {
+            | Some(inv) -> Array[inv.toNote(active.subjectName)]
+            | None() -> Array[]
+            };
             tcenv.error(
               Array[
                 (
@@ -490,7 +503,7 @@ extension class TypeChecker {
                   )} may still reach this return`,
                 ),
                 (active.retPos, "The type predicate is declared here"),
-              ],
+              ].concat(falseNotes),
               SKJSCode(2085),
             )
           }

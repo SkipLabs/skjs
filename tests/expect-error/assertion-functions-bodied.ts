@@ -261,7 +261,8 @@ function badEarlyReturn(x: unknown): asserts x is string {
 
 // Reassigning the asserted parameter does NOT mutate the caller's variable.
 function badReassignParam(x: unknown): asserts x is string {
-  // @skjs-expect-error Cannot assign to 'x' because it is a constant
+  // @skjs-expect-error Cannot reassign asserted parameter 'x'
+  // @skjs-expect-error-line2 Assertion signature declared here
   x = "ok";
   if (typeof x !== "string") {
     throw new Error("unreachable");
@@ -271,7 +272,8 @@ function badReassignParam(x: unknown): asserts x is string {
 // Reassigning the asserted parameter inside a nested closure is also rejected.
 function badReassignInClosure(x: unknown): asserts x is string {
   const f = (): void => {
-    // @skjs-expect-error Cannot assign to 'x' because it is a constant
+    // @skjs-expect-error Cannot reassign asserted parameter 'x'
+    // @skjs-expect-error-line2 Assertion signature declared here
     x = "ok";
   };
   f();
@@ -350,6 +352,9 @@ class CustomHasInstanceAssert {
 
 // @skjs-expect-error Assertion body does not establish that 'x' has type 'CustomHasInstanceAssert'
 // @skjs-expect-error-line2 Assertion signature declared here
+// @skjs-expect-error-line3 Type 'unknown'
+// @skjs-expect-error-line4 is not assignable to type 'CustomHasInstanceAssert'
+// @skjs-expect-error-line5 'CustomHasInstanceAssert' has a custom '[Symbol.hasInstance]', so 'instanceof' does not narrow 'x'
 function badAssertCustomHasInstance(
   x: unknown,
 ): asserts x is CustomHasInstanceAssert {
