@@ -48,6 +48,8 @@ function testLogicalAndOrPositive(): boolean {
   const a: false = false;
   const b: false = false;
   const c: true = true;
+  // @skjs-expect-warning This '&&' is unnecessary; the left operand is always falsy, so the right operand is never evaluated
+  // @skjs-expect-warning This '||' is unnecessary; the left operand is always falsy, so the right operand is always evaluated
   const result: boolean = a || (b && c); // Parses as a || (b && c) = false || false = false
   return result;
 }
@@ -57,6 +59,8 @@ function testLogicalAndOrNegative(): void {
   const b: false = false;
   const c: true = true;
   // Forcing wrong precedence with explicit parentheses
+  // @skjs-expect-warning This '||' is unnecessary; the left operand is always falsy, so the right operand is always evaluated
+  // @skjs-expect-warning This '&&' is unnecessary; the left operand is always falsy, so the right operand is never evaluated
   const wrong: boolean = (a || b) && c; // This is (false || false) && true = false && true = false
   // Both give false, so not a great test, but demonstrates explicit grouping
   const x: boolean = wrong;
