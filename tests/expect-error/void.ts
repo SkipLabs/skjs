@@ -382,7 +382,7 @@ function voidNarrowingSoundness(
 }
 
 // #1228: `void !== void` must not treat `void` as a singleton constant
-function voidNotSingletonPinned(
+function voidNotSingleton(
   cb1: () => void,
   cb2: () => void,
   u: string | void,
@@ -392,16 +392,16 @@ function voidNotSingletonPinned(
   const y1 = cb2();
   // @skjs-expect-warning An expression of type 'void' cannot be used here
   if (x !== y1) {
-    __SKJS_show(x, `never`);
+    __SKJS_show(x, `void`);
   }
   const y2 = cb2();
   // @skjs-expect-warning An expression of type 'void' cannot be used here
   if (u !== y2) {
-    __SKJS_show(u, `string`);
+    __SKJS_show(u, `string | void`);
   }
   const y3 = cb2();
   // @skjs-expect-warning An expression of type 'void' cannot be used here
   if (obj.v !== y3) {
-    __SKJS_show(obj, `never`);
+    __SKJS_show(obj, `{ v: void; }`);
   }
 }
