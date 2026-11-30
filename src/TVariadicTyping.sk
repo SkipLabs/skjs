@@ -277,6 +277,17 @@ class VariadicTyping() {
         } else if (knownRest.size() < tupleElts.size()) {
           tcenv.error(
             Array[
+              (pos, "Too few arguments for this call"),
+              (
+                spreadType.pos,
+                `This function has ${totalSize + tupleElts.size()} parameters`,
+              ),
+            ],
+            TSCode(2554),
+          )
+        } else if (knownRest.size() > tupleElts.size()) {
+          tcenv.error(
+            Array[
               (pos, "Too many arguments for this call"),
               (
                 spreadType.pos,

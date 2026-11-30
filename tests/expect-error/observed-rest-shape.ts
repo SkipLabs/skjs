@@ -27,7 +27,7 @@ function observedElementInferencePositive(seed: number): number {
 }
 
 function observedPairMissingArgument(): string {
-  // @ts-expect-error Too many arguments for this call
+  // @ts-expect-error Too few arguments for this call
   return observedPair(1);
 }
 
