@@ -17,7 +17,7 @@ SKJS is implemented in **Skip** (`.sk` files in `src/` and `src/absint/`). `.ts`
 Error messages are read by both agents and humans — keep them actionable:
 
 - **Name the offending construct, say why it is rejected, and — when applicable — what to use instead.** Prefer `abstract classes are not supported by SKJS; use a concrete base class` over `Invalid class`.
-- **Match `tsc`'s wording when rejecting the same thing `tsc` rejects**, including single-quoted type/identifier names (e.g. `Type 'number' is not assignable to type 'string'`). Verify with `npx tsc --strict --noEmit`.
+- **Match `tsc`'s wording when rejecting the same thing `tsc` rejects**, including single-quoted type/identifier names (e.g. `Type 'number' is not assignable to type 'string'`). Cross-check against both TypeScript 5.7 (`npx -y -p typescript@5.7.3 tsc --strict --noEmit`) and TypeScript 7 (`npx -y -p typescript@7 tsc --strict --noEmit`); when TS 7 and TS 5.7 disagree, prefer TS 7 (while still rejecting unsound programs per [skjs-rules.md](../skjs-rules.md) and [typescript-soundness-holes.md](typescript-soundness-holes.md)).
 - **Every diagnostic carries an error code**, in priority order:
   1. Matching TypeScript code (`TS2322`, …)
   2. ESLint / typescript-eslint rule name (`no-var`, `@typescript-eslint/strict-boolean-expressions`, …)
