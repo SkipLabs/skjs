@@ -93,14 +93,18 @@ fun numberType(): SKJS.TType {
 fun testInterOrderIndependentOfHash(): void {
   num = numberType();
   // Pick two synthetic Ids whose TType::xxhash straddles `number`'s hash:
-  // one hashes below `number` and one hashes above `number`.
+  // one hashes below `number` and one hashes above `number`. Search without
+  // an arbitrary small cap in case `number`'s hash sits near an extreme of
+  // the 64-bit hash space.
   below: ?SKJS.TType = None();
   above: ?SKJS.TType = None();
-  for (i in Range(0, 100)) {
+  i = 0;
+  while (below.isNone() || above.isNone()) {
     tp = tparamType("Cell#T", `skolem:${i}`);
     if (below.isNone() && tp < num) !below = Some(tp);
     if (above.isNone() && tp > num) !above = Some(tp);
-    if (below.isSome() && above.isSome()) break void;
+    !i = i + 1;
+    invariant(i < 100000, "failed to find synthetic Ids straddling number hash")
   };
   tpBelow = below.fromSome();
   tpAbove = above.fromSome();
