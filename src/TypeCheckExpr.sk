@@ -685,9 +685,16 @@ extension class TypeChecker {
     this.evalCond(tcenv, cond.i0, cond.i1);
     if (tcenv.inOverloadTrial && scope.hasBottomNarrowing(tcenv.subst, this)) {
       tcenv.!scope = scopeCopy;
-      return (scope, StmtTermination::skip, false)
+      return (scope, StmtTermination::unreachable, false)
     };
-    term = this.blockStatements(tcenv, stmts);
+    // Check before running statements: if entering this branch narrowed an
+    // outer binding from non-`never` to `never`, control cannot reach it.
+    // Still type-check `stmts` so user code receives diagnostics inside dead
+    // branches, but report `StmtTermination::unreachable` so exhaustive
+    // `if`/`else if` chains do not fall through.
+    entryUnreachable = scope.hasNarrowedToBottom(tcenv.subst, this);
+    rawTerm = this.blockStatements(tcenv, stmts);
+    term = if (entryUnreachable) StmtTermination::unreachable else rawTerm;
     tcenv.!scope = scopeCopy;
     (scope, term, true)
   }
@@ -726,9 +733,23 @@ extension class TypeChecker {
   ): StmtTermination {
     this.reserveBlockBindings(tcenv, stmts);
     term = StmtTermination::skip;
+    reportedUnreachable = false;
     for (stmt in stmts) {
       if (tcenv.inOverloadTrial && !term.mayFallthrough) {
         break void
+      };
+      if (
+        !term.mayFallthrough &&
+        !reportedUnreachable &&
+        !this.allowUnreachableCode &&
+        !tcenv.inOverloadTrial &&
+        !(stmt.value is StmtEmpty())
+      ) {
+        !reportedUnreachable = true;
+        tcenv.error(
+          Array[(stmt.pos, "Unreachable code detected")],
+          TSCode(7027),
+        )
       };
       !term = term.then(this.stmt(tcenv, stmt))
     };
@@ -6080,7 +6101,7 @@ extension class TypeChecker {
         TSCode(2322),
         this.exprInvalidationNotes(tcenv, e2),
       );
-      ty1
+      ty2
     }
   }
 

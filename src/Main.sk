@@ -261,6 +261,12 @@ const checkArgs: Array<Cli.Arg> = Array[
     .about(
       "Exempt narrowed-discriminant re-checks against hoisted literal-initialized constants and enum members from the always-true comparison warning (SKJS2074). Turns on the tsconfig 'exemptConstantRechecks' option",
     ),
+  Cli.Arg::bool("allow-unreachable-code")
+    .long("allow-unreachable-code")
+    .default(false)
+    .about(
+      "Allow unreachable statements without reporting TS7027. Turns on the tsconfig 'allowUnreachableCode' option",
+    ),
   Cli.Arg::string("emit-cfg")
     .long("emit-cfg")
     .value_name("FORMAT")
@@ -476,10 +482,17 @@ fun execCheckWithStatus(args: Cli.ParseResults): Int {
   // A CLI `--exempt-constant-rechecks` flag turns the tsconfig
   // `exemptConstantRechecks` option on; it can only enable it, never disable
   // it.
-  checkerCompilerOptionsFinal = if (args.getBool("exempt-constant-rechecks")) {
+  exemptConstantOptions = if (args.getBool("exempt-constant-rechecks")) {
     userLiteralOptions with {exemptConstantRechecks => true}
   } else {
     userLiteralOptions
+  };
+  // A CLI `--allow-unreachable-code` flag turns the tsconfig
+  // `allowUnreachableCode` option on; it can only enable it, never disable it.
+  checkerCompilerOptionsFinal = if (args.getBool("allow-unreachable-code")) {
+    exemptConstantOptions with {allowUnreachableCode => true}
+  } else {
+    exemptConstantOptions
   };
 
   errorFormat = ErrorFormat::ofString(args.getString("error-format")) match {

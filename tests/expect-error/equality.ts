@@ -285,6 +285,7 @@ function exhaustiveNarrowedCheck(x: "a" | "b"): string {
   } else if (x === "b") {
     return "second";
   }
+  // @skjs-expect-error Unreachable code detected
   return "";
 }
 
@@ -295,6 +296,7 @@ function negativeLiteralRecheck(x: 1 | -1): string {
   } else if (x === -1) {
     return "neg";
   }
+  // @skjs-expect-error Unreachable code detected
   return "";
 }
 
@@ -310,6 +312,7 @@ function namedConstantRecheck(x: "a" | "b"): string {
   } else if (x === B) {
     return "second";
   }
+  // @skjs-expect-error Unreachable code detected
   return "";
 }
 
@@ -322,6 +325,7 @@ function localNamedConstantRecheck(x: "a" | "b"): string {
   } else if (x === b) {
     return "second";
   }
+  // @skjs-expect-error Unreachable code detected
   return "";
 }
 
@@ -334,6 +338,7 @@ function fieldNamedConstantRecheck(x: TaggedAB): string {
   } else if (x.kind === B) {
     return "second";
   }
+  // @skjs-expect-error Unreachable code detected
   return "";
 }
 
@@ -350,6 +355,7 @@ function enumMemberRecheck(x: Color): string {
   } else if (x === Color.Blue) {
     return "blue";
   }
+  // @skjs-expect-error Unreachable code detected
   return "";
 }
 
@@ -361,6 +367,7 @@ function enumBracketMemberRecheck(x: Color): string {
   } else if (x === Color["Blue"]) {
     return "blue";
   }
+  // @skjs-expect-error Unreachable code detected
   return "";
 }
 
@@ -372,6 +379,7 @@ function namedConstantOnLeftRecheck(x: "a" | "b"): string {
   } else if (B === x) {
     return "second";
   }
+  // @skjs-expect-error Unreachable code detected
   return "";
 }
 
@@ -422,6 +430,7 @@ function narrowedVsMutableLet(x: "a" | "b"): string {
   } else if (x === b) {
     return "second";
   }
+  // @skjs-expect-error Unreachable code detected
   return "";
 }
 
@@ -438,6 +447,7 @@ function narrowedVsNonLiteralConst(x: "a" | "b"): string {
   } else if (x === b) {
     return "second";
   }
+  // @skjs-expect-error Unreachable code detected
   return "";
 }
 

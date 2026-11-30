@@ -198,19 +198,11 @@ extension class TypeChecker {
       // a return/throw branch never re-joins the flow, one that loops forever
       // never leaves, and a break/continue branch re-joins after the enclosing
       // switch or loop — through its jump edge, which carries the state at the
-      // jump to that merge. Similarly, a branch whose guard narrowed an outer
-      // binding to `never` is statically unreachable and cannot fall through.
-      thenReachable =
-        thenEntered &&
-        term1.mayFallthrough &&
-        !scope1.hasBottomNarrowing(tcenv.subst, this);
-      elseReachable =
-        elseEntered &&
-        term2.mayFallthrough &&
-        !scope2.hasBottomNarrowing(tcenv.subst, this);
-      (thenReachable, elseReachable) match {
-      | (false, false) ->
-        void /* TODO: everything that follows is unreachable */
+      // jump to that merge. So only a branch that can fall through contributes
+      // its scope here, and a jump guard (`if (x === undefined) continue;`)
+      // leaves the other branch's narrowing to survive alone.
+      (term1.mayFallthrough, term2.mayFallthrough) match {
+      | (false, false) -> void
       | (false, true) -> tcenv.popScopeReplace(scope2)
       | (true, false) -> tcenv.popScopeReplace(scope1)
       | (true, true) -> tcenv.mergeScope(this, scope1, scope2)
