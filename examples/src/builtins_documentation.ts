@@ -121,7 +121,9 @@ function demonstrateBuiltinsEnhancements(): void {
 
   console.log("8. JSON SUPPORT:");
   console.log("  JSON.parse<T>(text: string): T");
-  console.log("  JSON.stringify<T>(value: T, replacer?, space?): string");
+  console.log(
+    "  JSON.stringify(value: unknown, replacer?, space?): string | undefined",
+  );
   console.log("");
 
   console.log("9. REGULAR EXPRESSIONS:");

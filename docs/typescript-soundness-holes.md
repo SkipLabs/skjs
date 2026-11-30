@@ -926,7 +926,7 @@ function boom(): number {
 }
 ```
 
-**Test:** no unsoundness pin — `Object.assign` appears in [tests/expect-error/callability.ts](../tests/expect-error/callability.ts) and [tests/expect-error/typeof.ts](../tests/expect-error/typeof.ts) only as a witness that a function can inhabit an object type · **SKJS:** also accepts — SKJS shares the hole; the builtin stub copies lib.es5's signature verbatim in [import-stubs/@types/skjs/index.d.ts](../import-stubs/@types/skjs/index.d.ts). SKJS deliberately omits the neighbouring merge/reflection primitives (`Object.create`, `defineProperty`, `freeze`, `getPrototypeOf`, `setPrototypeOf` are commented out as disallowed), so `assign` is the one merge primitive left open
+**Test:** [tests/expect-error/builtin-json-stringify-object-assign.ts](../tests/expect-error/builtin-json-stringify-object-assign.ts) · **SKJS:** rejects — `error: Property 'assign' does not exist on this type`; `Object.assign` is omitted as disallowed in [import-stubs/@types/skjs/index.d.ts](../import-stubs/@types/skjs/index.d.ts) alongside the neighbouring merge/reflection primitives (`Object.create`, `defineProperty`, `freeze`, `getPrototypeOf`, `setPrototypeOf`). In-place property copying cannot be typed soundly over open structural object types or `readonly` targets; use object spread (`{ ...a, ...b }`) to build a fresh object instead ([skjs-rules.md](../skjs-rules.md) rules 28 and 38)
 
 ### JSON.stringify is typed `string` but returns `undefined`
 
@@ -939,7 +939,7 @@ function boom(): number {
 }
 ```
 
-**Test:** no pin · **SKJS:** also accepts — SKJS shares the hole; the stub in [import-stubs/@types/skjs/index.d.ts](../import-stubs/@types/skjs/index.d.ts) declares the same total `stringify<T>(value: T, replacer?, space?): string`
+**Test:** [tests/expect-error/builtin-json-stringify-object-assign.ts](../tests/expect-error/builtin-json-stringify-object-assign.ts) · **SKJS:** rejects — `error: Type of value is not assignable to the variable's type annotation` (`Type 'undefined'` / `is not assignable to type 'string'`); the stub in [import-stubs/@types/skjs/index.d.ts](../import-stubs/@types/skjs/index.d.ts) declares `stringify(value: unknown, replacer?: ((key: string, value: unknown) => unknown) | ReadonlyArray<string | number> | null, space?: string | number): string | undefined` ([skjs-rules.md](../skjs-rules.md) rule 38)
 
 ### A promise resolved with a thenable is typed Promise<Promise<T>>, a type nothing inhabits
 
