@@ -5899,19 +5899,21 @@ base class TEnv{
             strings = SortedSet[];
             numbers = SortedSet[];
             symbols = SortedSet[];
-            // A never-valued index (get = bottom, e.g. from Closed<T>) proves
-            // its keys absent, so it widens keyof by nothing.
+            // A synthetic object-literal index is a subtyping artifact (not a
+            // real index signature), and a never-valued index (get = bottom,
+            // e.g. from Closed<T>) proves its keys absent, so neither widens
+            // keyof.
             fields.stringIndex.each(idx ->
-              if (!idx.get.isBottom()) {
+              if (!idx.isSynthetic() && !idx.get.isBottom()) {
                 !allStrings = true;
                 !allNumbers = true;
               }
             );
             fields.numberIndex.each(idx ->
-              if (!idx.get.isBottom()) !allNumbers = true
+              if (!idx.isSynthetic() && !idx.get.isBottom()) !allNumbers = true
             );
             fields.symbolIndex.each(idx ->
-              if (!idx.get.isBottom()) !allSymbols = true
+              if (!idx.isSynthetic() && !idx.get.isBottom()) !allSymbols = true
             );
             if (!allStrings || !allNumbers) {
               for (field in fields.fields) {
