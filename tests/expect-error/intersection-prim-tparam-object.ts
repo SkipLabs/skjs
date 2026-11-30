@@ -16,6 +16,7 @@ function primLeftAlias<T extends { readonly length: number }>(
   // @skjs-expect-error Type of returned value is not assignable to the function's return type
   // @skjs-expect-error-line2 Type 'string'
   // @skjs-expect-error-line3 is not assignable to type 'Inter<string, T extends { readonly length: ...; }>'
+  // @skjs-expect-error-line4 'T' could be instantiated with a subtype of constraint '{ readonly length: number; }' which could be unrelated to 'string'
   return s;
 }
 
@@ -25,6 +26,7 @@ function primLeftDirect<T extends { readonly length: number }>(
   // @skjs-expect-error Type of returned value is not assignable to the function's return type
   // @skjs-expect-error-line2 Type 'string'
   // @skjs-expect-error-line3 is not assignable to type 'T extends string'
+  // @skjs-expect-error-line4 'T' could be instantiated with a subtype of constraint '{ readonly length: number; }' which could be unrelated to 'string'
   return s;
 }
 

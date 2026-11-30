@@ -96,7 +96,8 @@ class Shadow<T> {
     // @skjs-expect-error Type is not assignable to the assignment target's type
     // @skjs-expect-error-line2 Type 'T#2'
     // @skjs-expect-error-line3 is not assignable to type 'T#1'
-    // @skjs-expect-error-line4 Two different types with this name exist, but they are unrelated; the '#' suffixes are display-only and cannot be written in source
+    // @skjs-expect-error-line4 'T#1' could be instantiated with an arbitrary type which could be unrelated to 'T#2'
+    // @skjs-expect-error-line5 Two different types with this name exist, but they are unrelated; the '#' suffixes are display-only and cannot be written in source
     this.v = x;
   }
 }

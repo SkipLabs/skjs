@@ -390,6 +390,172 @@ base class STErrorOnClauses(
   children =
   | STRecClauses(List<(Clause, STErrorOnSTypes)>, clause1: Clause)
 
+  // Recover the declared constraint of `tparam` from `tenv.bindings` when the
+  // binding still refers to the same `TParam` identity (protecting against
+  // shadowed type parameters). Preserves named/aliased constraints when the
+  // binding is an unexpanded intersection `T & Constraint`.
+  private static fun tparamConstraint(
+    subst: mutable Subst,
+    tenv: TEnv,
+    tparam: TParam,
+  ): ?TType {
+    binding = tenv.bindings.maybeGet(tparam.name) match {
+    | None() -> return None()
+    | Some(ty) -> ty
+    };
+    binding.getSingleInter() match {
+    | Some(TInter(tys)) ->
+      isBareTParam = ty ->
+        ty.insts.isEmpty() &&
+          ty.clauses.size() == 1 &&
+          ty.clauses.all(c ->
+            c.vars.size() == 1 &&
+              c.vars.containsElt(tparam) &&
+              c.stypes.isNone() &&
+              c.brands.isEmpty()
+          );
+      if (tys.any(isBareTParam)) {
+        others = tys.values().filter(ty -> !isBareTParam(ty)).collect(Array);
+        if (others.isEmpty()) return None();
+        res = others[0];
+        for (i in Range(1, others.size())) {
+          !res = TType::unexpandedInter(res, others[i])
+        };
+        return if (res.isTop()) None() else Some(res)
+      }
+    | None() -> void
+    };
+    clauses = if (binding.insts.isEmpty()) {
+      binding.clauses
+    } else {
+      binding.expandToClauses(subst.diagnosticComputation(), tenv, Covariant())
+    };
+    if (clauses.isEmpty() || !clauses.all(c -> c.vars.containsElt(tparam))) {
+      return None()
+    };
+    stripped = clauses.filterMap(c ->
+      Clause::create(c.vars.filter(v -> v != tparam), c.stypes, c.brands)
+    );
+    if (stripped.isTop() || stripped.isEmpty()) {
+      None()
+    } else {
+      Some(TType::ofClauses(binding.pos, stripped))
+    }
+  }
+
+  // When clause subtyping fails solely because every target clause requires a
+  // declared type parameter absent from the source clause (e.g. `string` into
+  // `Inter<string, T extends { readonly length: number }>` or `S` into `T`),
+  // explain why the source type cannot satisfy that type parameter.
+  fun missingTParamHint(
+    subst: mutable Subst,
+    tenv: TEnv,
+    pos1: PosRange,
+    pos2: PosRange,
+  ): List<(PosRange, String)>
+  | STRecClauses(errs, clause1, _clauses1, clauses2) ->
+    if (!errs.isEmpty() || clauses2.isEmpty()) return List.Nil();
+    commonMissingOpt: ?ArraySet<TParam> = None();
+    for (clause2 in clauses2) {
+      missing = clause2.vars.diff(clause1.vars).filter(tp ->
+        !tp.id.isSynthetic()
+      );
+      !commonMissingOpt = commonMissingOpt match {
+      | None() -> Some(missing)
+      | Some(prev) -> Some(prev.filter(tp -> missing.containsElt(tp)))
+      }
+    };
+    commonMissing = commonMissingOpt.default(ArraySet::empty());
+    if (commonMissing.isEmpty()) return List.Nil();
+    tparam = commonMissing.toArray()[0];
+    srcTy = TType::ofClauses(pos1, Clauses::singleClause(clause1));
+    targetWithoutMissing = TType::ofClauses(
+      pos2,
+      clauses2.filterMap(c ->
+        Clause::create(c.vars.diff(commonMissing), c.stypes, c.brands)
+      ),
+    );
+    fitsTargetWithoutMissing = TType::isSub(
+      subst.diagnosticComputation(),
+      tenv,
+      srcTy,
+      targetWithoutMissing,
+    ) is STOk();
+    cstrOpt = STErrorOnClauses::tparamConstraint(subst, tenv, tparam);
+    tparamStr = quoteRenderedType(
+      prettyPrint(subst, tenv, false, pp ->
+        pp.tparamName(0, Margin{}, tparam.name, tparam.id)
+      ),
+    );
+    srcStr = quoteRenderedType(clause1.toString(subst, tenv));
+    if (fitsTargetWithoutMissing) {
+      cstrOpt match {
+      | Some(cstrTy) ->
+        cstrStr = quoteRenderedType(
+          prettyPrintType(false, cstrTy, subst, tenv),
+        );
+        if (
+          TType::isSub(
+            subst.diagnosticComputation(),
+            tenv,
+            srcTy,
+            cstrTy,
+          ) is STOk()
+        ) {
+          List[
+            (
+              pos2,
+              `${srcStr} is assignable to the constraint of type ${tparamStr}, but ${tparamStr} could be instantiated with a different subtype of constraint ${cstrStr}`,
+            ),
+          ]
+        } else {
+          List[
+            (
+              pos2,
+              `${tparamStr} could be instantiated with a subtype of constraint ${cstrStr} which could be unrelated to ${srcStr}`,
+            ),
+          ]
+        }
+      | None() ->
+        List[
+          (
+            pos2,
+            `${tparamStr} could be instantiated with an arbitrary type which could be unrelated to ${srcStr}`,
+          ),
+        ]
+      }
+    } else {
+      // Only blame `tparam` when the remaining target clauses are no stricter
+      // than `tparam`'s own constraint (e.g. `number` into `T extends string`).
+      // When the target also requires an incompatible concrete type (e.g.
+      // `number` into `Inter<string, T extends {}>`), stay silent so we don't
+      // mislead the user into blaming `T`.
+      cstrOpt match {
+      | Some(cstrTy) ->
+        if (
+          TType::isSub(
+            subst.diagnosticComputation(),
+            tenv,
+            cstrTy,
+            targetWithoutMissing,
+          ) is STOk()
+        ) {
+          cstrStr = quoteRenderedType(
+            prettyPrintType(false, cstrTy, subst, tenv),
+          );
+          List[
+            (
+              pos2,
+              `${tparamStr} could be instantiated with a subtype of constraint ${cstrStr} which could be unrelated to ${srcStr}`,
+            ),
+          ]
+        } else {
+          List.Nil()
+        }
+      | None() -> List.Nil()
+      }
+    }
+
   fun toError(
     subst: mutable Subst,
     tenv: TEnv,
@@ -440,6 +606,11 @@ base class STErrorOnClauses(
       .flatten();
     if (detail.maxIntermediateDepth > 0) {
       if (msgs.isEmpty() || clauses2.clauses.size() > errs.size()) {
+        tail = if (msgs.isEmpty()) {
+          this.missingTParamHint(subst, tenv, pos1, pos2)
+        } else {
+          msgs
+        };
         !msgs = List.Cons(
           (pos1, `Type ${quoteRenderedType(clause1.toString(subst, tenv))}`),
           List.Cons(
@@ -449,7 +620,7 @@ base class STErrorOnClauses(
                 clauses2.toString(subst, tenv),
               )}`,
             ),
-            msgs,
+            tail,
           ),
         )
       };
@@ -547,11 +718,17 @@ base class STErrorOnTType(ty1: TType, ty2: TType) extends STError<TType> {
       );
       // When the inner error rendered nothing (e.g. the target is a
       // constrained inference variable whose contravariant expansion
-      // intersected to the empty type, leaving no clause pairs to report),
-      // fall back to the top-level type pair regardless of the detail
-      // budget: an error must never print bare with no explanation.
+      // intersected to the empty type, leaving no clause pairs to report, or
+      // clause subtyping failed because a required type parameter is missing
+      // from the source), fall back to the top-level type pair regardless of
+      // the detail budget: an error must never print bare with no explanation.
       if (detail.maxRecTypeDepth > 0 || msgs.isEmpty()) {
-        STErrorOnTType::renderTypePair(ty1, ty2, subst, tenv, msgs)
+        tail = if (msgs.isEmpty()) {
+          err.missingTParamHint(subst, tenv, ty1.pos, ty2.pos)
+        } else {
+          msgs
+        };
+        STErrorOnTType::renderTypePair(ty1, ty2, subst, tenv, tail)
       } else {
         msgs
       }
@@ -567,7 +744,13 @@ base class STErrorOnTType(ty1: TType, ty2: TType) extends STError<TType> {
       // the clause comparison can report no pairs at all, and an error must
       // never print bare with no explanation.
       if (msgs.isEmpty()) {
-        STErrorOnTType::renderTypePair(ty1, ty2, subst, tenv, List.Nil())
+        STErrorOnTType::renderTypePair(
+          ty1,
+          ty2,
+          subst,
+          tenv,
+          err.missingTParamHint(subst, tenv, ty1.pos, ty2.pos),
+        )
       } else {
         msgs
       }

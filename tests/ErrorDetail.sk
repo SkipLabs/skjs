@@ -611,8 +611,6 @@ fun testCustomHasInstanceErrorNotes(): void {
 fun testMissingTParamInterErrorDetail(): void {
   // Aliased primitive-object type-parameter intersection (`Inter<string, T>`
   // where `T extends { readonly length: number }`).
-  // Currently stops after the top-level type pair with no explanation of why
-  // `string` is not assignable to `Inter<string, T>`.
   aliasSource =
     "type Inter<A, B> = A & B;\n" +
     "function primLeftAlias<T extends { readonly length: number }>(\n" +
@@ -620,11 +618,13 @@ fun testMissingTParamInterErrorDetail(): void {
     "): Inter<string, T> {\n" +
     "  return s;\n" +
     "}\n";
+  aliasHint = "'T' could be instantiated with a subtype of constraint '{ readonly length: number; }' which could be unrelated to 'string'";
   SKTest.expectEq(
     renderSingleSubtypingErrorAt(aliasSource, SKJS.STErrorDetail::default),
     Array[
       "Type 'string'",
       "is not assignable to type 'Inter<string, T extends { readonly length: ...; }>'",
+      aliasHint,
     ],
     "alias default detail",
   );
@@ -633,6 +633,7 @@ fun testMissingTParamInterErrorDetail(): void {
     Array[
       "Type 'string'",
       "is not assignable to type 'Inter<string, T extends { readonly length: ...; }>'",
+      aliasHint,
     ],
     "alias normal detail",
   );
@@ -643,6 +644,7 @@ fun testMissingTParamInterErrorDetail(): void {
       "is not assignable to type 'Inter<string, T extends { readonly length: ...; }>'",
       "Type 'string'",
       "is not assignable to type 'T extends string'",
+      aliasHint,
     ],
     "alias full detail",
   );
@@ -656,8 +658,31 @@ fun testMissingTParamInterErrorDetail(): void {
     "}\n";
   SKTest.expectEq(
     renderSingleSubtypingErrorAt(directSource, SKJS.STErrorDetail::default),
-    Array["Type 'string'", "is not assignable to type 'T extends string'"],
+    Array[
+      "Type 'string'",
+      "is not assignable to type 'T extends string'",
+      aliasHint,
+    ],
     "direct default detail",
+  );
+
+  // Source is assignable to `T`'s constraint (`T extends string`), matching
+  // tsc's constraint-subtype wording.
+  assignableToConstraintSource =
+    "function f<T extends string>(s: string): T {\n" +
+    "  return s;\n" +
+    "}\n";
+  SKTest.expectEq(
+    renderSingleSubtypingErrorAt(
+      assignableToConstraintSource,
+      SKJS.STErrorDetail::default,
+    ),
+    Array[
+      "Type 'string'",
+      "is not assignable to type 'T extends string'",
+      "'string' is assignable to the constraint of type 'T', but 'T' could be instantiated with a different subtype of constraint 'string'",
+    ],
+    "assignable to constraint default detail",
   );
 
   // Named interface constraint (`T extends HasLen`).
@@ -672,6 +697,7 @@ fun testMissingTParamInterErrorDetail(): void {
     Array[
       "Type 'string'",
       "is not assignable to type 'Inter<string, T extends HasLen>'",
+      "'T' could be instantiated with a subtype of constraint 'HasLen' which could be unrelated to 'string'",
     ],
     "named constraint default detail",
   );
@@ -687,7 +713,11 @@ fun testMissingTParamInterErrorDetail(): void {
       unconstrainedSource,
       SKJS.STErrorDetail::default,
     ),
-    Array["Type 'string'", "is not assignable to type 'Inter<string, T>'"],
+    Array[
+      "Type 'string'",
+      "is not assignable to type 'Inter<string, T>'",
+      "'T' could be instantiated with an arbitrary type which could be unrelated to 'string'",
+    ],
     "unconstrained default detail",
   );
 
