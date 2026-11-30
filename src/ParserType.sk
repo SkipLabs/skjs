@@ -479,12 +479,36 @@ extension class Parser {
     }
   }
 
+  // Returns true when `readonly` starts a mapped type (`readonly [K in T]`)
+  // even across a line terminator (tsc allows a newline between `readonly` and
+  // `[K in ...]` in mapped types, while treating `readonly\n x: T` as a
+  // property named `readonly`).
+  mutable fun isMappedTypeKeyStart(): Bool {
+    this.lex.lookAhead(() -> {
+      if (!(this.lex.peekKind() is Some(TKOpenSquare()))) return false;
+      _ = this.lex.next();
+      if (!(this.lex.peekKind() is Some(TKVar()))) return false;
+      _ = this.lex.next();
+      this.lex.isEq("in")
+    })
+  }
+
   mutable fun objectTypeFieldModifiers(): ?ObjectFieldReadonly {
     ro = this.lex.peekKind() match {
     | Some(TKSubtraction()) -> OFRemoveReadonly
     | Some(TKAddition()) -> OFReadonly
     | Some(TKVar()) ->
-      if (this.lex.isEq("readonly")) {
+      if (
+        this.lex.isEq("readonly") &&
+        this.lex.lookAhead(() -> {
+          _ = this.lex.next();
+          if (this.lex.hasLineTerminatorBeforeNext()) {
+            this.isMappedTypeKeyStart()
+          } else {
+            this.canFollowMemberModifier()
+          }
+        })
+      ) {
         pos = this.lex.posRange(this.lex.next().fromSome());
         return Some(OFReadonly(pos))
       };

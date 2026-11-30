@@ -172,19 +172,70 @@ extension class Parser {
   //   | static
   /***************************************************************************/
 
-  // Parse modifiers for class members and variables
-  mutable fun modifiers(): Modifiers {
+  // Returns true when the current token can begin a member name (or another
+  // modifier/accessor) after a contextual modifier keyword. Used to
+  // disambiguate modifier keywords (`public`, `static`, `readonly`, …) from
+  // members named with those keywords (`public: number`, `static(): void`,
+  // `readonly <T>(x: T): T`, etc.).
+  mutable fun canFollowMemberModifier(): Bool {
+    this.lex.peekKind() match {
+    | Some(TKVar())
+    | Some(TKOpenSquare())
+    | Some(TKQuote())
+    | Some(TKDoubleQuote())
+    | Some(TKNumber()) ->
+      true
+    | _ -> false
+    }
+  }
+
+  // Returns true when the current token can begin a parameter after a
+  // parameter-property modifier (`public`, `private`, `protected`, `readonly`).
+  mutable fun canFollowParamModifier(): Bool {
+    this.lex.peekKind() match {
+    | Some(TKVar())
+    | Some(TKOpenSquare())
+    | Some(TKOpenCurly())
+    | Some(TKDotDotDot()) ->
+      true
+    | _ -> false
+    }
+  }
+
+  // Parse modifiers for class/interface/object members.
+  // A contextual modifier keyword is only consumed as a modifier when another
+  // member-name-starting token follows it; otherwise it is left to be parsed
+  // as the member's name (`public: number`, `static(): void`, `public public: T`).
+  // Per TypeScript/ECMA-262 grammar, a line terminator after any modifier
+  // other than `static` terminates the member (ASI) so the keyword is parsed
+  // as the member name (`public\n x: number` has field `public` then field `x`),
+  // whereas `static\n x: number` applies `static` to `x`.
+  mutable fun modifiers(forParam: Bool = false): Modifiers {
     modifiers = mutable Vector[];
     loop {
-      mod = this.lex.peekRawStr() match {
-      | Some("abstract") -> ModAbstract
-      | Some("async") -> ModAsync
-      | Some("private") -> ModPrivate
-      | Some("protected") -> ModProtected
-      | Some("public") -> ModPublic
-      | Some("readonly") -> ModReadonly
-      | Some("static") -> ModStatic
+      (mod, allowNewLine) = this.lex.peekRawStr() match {
+      | Some("abstract") -> (ModAbstract, false)
+      | Some("async") -> (ModAsync, false)
+      | Some("private") -> (ModPrivate, false)
+      | Some("protected") -> (ModProtected, false)
+      | Some("public") -> (ModPublic, false)
+      | Some("readonly") -> (ModReadonly, false)
+      | Some("static") -> (ModStatic, !forParam)
       | _ -> break void
+      };
+      isModifier = this.lex.lookAhead(() -> {
+        _ = this.lex.next();
+        if (!allowNewLine && this.lex.hasLineTerminatorBeforeNext()) {
+          return false
+        };
+        if (forParam) {
+          this.canFollowParamModifier()
+        } else {
+          this.canFollowMemberModifier()
+        }
+      });
+      if (!isModifier) {
+        break void
       };
       modifiers.push(mod(this.lex.posRange(this.lex.next().fromSome())))
     };
@@ -1263,7 +1314,7 @@ extension class Parser {
       void
     | _ ->
       loop {
-        modifiers = this.modifiers();
+        modifiers = this.modifiers(true);
         (isRest, paramName, optional, paramType) = this.paramHeader();
         paramValue = if (this.lex.peekKind() is Some(TKAssignment())) {
           _ = this.lex.next();
