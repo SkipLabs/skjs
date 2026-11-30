@@ -3416,6 +3416,21 @@ class TFields protected {
     index.flatMap(f -> if (f.isSynthetic()) None() else Some(f))
   }
 
+  fun mapIndexes(f: TField -> ?TField): TFields {
+    stringIndex = this.stringIndex.flatMap(f);
+    numberIndex = this.numberIndex.flatMap(f);
+    symbolIndex = this.symbolIndex.flatMap(f);
+    if (
+      stringIndex == this.stringIndex &&
+      numberIndex == this.numberIndex &&
+      symbolIndex == this.symbolIndex
+    ) {
+      this
+    } else {
+      this with {stringIndex, numberIndex, symbolIndex}
+    }
+  }
+
   fun hasNonSyntheticIndex(): Bool {
     TFields::nonSynthetic(this.stringIndex).isSome() ||
       TFields::nonSynthetic(this.numberIndex).isSome() ||

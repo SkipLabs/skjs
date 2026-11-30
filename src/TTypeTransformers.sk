@@ -251,4 +251,56 @@ mutable class EscapingTypeParams(
   }
 }
 
+// Strip implicit synthetic indexes from object literals escaping into an
+// inference candidate (e.g., generic call/instantiation type parameters).
+// Also strips synthetic indexes nested inside field/element commitment TVars
+// (which are non-candidates holding nested literals such as `{ inner: { x: 1 } }`
+// or `[{ x: 1 }]`) and array-literal element types. Leaves real (declared and
+// `never`) indexes untouched.
+mutable class StripSyntheticIndexes(
+  boundBeforeConstraint: ?SortedMap<TVarID, SubstValue> = None(),
+  visitedTVars: mutable Set<TVarID> = mutable Set[],
+) extends ApplyType {
+  type Env = (mutable Subst, TEnv);
+
+  mutable fun fields(env: this::Env, fields: TFields): TFields {
+    (subst, _) = env;
+    fields
+      .map(x -> this.field(env, x), x -> this.funs(env, x))
+      .mapIndexes(idx ->
+        subst.sealEscapedSyntheticIndex(idx, this.boundBeforeConstraint)
+      )
+  }
+
+  mutable fun inst(env: this::Env, inst: TInst): Result<TInst, TType> {
+    (subst, tenv) = env;
+    inst match {
+    | tvar @ TVar _ if (!tvar.identity().isCandidate()) ->
+      if (!this.visitedTVars.contains(tvar.identity())) {
+        this.visitedTVars.insert(tvar.identity());
+        subst.stripSyntheticInBinding(tenv, tvar, this)
+      };
+      Success(tvar.mapConstraints(ty -> this.type(env, ty)))
+    | TSInst(name, targs) -> Success(TSInst(name, this.targs(env, targs)))
+    | tInter @ TInter _ -> tInter.map(x -> this.type(env, x))
+    | TClosed(pos, inner) ->
+      mapped = this.type(env, inner);
+      unwrapped = mapped.getSingleClosed() match {
+      | Some(TClosed(_, innerInner)) -> innerInner
+      | None() -> mapped
+      };
+      Success(TClosed(pos, unwrapped))
+    | tvar @ TVar _ -> Success(tvar.mapConstraints(ty -> this.type(env, ty)))
+    | TArrayLit(selector, tupleElts, freshElts) ->
+      Success(
+        TArrayLit(
+          selector,
+          tupleElts.map(ty -> this.type(env, ty)),
+          freshElts.map(opt -> opt.map(ty -> this.type(env, ty))),
+        ),
+      )
+    }
+  }
+}
+
 module end;
