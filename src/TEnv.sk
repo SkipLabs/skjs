@@ -4820,7 +4820,8 @@ base class TEnv{
     }
   }
 
-  // `T[K]` for `number` keys and finite unions of string/number literal keys.
+  // `T[K]` for index key kinds (`string`, `number`, `symbol`) and finite
+  // unions of string, number, and unique-symbol literal keys.
   fun indexedAccessFrom(
     objClauses: Clauses,
     keyExpanded: ?(mutable Vector<TInst>, mutable Vector<Clause>),
@@ -4828,18 +4829,13 @@ base class TEnv{
     boxedClass: Name -> TObject,
   ): TType {
     errPos = this.instantiateAt.default(pos);
-    // Classify `K` first so we detect abstract/unsupported keys uniformly.
+    // Classify `K` first so we detect abstract/invalid keys uniformly.
     (keyInsts, keyClauses) = keyExpanded match {
     | Some(pair) -> pair
     | None() ->
       fatalError(
-        Array[
-          (
-            errPos,
-            "Indexed access types ('T[K]') are not yet supported by SKJS",
-          ),
-        ],
-        SKJSCode(9021),
+        Array[(errPos, "This type cannot be used as an index")],
+        TSCode(2538),
       )
     };
     keyIsAbstract = keyClauses.any(c -> !c.vars.isEmpty());
@@ -4859,38 +4855,41 @@ base class TEnv{
     };
     if (!keyInsts.isEmpty() || keyClauses.any(c -> c.stypes is None())) {
       fatalError(
-        Array[
-          (
-            errPos,
-            "Indexed access types ('T[K]') are not yet supported by SKJS",
-          ),
-        ],
-        SKJSCode(9021),
+        Array[(errPos, "This type cannot be used as an index")],
+        TSCode(2538),
       )
     };
+    hasString = false;
     hasNumber = false;
+    hasSymbol = false;
     litKeys = mutable Vector<String>[];
+    symKeys = mutable Vector<String>[];
     for (clause in keyClauses) {
       for (stype in clause.stypes.fromSome()) {
         stype match {
+        | TPrimString(None(), _) -> !hasString = true
         | TPrimValue(TNum(), None(), _) -> !hasNumber = true
+        | TPrimValue(TSymbol(), None(), _) -> !hasSymbol = true
         | TPrimString(Some(lits), _)
         | TPrimValue(TNum(), Some(lits), _) ->
           for (lit in lits.values()) litKeys.push(lit.val)
+        | TPrimValue(TSymbol(), Some(lits), _) ->
+          for (lit in lits.values()) symKeys.push(lit.val)
         | _ ->
           fatalError(
-            Array[
-              (
-                errPos,
-                "Indexed access types ('T[K]') are not yet supported by SKJS",
-              ),
-            ],
-            SKJSCode(9021),
+            Array[(errPos, "This type cannot be used as an index")],
+            TSCode(2538),
           )
         }
       }
     };
-    if (!hasNumber && litKeys.isEmpty()) {
+    if (
+      !hasString &&
+      !hasNumber &&
+      !hasSymbol &&
+      litKeys.isEmpty() &&
+      symKeys.isEmpty()
+    ) {
       // `T[never]` -> `never`
       return TType::bottom(pos)
     };
@@ -4903,8 +4902,20 @@ base class TEnv{
       return TType::top(pos)
     };
     resultTys = mutable Vector<TType>[];
+    if (hasString) {
+      resultTys.push(
+        this.indexKindFromClauses(objClauses, TString(), pos, boxedClass),
+      )
+    };
     if (hasNumber) {
-      resultTys.push(this.numberIndexedFromClauses(objClauses, pos, boxedClass))
+      resultTys.push(
+        this.indexKindFromClauses(objClauses, TNum(), pos, boxedClass),
+      )
+    };
+    if (hasSymbol) {
+      resultTys.push(
+        this.indexKindFromClauses(objClauses, TSymbol(), pos, boxedClass),
+      )
     };
     if (!litKeys.isEmpty()) {
       if (objClauses.any(clause -> clause.stypes is None())) {
@@ -4912,10 +4923,12 @@ base class TEnv{
           Array[
             (
               errPos,
-              "Indexed access types ('T[K]') are not yet supported by SKJS",
+              `Property '${TypePp::escapeName(
+                litKeys[0],
+              )}' does not exist on this type`,
             ),
           ],
-          SKJSCode(9021),
+          TSCode(2339),
         )
       };
       for (keyName in litKeys) {
@@ -4973,30 +4986,97 @@ base class TEnv{
         }
       }
     };
+    if (!symKeys.isEmpty()) {
+      if (objClauses.any(clause -> clause.stypes is None())) {
+        fatalError(
+          Array[(errPos, "This symbol property does not exist on this type")],
+          TSCode(2339),
+        )
+      };
+      for (uniqueId in symKeys) {
+        for (clause in objClauses) {
+          stypes = Vector::mcreateFromItems(clause.stypes.fromSome());
+          while (!stypes.isEmpty()) {
+            stype = stypes.pop();
+            stype match {
+            | obj @ TObject _ ->
+              for (fields in obj.getAllFields()) {
+                fields.maybeGetSymbol(uniqueId) match {
+                | Some(field) ->
+                  resultTys.push(
+                    TFields::resolveFieldReadWith(field, pos, (ty, p) ->
+                      TType::unionStructural(
+                        ty,
+                        TType::single(TPrimUnit(TUndefined(), p)),
+                      )
+                    ),
+                  )
+                | None() ->
+                  fields.nonSyntheticIndexForKeyKind(TSymbol()) match {
+                  | Some(idx) if (!idx.get.isBottom()) ->
+                    resultTys.push(idx.get)
+                  | _ ->
+                    fatalError(
+                      Array[
+                        (
+                          errPos,
+                          "This symbol property does not exist on this type",
+                        ),
+                      ],
+                      TSCode(2339),
+                    )
+                  }
+                }
+              }
+            | prim @ TPrimValue _
+            | prim @ TPrimString _ ->
+              stypes.push(boxedClass(prim.asClassName()))
+            | TPrimUnit _ ->
+              fatalError(
+                Array[
+                  (errPos, "This symbol property does not exist on this type"),
+                ],
+                TSCode(2339),
+              )
+            }
+          }
+        }
+      }
+    };
     TType::unionStructuralN(pos, resultTys)
   }
 
-  // `T[number]`: the element type of a known array or indexed object shape.
-  // Returns the union of all numberIndex
-  // element types across the clauses of the expanded object type.
-  // TODO: generalize to `T[K]` for any `K: TPrimValue` (e.g. `string`), by
-  // parameterizing this over the index kind (numberIndex/stringIndex/
-  // symbolIndex) instead of hardcoding numberIndex.
-  fun numberIndexedFromClauses(
+  // `T[K]` for a general index key kind (`string`, `number`, or `symbol`).
+  // Every union member of `T` must have a matching non-synthetic index (or,
+  // for `T[number]`, an array/tuple branch whose element type may be `never`,
+  // such as `readonly []` / `never[]`); any member lacking one is rejected
+  // rather than silently dropped. Never-valued indexes on non-array objects
+  // (e.g. `Closed<T>`, `{ [k: string]: number } & { [k: string]: string }`)
+  // are rejected per the never-index principle (rule 28b) rather than
+  // silently collapsing to `never`. `never[K]` (empty clauses) returns `never`.
+  fun indexKindFromClauses(
     clauses: Clauses,
+    keyKind: TPrimValueKind,
     pos: PosRange,
     boxedClass: Name -> TObject,
   ): TType {
+    errPos = this.instantiateAt.default(pos);
     this.checkAbstractProjection(clauses, pos, "Indexed access");
-    if (clauses.any(clause -> clause.stypes is None())) {
+    noIndexError = () -> {
       fatalError(
         Array[
-          (pos, "Indexed access types ('T[K]') are not yet supported by SKJS"),
+          (
+            errPos,
+            `This type has no matching index signature for type '${keyKind.toString()}'`,
+          ),
         ],
-        SKJSCode(9021),
+        TSCode(2537),
       )
     };
-    resultTys = mutable Vector[];
+    if (clauses.any(clause -> clause.stypes is None())) {
+      noIndexError()
+    };
+    resultTys = mutable Vector<TType>[];
     for (clause in clauses) {
       stypes = Vector::mcreateFromItems(clause.stypes.fromSome());
       while (!stypes.isEmpty()) {
@@ -5004,37 +5084,66 @@ base class TEnv{
         stype match {
         | obj @ TObject _ ->
           for (fields in obj.getAllFields()) {
-            fields.numberIndex.each(nIdx -> resultTys.push(nIdx.get));
-            // A number key also reaches any named field whose name a
-            // number key can produce (e.g. `{0: string}[number]`), and
-            // falls back to the string index when there is no number
-            // index (JS coerces a number key to a string for lookup).
-            for (field in fields.fields.values()) {
-              if (isJSNumberKeyName(field.name.value)) {
-                resultTys.push(field.get)
+            idxOpt = fields.nonSyntheticIndexForKeyKind(keyKind);
+            // A never-valued index on an array/tuple (e.g. `readonly []`,
+            // `never[]`) genuinely denotes element type `never`; on any other
+            // object (e.g. `Closed<T>`, intersected incompatible indexes), a
+            // never-valued index proves keys absent and must NOT resolve to
+            // `never` (rule 28b).
+            idxTyOpt = idxOpt.flatMap(idx ->
+              if (
+                idx.get.isBottom() &&
+                !(keyKind is TNum _ && fields.isArray == Some(true))
+              ) {
+                None()
+              } else {
+                Some(idx.get)
               }
-            };
-            if (fields.numberIndex.isNone()) {
-              fields.stringIndex.each(sIdx -> resultTys.push(sIdx.get))
+            );
+            idxTyOpt match {
+            | None() -> noIndexError()
+            | Some(idxTy) ->
+              resultTys.push(idxTy);
+              // A general `string` key also reaches a declared `number` index
+              // because numeric keys coerce to strings at runtime.
+              if (keyKind is TString _) {
+                fields.nonSyntheticNumberIndex().each(nIdx ->
+                  if (!nIdx.get.isBottom()) resultTys.push(nIdx.get)
+                )
+              };
+              // A general key can also hit any declared field of that kind.
+              // Because SKJS does not enforce TS2411 (field <: index), union
+              // those fields in (including `| undefined` when optional) so
+              // the indexed type remains a sound upper bound.
+              for (field in fields.namedFieldsForKeyKind(keyKind)) {
+                resultTys.push(
+                  TFields::resolveFieldReadWith(field, pos, (ty, p) ->
+                    TType::unionStructural(
+                      ty,
+                      TType::single(TPrimUnit(TUndefined(), p)),
+                    )
+                  ),
+                )
+              }
             }
           }
         | prim @ TPrimValue _
         | prim @ TPrimString _ ->
           expanded = boxedClass(prim.asClassName());
           stypes.push(expanded)
-        | TPrimUnit _ -> void
+        | TPrimUnit _ -> noIndexError()
         }
       }
     };
-    if (resultTys.isEmpty()) {
-      fatalError(
-        Array[
-          (pos, "Indexed access types ('T[K]') are not yet supported by SKJS"),
-        ],
-        SKJSCode(9021),
-      )
-    };
     TType::unionStructuralN(pos, resultTys)
+  }
+
+  fun numberIndexedFromClauses(
+    clauses: Clauses,
+    pos: PosRange,
+    boxedClass: Name -> TObject,
+  ): TType {
+    this.indexKindFromClauses(clauses, TNum(), pos, boxedClass)
   }
 }
 
