@@ -62,8 +62,11 @@ UPDATE_EXPECT=3 make test-in-docker   # Full rewrite + reorder alphabetically
 
 ## Verifying Against TypeScript
 
-- Verify expected behavior with `npx tsc --strict --noEmit <file>` (use `/tmp` for scratch checks).
-- SKJS must not be more permissive than `tsc --strict` unless documented, and must not copy `tsc`'s soundness holes (see [typescript-soundness-holes.md](typescript-soundness-holes.md)).
+- Cross-check expected behavior against both TypeScript 5.7 and TypeScript 7 (use `/tmp` for scratch checks):
+  - `npx -y -p typescript@5.7.3 tsc --strict --noEmit <file>`
+  - `npx -y -p typescript@7 tsc --strict --noEmit <file>`
+- When TypeScript 7 and TypeScript 5.7 disagree, treat TypeScript 7 as more authoritative than 5.7 — while keeping in mind that neither implies soundness.
+- SKJS must not be more permissive than `tsc --strict` unless documented, and must not copy `tsc`'s soundness holes (see [skjs-rules.md](../skjs-rules.md) and [typescript-soundness-holes.md](typescript-soundness-holes.md)).
 - **"Currently rejected" ≠ "handled"**: Over-strict rejection often masks an unimplemented analog of a handled case. Check `tsc --strict` and check structural analogs explicitly across all key kinds (`string` / `number` / `symbol`).
 
 ## TypeScript Conformance Tests

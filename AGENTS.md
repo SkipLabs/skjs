@@ -58,7 +58,7 @@ To check a project with `node_modules` dependencies, layer `--import-stubs` (the
 - **No build/debug artifacts**: Never commit `target/`, `tmp_*.ts`, `_skjs-debug/`, or caches (all gitignored).
 - **SKJS is a typechecker, not a runtime**: Tests exercise type-checking only — no `console.log()` or function invocations.
 - **One error per definition**: SKJS reports only the first fatal error per definition unless `--keep-going` is passed (best-effort). Warnings are non-fatal and all are reported.
-- **Match TypeScript, never its unsoundness**: SKJS must not be more permissive than `tsc --strict --noEmit`, except where documented, and must not follow `tsc` when `tsc` is unsound.
+- **Match TypeScript, never its unsoundness**: Cross-check against both TypeScript 5.7 (`npx -y -p typescript@5.7.3 tsc --strict --noEmit`) and TypeScript 7 (`npx -y -p typescript@7 tsc --strict --noEmit`). When TS 7 and TS 5.7 disagree, treat TS 7 as more authoritative — though neither guarantees soundness. SKJS must not be more permissive than `tsc --strict --noEmit`, except where documented, and must not follow `tsc` when `tsc` is unsound (see [skjs-rules.md](skjs-rules.md) and [docs/typescript-soundness-holes.md](docs/typescript-soundness-holes.md)).
 - **Skip-code lessons log**: Read [SkipLabs/skip `docs/skip-code-notes.md`](https://github.com/SkipLabs/skip/blob/main/docs/skip-code-notes.md) (sibling checkout: `../skip/docs/skip-code-notes.md`) before writing `.sk` code; append Skip-writing lessons there in the Skip repo.
 
 ## Merge bot
