@@ -5934,6 +5934,10 @@ base class TEnv{
             );
             if (!allStrings || !allNumbers) {
               for (field in fields.fields) {
+                // Only public fields belong to `keyof` (matching tsc): exclude
+                // `FAPrivate`, `FANever`, and unreadable `FAPhantom` fields
+                // synthesized by `in` narrowing.
+                if (!(field.access is FAPublic _)) continue;
                 name = field.name.value;
                 if (!allStrings) !strings = strings.set(name);
                 // A key that is the String() form of a number literal also has
@@ -5946,6 +5950,7 @@ base class TEnv{
             };
             if (!allSymbols) {
               for (symbolField in fields.symbolFields) {
+                if (!(symbolField.access is FAPublic _)) continue;
                 !symbols = symbols.set(symbolField.name.value);
               }
             };
