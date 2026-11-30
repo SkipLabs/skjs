@@ -270,6 +270,15 @@ class CustomHasInstance {
 
 function badCustomHasInstance(x: unknown): x is CustomHasInstance {
   // @skjs-expect-error Cannot prove 'x' is 'CustomHasInstance' when returning 'true': 'x' has type 'unknown'
+  // @skjs-expect-error-line2 The type predicate is declared here
+  return x instanceof CustomHasInstance;
+}
+
+function badCustomHasInstanceFalse(
+  x: CustomHasInstance,
+): x is CustomHasInstance {
+  // @skjs-expect-error Cannot prove 'x' is not 'CustomHasInstance' when returning 'false': a value of type 'CustomHasInstance' may still reach this return
+  // @skjs-expect-error-line2 The type predicate is declared here
   return x instanceof CustomHasInstance;
 }
 
@@ -330,6 +339,7 @@ class BadCallInvalidatesBox {
     if (this.value !== null) {
       sideEffect();
       // @skjs-expect-error Cannot prove 'this' is 'ReadyBox' when returning 'true': 'this' has type 'this extends BadCallInvalidatesBox'
+      // @skjs-expect-error-line2 The type predicate is declared here
       return true;
     }
     return false;

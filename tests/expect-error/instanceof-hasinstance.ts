@@ -23,6 +23,22 @@ function customHasInstance(x: unknown): number {
   return 0;
 }
 
+function earlyReturnHasInstance(x: unknown): number {
+  if (!(x instanceof WithHasInstance)) {
+    return 0;
+  }
+  // @skjs-expect-error Cannot access a property on type 'unknown'
+  return x.a;
+}
+
+function fallthroughDoesNotLeakHasInstance(x: unknown): number {
+  if (x instanceof WithHasInstance) {
+    void x;
+  }
+  // @ts-expect-error Cannot access a property on type 'unknown'
+  return x.a;
+}
+
 // The symmetric case: a custom `[Symbol.hasInstance]` can return `false` for a
 // real instance, so a `HasInstanceFalse` value can reach the `else` branch at
 // runtime. SKJS never narrows the `instanceof` else-branch (for any class), so

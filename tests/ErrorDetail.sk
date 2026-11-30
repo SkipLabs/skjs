@@ -527,4 +527,83 @@ fun testObjectUnionBranchDetailLevels(): void {
   );
 }
 
+fun renderSingleNamingErrorLines(source: String): Array<String> {
+  virtualPath = "/virtual/naming-error-test.ts";
+  fs = SKJS.OverlayFs{
+    underlying => SKJS.DiskFs(),
+    overlay => mkMem(Array[(virtualPath, source)]),
+  };
+  context = SKStore.Context::mcreate{};
+  files =
+    SKJS.Files::create(
+      context,
+      fs,
+      "/virtual",
+      Array[virtualPath],
+      Array[Path.resolve("./import-stubs")],
+    ) |> expectFilesSuccess;
+  SKJS.writeConfig(
+    context,
+    SKJS.CheckerConfig{
+      errorHandling => SKJS.EHDefault(),
+      errorDetailConfig => SKJS.ErrorDetailConfig::minimal(),
+    },
+  );
+  checker = SKJS.Checker::create{context, fs, files}.fromSuccess();
+  checked = checker.checkFiles(context);
+  filePath = SKJS.FPath::create(SKJS.RootId::project, "naming-error-test.ts");
+  errors = checked.getArray(context, filePath).flatMap(f -> f.errors);
+  SKTest.expectEq(1, errors.size(), `expected 1 error, got ${errors.size()}`);
+  errors[0] match {
+  | ne @ SKJS.NamingError _ -> ne.messages.map(m -> m.i1)
+  | other ->
+    invariant_violation(
+      `expected NamingError, got ${checker.errorToString(context, other)}`,
+    )
+  }
+}
+
+@test
+fun testCustomHasInstanceErrorNotes(): void {
+  // Currently, custom `[Symbol.hasInstance]` suppresses `instanceof` narrowing
+  // without attaching a note explaining why `x` stayed `unknown`.
+  predSource =
+    "class C {\n" +
+    "  readonly a: number = 1;\n" +
+    "  static [Symbol.hasInstance](_x: unknown): boolean {\n" +
+    "    return true;\n" +
+    "  }\n" +
+    "}\n" +
+    "function isC(x: unknown): x is C {\n" +
+    "  return x instanceof C;\n" +
+    "}\n";
+  SKTest.expectEq(
+    renderSingleNamingErrorLines(predSource),
+    Array[
+      "Cannot prove 'x' is 'C' when returning 'true': 'x' has type 'unknown'",
+      "The type predicate is declared here",
+    ],
+    "predicate error lines",
+  );
+
+  // After a falling-through `if (x instanceof C) {}`, `x` is no longer in the
+  // narrowed branch, so no `[Symbol.hasInstance]` note should leak out.
+  fallthroughSource =
+    "class C {\n" +
+    "  readonly a: number = 1;\n" +
+    "  static [Symbol.hasInstance](_x: unknown): boolean {\n" +
+    "    return true;\n" +
+    "  }\n" +
+    "}\n" +
+    "function f(x: unknown): number {\n" +
+    "  if (x instanceof C) {}\n" +
+    "  return x.a;\n" +
+    "}\n";
+  SKTest.expectEq(
+    renderSingleNamingErrorLines(fallthroughSource),
+    Array["Cannot access a property on type 'unknown'"],
+    "fallthrough error lines",
+  );
+}
+
 module end;

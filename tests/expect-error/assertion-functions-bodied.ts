@@ -331,11 +331,30 @@ declare function sideEffect(): void;
 class BadCallInvalidatesBox {
   value: string | null = null;
   // @skjs-expect-error Assertion body does not establish that 'this' has type 'ReadyBox'
+  // @skjs-expect-error-line2 Assertion signature declared here
   badCallInvalidates(): asserts this is ReadyBox {
     if (this.value === null) {
       throw new Error("null");
     }
     sideEffect();
+  }
+}
+
+// Custom `[Symbol.hasInstance]` suppresses `instanceof` narrowing in assertions too.
+class CustomHasInstanceAssert {
+  readonly a: number = 1;
+  static [Symbol.hasInstance](_x: unknown): boolean {
+    return true;
+  }
+}
+
+// @skjs-expect-error Assertion body does not establish that 'x' has type 'CustomHasInstanceAssert'
+// @skjs-expect-error-line2 Assertion signature declared here
+function badAssertCustomHasInstance(
+  x: unknown,
+): asserts x is CustomHasInstanceAssert {
+  if (!(x instanceof CustomHasInstanceAssert)) {
+    throw new Error("not instance");
   }
 }
 
