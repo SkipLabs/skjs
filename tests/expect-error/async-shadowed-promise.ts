@@ -8,6 +8,7 @@ export interface Promise<T> {
 }
 
 // @skjs-expect-error Duplicate class declaration 'Promise'
+// @ts-expect-error The return type of an async function must be the global Promise<T> type
 export async function testShadowedPromise(): Promise<number> {
   return 1;
 }
