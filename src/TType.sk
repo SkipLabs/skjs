@@ -411,6 +411,27 @@ class TType private {
     )
   }
 
+  // Abstract `keyof` placeholder: carries the abstract type parameter(s)
+  // constrained to `string | number | symbol` (`PropertyKey`), so alias
+  // validation and detached probes preserve abstractness while remaining
+  // sound in both covariant and contravariant positions.
+  static fun abstractPropertyKey(pos: PosRange, vars: ArraySet<TParam>): TType {
+    propertyKeySTypes = STypes::union(
+      STypes::union(
+        STypes::single(TPrimString::full(pos)),
+        STypes::single(TPrimValue::number(pos)),
+      ),
+      STypes::single(TPrimValue::symbol(pos)),
+    );
+    TType::create(
+      pos,
+      TInsts::empty(),
+      Clauses::singleClause(
+        Clause::create(vars, Some(propertyKeySTypes)).fromSome(),
+      ),
+    )
+  }
+
   // Build the polymorphic `this` type for a class: a tparam named "this"
   // with `Id::createThis()` constrained to the class instantiation. This
   // is the F-bounded marker used to type `this` inside method bodies and

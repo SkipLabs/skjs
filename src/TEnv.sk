@@ -5783,19 +5783,44 @@ base class TEnv{
     }
   }
 
-  /* Over-approximates keyof ty
-     Though keyof should be treated symbolically because it is a decreasing
-     function of types.
-     In particular, do not use keyof to check that a key is valid.
-
-     Try to keep in synch with TypeChecker#get in TypeCheckExpr
-  */
+  // Compute `keyof ty`. Try to keep in sync with `TypeChecker::get` in
+  // TypeCheckExpr.
   fun keyOfType(tcenvb: mutable TCEnvBase, ty: TType, pos: PosRange): TType {
     this.materializeReadContext<TType>(
       tcenvb,
       pos,
       context -> context.keyOf(ty, pos),
-      (scratch, readEnv) ->
+      (scratch, readEnv) -> {
+        // In detached probe/guidance contexts (`TCPTypeArgumentProbe`,
+        // `TCPGuidance`, `TCPDiagnostic`), expanding an unbound `TVar` with
+        // `Covariant()` would silently seal it to `unknown` and evaluate
+        // `keyof tv` to `never` (unsound in contravariant positions during
+        // `instanceof` compatibility probes), while `Contravariant()` would
+        // widen it to `string | number | symbol` (unsound in covariant
+        // positions). Return an opaque `TParam` bounded by `PropertyKey`
+        // instead — sound on both sides.
+        hasUnboundTVar = ty.expandToVectors(scratch, readEnv, None()) match {
+        | Some((insts, _)) ->
+          insts.any(inst ->
+            inst match {
+            | tv @ TVar _ -> scratch.peek(readEnv, tv) is None()
+            | _ -> false
+            }
+          )
+        | None() -> false
+        };
+        if (hasUnboundTVar) {
+          return TType::abstractPropertyKey(
+            pos,
+            ArraySet::single(
+              TParam(
+                "__SKJS_unbound_keyof",
+                pos.fileName,
+                Id::createSynthetic("__SKJS_unbound_keyof"),
+              ),
+            ),
+          )
+        };
         readEnv.keyOfFromClauses(
           ty.expandToClauses(scratch, readEnv, Covariant()),
           pos,
@@ -5808,7 +5833,7 @@ base class TEnv{
               })
           ,
         )
-      ,
+      },
     )
   }
 
@@ -5831,6 +5856,21 @@ base class TEnv{
     isBottomType: TType -> Bool = t -> t.isBottom(),
   ): TType {
     this.checkAbstractProjection(clauses, pos, "keyof");
+    if (clauses.any(clause -> !clause.vars.isEmpty())) {
+      // During generic type-alias validation (`inTypeDefValidation`), preserve
+      // abstractness instead of crashing on `invariant(clause.vars.isEmpty())`
+      // or collapsing to concrete `never` / `string | number`: carry the
+      // abstract type parameters constrained to `string | number | symbol`
+      // (`PropertyKey`), so downstream mapped types (`{ [P in Keys<T>]: V }`),
+      // indexed accesses (`T[Keys<T>]`), and `Record<Keys<T>, V>` all defer
+      // cleanly during alias validation and evaluate concretely at
+      // instantiation sites.
+      abstractVars = clauses.foldl(
+        (acc, clause) -> acc.union(clause.vars),
+        ArraySet::empty(),
+      );
+      return TType::abstractPropertyKey(pos, abstractVars)
+    };
     // `keyof unknown` is `never`: an unknown value guarantees no keys.
     if (clauses.any(clause -> clause.stypes is None())) {
       return TType::bottom(pos)
