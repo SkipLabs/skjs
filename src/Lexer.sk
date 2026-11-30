@@ -12,6 +12,16 @@ base class SymbolicPos uses Orderable, Hashable, XXHashable {
   | SPFunction(funName: String, occurrence: Int)
   | SPConstant(constName: String)
   | SPTypeAlias(aliasName: String)
+  // Wraps a base `SymbolicPos` with a positive disambiguator for AST nodes
+  // synthesized from the same source span (e.g. constructor parameter property
+  // desugaring). Keeps `PosRange` at 4 fields with zero memory overhead on
+  // normal parsed positions while giving synthesized expressions distinct
+  // `PosRange` keys and resolving to the original source span in diagnostics.
+  | SPSynthetic(base: SymbolicPos, id: Int)
+
+  fun baseSymbol(): SymbolicPos
+  | SPSynthetic(base, _) -> base.baseSymbol()
+  | other -> other
 
   fun toString(): String
   | SPTopLevel() -> "toplevel"
@@ -21,6 +31,7 @@ base class SymbolicPos uses Orderable, Hashable, XXHashable {
   | SPFunction(funName, occurrence) -> `function(${funName}#${occurrence})`
   | SPConstant(constName) -> `constant(${constName})`
   | SPTypeAlias(aliasName) -> `type(${aliasName})`
+  | SPSynthetic(base, id) -> `synthetic(${base}#${id})`
 }
 
 mutable class Lexer private {
