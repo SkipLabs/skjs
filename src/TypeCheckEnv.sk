@@ -175,6 +175,13 @@ mutable class TCEnv private {
   // Observation order prevents condition replay from restoring pre-call facts.
   mutable effectEpoch: Int = 0,
   mutable exprEffectEpochs: SortedMap<PosRange, Int> = SortedMap[],
+  // For each `e1 && e2` / `e1 || e2` expression (keyed by its PosRange),
+  // records `(e1EndEpoch, totalEndEpoch)`: the effect epoch immediately after
+  // `e1` and after the whole expression. On a short-circuit path (`e1` false
+  // for `&&`, `e1` true for `||`), `e2` never ran, so if no later effect ran
+  // after this logical expression (`tcenv.effectEpoch == totalEndEpoch`),
+  // condition replay may temporarily check `e1` against `e1EndEpoch`.
+  mutable shortCircuitEpochs: SortedMap<PosRange, (Int, Int)> = SortedMap[],
   // Instantiated assertion predicates recorded at validated call sites (keyed
   // by call expression position), consumed by StmtExpr narrowing. None() marks
   // a union-distributed call whose branches disagreed on the assertion (or

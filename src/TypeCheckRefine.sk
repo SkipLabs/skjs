@@ -835,6 +835,91 @@ extension class TypeChecker {
     this.evalStableCond(tcenv, writes.result(), e, target)
   }
 
+  // True when `e` is a boolean literal (`true` / `false`) whose constant value
+  // contradicts `target`, making a logical sub-branch statically unreachable.
+  // Matches `tsc`: only literal `true` / `false` (and boolean-literal chains
+  // under `&&` / `||`) prune a sibling sub-branch — not general expressions —
+  // so SKJS stays aligned with `tsc --strict`.
+  private static fun isUnsatisfiableBoolLit(e: Expr, target: Bool): Bool {
+    e.value match {
+    | Var(Name(_, "true")) -> !target
+    | Var(Name(_, "false")) -> target
+    | Binop(BOLogicalAnd(), e1, e2) ->
+      if (target) {
+        static::isUnsatisfiableBoolLit(e1, true) ||
+          static::isUnsatisfiableBoolLit(e2, true)
+      } else {
+        static::isUnsatisfiableBoolLit(e1, false) &&
+          static::isUnsatisfiableBoolLit(e2, false)
+      }
+    | Binop(BOLogicalOr(), e1, e2) ->
+      if (target) {
+        static::isUnsatisfiableBoolLit(e1, true) &&
+          static::isUnsatisfiableBoolLit(e2, true)
+      } else {
+        static::isUnsatisfiableBoolLit(e1, false) ||
+          static::isUnsatisfiableBoolLit(e2, false)
+      }
+    | _ -> false
+    }
+  }
+
+  // Evaluates the short-circuit branch (`e1` having `shortCircuitTarget`) and
+  // the continuation branch (`e1` having `!shortCircuitTarget` followed by `e2`
+  // having `shortCircuitTarget`) of a logical `&&` (with `shortCircuitTarget =
+  // false`) or `||` (with `shortCircuitTarget = true`), joining reachable
+  // sub-branches back into `tcenv.scope`.
+  //
+  // Soundness of short-circuit effect-epoch scoping:
+  // `e2` never executes on the short-circuit path. If no effect ran after this
+  // logical expression (`tcenv.effectEpoch == totalEndEpoch`), checking `e1`
+  // on the short-circuit path temporarily restores `tcenv.effectEpoch` to
+  // `e1EndEpoch` so calls inside `e2` do not mark `e1`'s reads stale. If any
+  // later effect ran (`tcenv.effectEpoch != totalEndEpoch`, e.g., an outer
+  // `&& mutate(o)` or enclosing `assert(...)`), the epoch is not lowered.
+  private fun evalShortCircuitDisjunction(
+    tcenv: mutable TCEnv,
+    writes: ?SortedSet<String>,
+    pos: PosRange,
+    e1: Expr,
+    e2: Expr,
+    shortCircuitTarget: Bool,
+  ): void {
+    path1Reachable = !static::isUnsatisfiableBoolLit(e1, shortCircuitTarget);
+    path2Reachable =
+      !static::isUnsatisfiableBoolLit(e1, !shortCircuitTarget) &&
+      !static::isUnsatisfiableBoolLit(e2, shortCircuitTarget);
+    savedScope = tcenv.scope;
+    savedEpoch = tcenv.effectEpoch;
+    shortCircuitEpoch = tcenv.shortCircuitEpochs.maybeGet(pos) match {
+    | Some((e1EndEpoch, totalEndEpoch)) if (savedEpoch == totalEndEpoch) ->
+      e1EndEpoch
+    | _ -> savedEpoch
+    };
+    (path1Reachable, path2Reachable) match {
+    | (false, false) -> void
+    | (true, false) ->
+      tcenv.!effectEpoch = shortCircuitEpoch;
+      this.evalStableCond(tcenv, writes, e1, shortCircuitTarget);
+      tcenv.!effectEpoch = savedEpoch
+    | (false, true) ->
+      this.evalStableCond(tcenv, writes, e1, !shortCircuitTarget);
+      this.evalStableCond(tcenv, writes, e2, shortCircuitTarget)
+    | (true, true) ->
+      scope1 = tcenv.mcreateSubScope{isLoop => false};
+      scope2 = tcenv.mcreateSubScope{isLoop => false};
+      tcenv.!scope = scope1;
+      tcenv.!effectEpoch = shortCircuitEpoch;
+      this.evalStableCond(tcenv, writes, e1, shortCircuitTarget);
+      tcenv.!effectEpoch = savedEpoch;
+      tcenv.!scope = scope2;
+      this.evalStableCond(tcenv, writes, e1, !shortCircuitTarget);
+      this.evalStableCond(tcenv, writes, e2, shortCircuitTarget);
+      tcenv.!scope = savedScope;
+      tcenv.mergeScope(this, scope1, scope2)
+    }
+  }
+
   private fun evalStableCond(
     tcenv: mutable TCEnv,
     writes: ?SortedSet<String>,
@@ -1086,29 +1171,11 @@ extension class TypeChecker {
         this.evalStableCond(tcenv, writes, e1, true);
         this.evalStableCond(tcenv, writes, e2, true)
       } else {
-        savedScope = tcenv.scope;
-        scope1 = tcenv.mcreateSubScope{isLoop => false};
-        scope2 = tcenv.mcreateSubScope{isLoop => false};
-        tcenv.!scope = scope1;
-        this.evalStableCond(tcenv, writes, e1, false);
-        tcenv.!scope = scope2;
-        this.evalStableCond(tcenv, writes, e1, true);
-        this.evalStableCond(tcenv, writes, e2, false);
-        tcenv.!scope = savedScope;
-        tcenv.mergeScope(this, scope1, scope2)
+        this.evalShortCircuitDisjunction(tcenv, writes, e.pos, e1, e2, false)
       }
     | Binop(BOLogicalOr(), e1, e2) ->
       if (target) {
-        savedScope = tcenv.scope;
-        scope1 = tcenv.mcreateSubScope{isLoop => false};
-        scope2 = tcenv.mcreateSubScope{isLoop => false};
-        tcenv.!scope = scope1;
-        this.evalStableCond(tcenv, writes, e1, true);
-        tcenv.!scope = scope2;
-        this.evalStableCond(tcenv, writes, e1, false);
-        this.evalStableCond(tcenv, writes, e2, true);
-        tcenv.!scope = savedScope;
-        tcenv.mergeScope(this, scope1, scope2)
+        this.evalShortCircuitDisjunction(tcenv, writes, e.pos, e1, e2, true)
       } else {
         this.evalStableCond(tcenv, writes, e1, false);
         this.evalStableCond(tcenv, writes, e2, false)

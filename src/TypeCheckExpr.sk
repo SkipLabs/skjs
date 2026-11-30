@@ -3991,6 +3991,7 @@ extension class TypeChecker {
         };
         ty1 = this.expr(tcenv, e1, true);
         stable1 = this.stableAliasExprType(tcenv, e1, ty1);
+        e1EndEpoch = tcenv.effectEpoch;
         // The left operand is truthiness-tested, so it is checked per the
         // truthiness mode.
         this.checkCondition(
@@ -4007,6 +4008,7 @@ extension class TypeChecker {
         stable2 = this.stableAliasExprType(tcenv, e2, ty2);
         tcenv.!scope = savedScope;
         tcenv.popScope(this, branch2);
+        tcenv.!shortCircuitEpochs[pos] = (e1EndEpoch, tcenv.effectEpoch);
         // In `boolean` mode the operator must produce a boolean, so the right
         // operand is required to be boolean too. In the relaxed/javascript modes
         // `&&`/`||` are value-returning, so the right operand's value flows
