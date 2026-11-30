@@ -3,7 +3,7 @@
 ## Commit Requirements
 
 - Every commit must pass formatting (`make fmt`) and tests (`make test-in-docker`).
-- **One logical change per commit** — never bundle two concerns (fix vs. feature, refactor vs. behavior change, infrastructure vs. consumer). An "and", "also", or ";" in the subject is a red flag; if a reviewer could approve one half and reject the other, split.
+- **One logical change per commit** — never bundle two concerns (fix vs. feature, refactor vs. behavior change, infrastructure vs. consumer). An "and", "also", or ";" in the subject — or a bulleted list of distinct items in the commit message or PR description — is a red flag; if items are independent or a reviewer could approve one and reject another, split them into separate commits (each with its own pinning test first) or separate PRs rather than squashing them together.
 - **Version bump**: Bump the semver `version` in `Skargo.toml` in every code PR (patch = bug fix, minor = feature/behavior change, major = breaking) as part of the PR, not a separate release commit. (Pure docs-only PRs under `docs/` or root `*.md` do not need to touch `Skargo.toml` — touching it triggers a full CI build instead of the docs-only fast path.)
 
 ## Commit Ordering
