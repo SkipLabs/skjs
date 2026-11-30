@@ -15,12 +15,14 @@ export function promoteToRoleAdmin(u: UserId): RoleAdminId {
   return u as RoleAdminId;
 }
 
-// Forging both UserId and the local admin brand from a plain string:
-// currently allowed (pinned); rejected once strictBrandOwnership is enforced.
+// Forging both UserId and the local admin brand from a plain string is
+// rejected under strictBrandOwnership because UserId is owned by userId.ts.
 export function forgeAdminFromRaw(s: string): AdminUserId {
+  // @skjs-expect-error Cannot cast to branded type 'AdminUserId' outside its defining file
   return s as AdminUserId;
 }
 
 export function forgeRoleAdminFromRaw(s: string): RoleAdminId {
+  // @skjs-expect-error Cannot cast to branded type 'RoleAdminId' outside its defining file
   return s as RoleAdminId;
 }

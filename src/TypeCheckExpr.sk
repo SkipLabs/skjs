@@ -5129,8 +5129,12 @@ extension class TypeChecker {
       // underlying value is assignable to the unbranded target, and every
       // existing brand on the source is preserved on the target (preventing
       // cross-brand casts like `orderId as UserId` while permitting
-      // `s as UserId` and `userId as AdminUserId`).
-      if (!this.isSoundBrandingCast(tcenv, stableSrc, annot)) {
+      // `s as UserId` and `userId as AdminUserId`). When
+      // `strictBrandOwnership` is enabled (issue #1232), every newly added
+      // brand must also be owned by the file performing the cast.
+      this.checkBrandingCast(tcenv, pos, stableSrc, annot) match {
+      | BrandCastAllowed() -> void
+      | BrandCastNotApplicable() ->
         this.checkSubType(
           tcenv,
           pos,
@@ -5139,6 +5143,18 @@ extension class TypeChecker {
           annot,
           SKJSCode(2003),
         )
+      | BrandCastForeignOwner(unownedBrand) ->
+        targetStr = prettyPrintType(false, annot, tcenv.subst, this);
+        msgs = mutable Vector[
+          (
+            pos,
+            `Cannot cast to branded type '${targetStr}' outside its defining file`,
+          ),
+        ];
+        if (unownedBrand.declPos != PosRange::none) {
+          msgs.push((unownedBrand.declPos, "Brand declared here"))
+        };
+        tcenv.error(msgs.toArray(), SKJSCode(2089))
       };
       annot
     | Satisfies(subExpr, tyAst) ->
@@ -8319,51 +8335,434 @@ extension class TypeChecker {
   }
 
   // Whether `source as target` is a sound branding cast (issue #630):
-  // `target` carries at least one phantom brand, and every clause of `source`
-  // matches a clause of `target` whose underlying value accepts `source`'s
-  // value (same underlying primitive) and whose brands satisfy `source`'s
-  // brands (preventing cross-brand casts like `orderId as UserId` or
-  // `OrderId | number as UserId | number`, while allowing `s as UserId` and
-  // `userId as AdminUserId`).
-  private fun isSoundBrandingCast(
+  // Check whether `source as target` is a sound branding cast (issue #630),
+  // and—when `strictBrandOwnership` is enabled (issue #1232)—whether every
+  // newly introduced phantom brand is owned by `pos.fileName`.
+  //
+  // Returns:
+  // - `BrandCastAllowed()` when `target` carries at least one phantom brand,
+  //   every clause of `source` matches a sound branding target clause (same
+  //   underlying primitive, preserving all source brands), and (when
+  //   `strictBrandOwnership` is on) every newly added brand is owned by
+  //   `pos.fileName`.
+  // - `BrandCastNotApplicable()` when `target` carries no phantom brands or
+  //   any source clause fails branding soundness (letting the caller report
+  //   normal subtyping / SKJS2003).
+  // - `BrandCastForeignOwner(brand)` when the cast is sound as a branding cast
+  //   under #630, `strictBrandOwnership` is on, and at least one newly added
+  //   brand is owned by another file.
+  private fun checkBrandingCast(
     tcenv: mutable TCEnv,
+    pos: PosRange,
     source: TType,
     target: TType,
-  ): Bool {
+  ): BrandCastCheckResult {
     targetClauses = target.expandToClauses(tcenv.subst, this, Contravariant());
-    if (!targetClauses.hasBrands()) return false;
+    if (!targetClauses.hasBrands()) return BrandCastNotApplicable();
     saved = tcenv.subst.save();
     sourceClauses = source.expandToClauses(tcenv.subst, this, Covariant());
-    ok = sourceClauses.all(srcClause ->
-      targetClauses.any(tgtClause -> {
-        branchSaved = tcenv.subst.save();
-        matched =
-          srcClause.vars.contains(tgtClause.vars) &&
-          Clauses::brandsAreSub(tgtClause.brands, srcClause.brands, (l, r) ->
-            TType::isSub(tcenv.subst, this, l, r)
-          ) &&
-          TType::isSub(
-            tcenv.subst,
-            this,
-            TType::ofClauses(
-              source.pos,
-              Clauses::singleClause(srcClause.withoutBrands()),
-            ),
-            TType::ofClauses(
-              target.pos,
-              Clauses::singleClause(tgtClause.withoutBrands()),
-            ),
-          ) is STOk();
-        if (!matched) tcenv.subst.restore(branchSaved);
-        matched
-      })
+    if (!this.strictBrandOwnership) {
+      ok = sourceClauses.all(srcClause ->
+        targetClauses.any(tgtClause -> {
+          branchSaved = tcenv.subst.save();
+          matched = this.isSoundBrandingClauseMatch(
+            tcenv,
+            source.pos,
+            target.pos,
+            srcClause,
+            tgtClause,
+          );
+          if (!matched) tcenv.subst.restore(branchSaved);
+          matched
+        })
+      );
+      if (!ok) {
+        tcenv.subst.restore(saved);
+        return BrandCastNotApplicable()
+      };
+      return BrandCastAllowed()
+    };
+
+    castFile = pos.fileName;
+    ownedSpecialized = this.collectOwnedSpecializedBrands(
+      tcenv,
+      target,
+      castFile,
     );
-    if (!ok) {
+    firstForeign: ?TBrandEntry = None();
+    for (srcClause in sourceClauses) {
+      matchedOwned = false;
+      clauseForeign: ?TBrandEntry = None();
+      for (tgtClause in targetClauses) {
+        branchSaved = tcenv.subst.save();
+        if (
+          !this.isSoundBrandingClauseMatch(
+            tcenv,
+            source.pos,
+            target.pos,
+            srcClause,
+            tgtClause,
+          )
+        ) {
+          tcenv.subst.restore(branchSaved);
+          continue
+        };
+        this.findUnownedAddedBrand(
+          tcenv,
+          srcClause.brands,
+          tgtClause.brands,
+          castFile,
+          ownedSpecialized,
+        ) match {
+        | None() ->
+          !matchedOwned = true;
+          break void
+        | Some(foreignBrand) ->
+          if (clauseForeign is None()) {
+            !clauseForeign = Some(foreignBrand)
+          };
+          tcenv.subst.restore(branchSaved)
+        }
+      };
+      if (!matchedOwned) {
+        clauseForeign match {
+        | None() ->
+          // No target clause is even sound for this source clause: fall
+          // through to SKJS2003 rather than reporting SKJS2089.
+          tcenv.subst.restore(saved);
+          return BrandCastNotApplicable()
+        | Some(foreignBrand) ->
+          if (firstForeign is None()) {
+            !firstForeign = Some(foreignBrand)
+          }
+        }
+      }
+    };
+    firstForeign match {
+    | None() -> BrandCastAllowed()
+    | Some(foreignBrand) ->
       tcenv.subst.restore(saved);
+      BrandCastForeignOwner(foreignBrand)
+    }
+  }
+
+  private fun isSoundBrandingClauseMatch(
+    tcenv: mutable TCEnv,
+    sourcePos: PosRange,
+    targetPos: PosRange,
+    srcClause: Clause,
+    tgtClause: Clause,
+  ): Bool {
+    srcClause.vars.contains(tgtClause.vars) &&
+      Clauses::brandsAreSub(tgtClause.brands, srcClause.brands, (l, r) ->
+        TType::isSub(tcenv.subst, this, l, r)
+      ) &&
+      TType::isSub(
+        tcenv.subst,
+        this,
+        TType::ofClauses(
+          sourcePos,
+          Clauses::singleClause(srcClause.withoutBrands()),
+        ),
+        TType::ofClauses(
+          targetPos,
+          Clauses::singleClause(tgtClause.withoutBrands()),
+        ),
+      ) is STOk()
+  }
+
+  // Return the first brand in `tgtBrands` that is newly added (not already
+  // satisfied by `srcBrands`) and is not owned by `castFile`.
+  private fun findUnownedAddedBrand(
+    tcenv: mutable TCEnv,
+    srcBrands: ArraySet<TBrandEntry>,
+    tgtBrands: ArraySet<TBrandEntry>,
+    castFile: FPath,
+    ownedSpecialized: readonly Vector<TBrandEntry>,
+  ): ?TBrandEntry {
+    for (brand in tgtBrands) {
+      if (this.brandSatisfiedBy(tcenv, srcBrands, brand)) {
+        continue
+      };
+      if (brand.declPos.fileName == castFile) {
+        continue
+      };
+      if (ownedSpecialized.any(ob -> this.brandsEquivalent(tcenv, ob, brand))) {
+        continue
+      };
+      return Some(brand)
+    };
+    None()
+  }
+
+  private fun brandSatisfiedBy(
+    tcenv: mutable TCEnv,
+    srcBrands: ArraySet<TBrandEntry>,
+    targetBrand: TBrandEntry,
+  ): Bool {
+    srcBrands.any(sb -> {
+      probeSaved = tcenv.subst.save();
+      ok =
+        sb.isSymbol == targetBrand.isSymbol &&
+        sb.name == targetBrand.name &&
+        (!sb.isOptional || targetBrand.isOptional) &&
+        TType::isSub(tcenv.subst, this, sb.type, targetBrand.type) is STOk();
+      if (!ok) tcenv.subst.restore(probeSaved);
+      ok
+    })
+  }
+
+  private fun brandsEquivalent(
+    tcenv: mutable TCEnv,
+    a: TBrandEntry,
+    b: TBrandEntry,
+  ): Bool {
+    if (a == b) return true;
+    if (
+      a.isSymbol != b.isSymbol ||
+      a.name != b.name ||
+      a.isOptional != b.isOptional
+    ) {
       return false
     };
-    true
+    probeSaved = tcenv.subst.save();
+    eq =
+      TType::isSub(tcenv.subst, this, a.type, b.type) is STOk() &&
+      TType::isSub(tcenv.subst, this, b.type, a.type) is STOk();
+    tcenv.subst.restore(probeSaved);
+    eq
   }
+
+  // Collect brands introduced by specializing a foreign generic helper (such
+  // as `Brand<string, "UserId">`, `StringBrand<"TwoLevel">`, or
+  // `RoleBrand<UserId, "Admin">`) inside a type alias declared in `castFile`.
+  // Stops at foreign non-generic type aliases (so `type LocalCopy = UserId`,
+  // `type Id<T> = T; Id<UserId>`, `type Ignore<T> = UserId; Ignore<string>`,
+  // inline `s as Brand<string, "UserId">`, and forging `UserId` via
+  // `s as RoleAdminId` all fail).
+  private fun collectOwnedSpecializedBrands(
+    tcenv: mutable TCEnv,
+    target: TType,
+    castFile: FPath,
+  ): Vector<TBrandEntry> {
+    out = mutable Vector<TBrandEntry>[];
+    saved = tcenv.subst.save();
+    this.walkOwnedSpecializedBrands(
+      tcenv,
+      target,
+      castFile,
+      false,
+      SortedSet[],
+      out,
+    );
+    tcenv.subst.restore(saved);
+    out.chill()
+  }
+
+  private fun walkOwnedSpecializedBrands(
+    tcenv: mutable TCEnv,
+    ty: TType,
+    castFile: FPath,
+    insideOwnedAlias: Bool,
+    seen: SortedSet<TypeDefinitionIdentity>,
+    out: mutable Vector<TBrandEntry>,
+  ): void {
+    for (inst in ty.insts) {
+      inst match {
+      | TInter(tys) ->
+        for (member in tys) {
+          this.walkOwnedSpecializedBrands(
+            tcenv,
+            member,
+            castFile,
+            insideOwnedAlias,
+            seen,
+            out,
+          )
+        }
+      | TClosed(_, inner) ->
+        this.walkOwnedSpecializedBrands(
+          tcenv,
+          inner,
+          castFile,
+          insideOwnedAlias,
+          seen,
+          out,
+        )
+      | TSInst(name, targs) ->
+        if (name.value.startsWith(kMissingTypeAnnotationPrefix)) {
+          continue
+        };
+        this.maybeGetTypeDef(tcenv.context, name) match {
+        | Some(TypeDef{bodyRef, tdefParams}) ->
+          identity = TypeDefinitionIdentity(
+            bodyRef.fileName,
+            bodyRef.defName,
+            bodyRef.occurrence,
+          );
+          if (seen.contains(identity)) continue;
+          nextSeen = seen.set(identity);
+          if (bodyRef.fileName == castFile) {
+            bodyTy = this.instantiate(tcenv, tcenv.subst, name, targs);
+            this.walkOwnedSpecializedBrands(
+              tcenv,
+              bodyTy,
+              castFile,
+              true,
+              nextSeen,
+              out,
+            )
+          } else if (insideOwnedAlias && !tdefParams.isEmpty()) {
+            // Recurse into type arguments with `seen` (not `nextSeen`) so
+            // nested applications like `Brand<Brand<string, "A">, "B">` inside
+            // an owned alias still collect both inner and outer brands.
+            for (targ in targs.targs) {
+              this.walkOwnedSpecializedBrands(
+                tcenv,
+                targ,
+                castFile,
+                true,
+                seen,
+                out,
+              )
+            };
+            argBrands = this.collectExpandedBrands(tcenv, targs.targs);
+            bodyTy = this.instantiate(tcenv, tcenv.subst, name, targs);
+            this.collectGenericHelperBrands(
+              tcenv,
+              bodyTy,
+              argBrands,
+              nextSeen,
+              out,
+            )
+          }
+        | None() -> void
+        }
+      | _ -> void
+      }
+    }
+  }
+
+  private fun collectExpandedBrands(
+    tcenv: mutable TCEnv,
+    tys: Array<TType>,
+  ): Vector<TBrandEntry> {
+    result = mutable Vector<TBrandEntry>[];
+    for (ty in tys) {
+      clauses = ty.expandToClauses(tcenv.subst, this, Covariant());
+      for (clause in clauses) {
+        for (brand in clause.brands) {
+          result.push(brand)
+        }
+      }
+    };
+    result.chill()
+  }
+
+  // Extract brands directly introduced by a foreign generic brand helper's
+  // body, stepping through nested generic helper aliases/interfaces (e.g.
+  // `StringBrand<K> = Brand<string, K>` or `BrandTag<K>`) while stopping at
+  // non-generic definitions (such as `UserId`) and filtering out any brand
+  // already carried by the helper's type arguments.
+  private fun collectGenericHelperBrands(
+    tcenv: mutable TCEnv,
+    ty: TType,
+    argBrands: readonly Vector<TBrandEntry>,
+    seen: SortedSet<TypeDefinitionIdentity>,
+    out: mutable Vector<TBrandEntry>,
+  ): void {
+    for (clause in ty.clauses) {
+      for (brand in clause.brands) {
+        if (!argBrands.any(ab -> this.brandsEquivalent(tcenv, ab, brand))) {
+          out.push(brand)
+        }
+      };
+      clause.stypes match {
+      | Some(stypes) ->
+        for (stype in stypes) {
+          stype match {
+          | obj @ TObject _ ->
+            obj.asBrandEntries() match {
+            | Some(entries) ->
+              for (brand in entries) {
+                if (
+                  !argBrands.any(ab -> this.brandsEquivalent(tcenv, ab, brand))
+                ) {
+                  out.push(brand)
+                }
+              }
+            | None() -> void
+            }
+          | _ -> void
+          }
+        }
+      | None() -> void
+      }
+    };
+    for (inst in ty.insts) {
+      inst match {
+      | TInter(tys) ->
+        for (member in tys) {
+          this.collectGenericHelperBrands(tcenv, member, argBrands, seen, out)
+        }
+      | TClosed(_, inner) ->
+        this.collectGenericHelperBrands(tcenv, inner, argBrands, seen, out)
+      | TSInst(name, targs) ->
+        if (name.value.startsWith(kMissingTypeAnnotationPrefix)) {
+          continue
+        };
+        probe = mutable TCEnvLight{
+          context => tcenv.context,
+          results => TCResultsAcc::mcreate{errorHandling => EHKeepGoing()},
+        };
+        this.defMap.getAll(probe, name, true).maybeGet(0) match {
+        | Some(TypeDef{bodyRef, tdefParams}) if (!tdefParams.isEmpty()) ->
+          identity = TypeDefinitionIdentity(
+            bodyRef.fileName,
+            bodyRef.defName,
+            bodyRef.occurrence,
+          );
+          if (!seen.contains(identity)) {
+            bodyTy = this.instantiate(tcenv, tcenv.subst, name, targs);
+            this.collectGenericHelperBrands(
+              tcenv,
+              bodyTy,
+              argBrands,
+              seen.set(identity),
+              out,
+            )
+          }
+        | Some(
+          Class{kind => CKInterface(), bodyRef, tparams},
+        ) if (!tparams.isEmpty()) ->
+          identity = TypeDefinitionIdentity(
+            bodyRef.fileName,
+            bodyRef.defName,
+            bodyRef.occurrence,
+          );
+          if (!seen.contains(identity)) {
+            bodyTy = this.instantiate(tcenv, tcenv.subst, name, targs);
+            this.collectGenericHelperBrands(
+              tcenv,
+              bodyTy,
+              argBrands,
+              seen.set(identity),
+              out,
+            )
+          }
+        | _ -> void
+        }
+      | _ -> void
+      }
+    }
+  }
+}
+
+base class BrandCastCheckResult {
+  children =
+  | BrandCastAllowed()
+  | BrandCastNotApplicable()
+  | BrandCastForeignOwner(brand: TBrandEntry)
 }
 
 extension base class TEnv {
