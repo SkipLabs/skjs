@@ -307,7 +307,7 @@ extension class TFun {
       clauses.push(tparam1 with {cstr});
     };
     if (!tsubst.isEmpty()) {
-      !f2 = RenameClauses::create(tsubst).fun_(tsubst, f2);
+      !f2 = (mutable RenameClauses()).fun_(tsubst, f2);
     };
 
     // `this` is contravariant, so the union of two function types intersects
