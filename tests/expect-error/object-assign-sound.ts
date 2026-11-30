@@ -1,35 +1,43 @@
 // Tests for sound partial support of direct Object.assign(target, ...sources) calls (#1226).
-// Currently all direct Object.assign calls fail with SKJS2085 (pinned here before implementation).
 
 // --- Case 1: Fresh object literal target ---
 
 export function assignFreshEmpty(): { a: number; b: string } {
-  // @skjs-expect-error This function is marked unsound in SKJS: Object.assign mutates target in place (ignoring readonly, existing field types, and open-source excess properties)
   return Object.assign({}, { a: 1 }, { b: "hi" });
 }
 
 export function assignFreshOverride(): { a: string; b: number } {
-  // @skjs-expect-error This function is marked unsound in SKJS: Object.assign mutates target in place (ignoring readonly, existing field types, and open-source excess properties)
   return Object.assign({ a: 1, b: 2 }, { a: "overridden" });
 }
 
 export function assignFreshClosedSource(
   src: Closed<{ a: number; b: string }>,
 ): { a: number; b: string } {
-  // @skjs-expect-error This function is marked unsound in SKJS: Object.assign mutates target in place (ignoring readonly, existing field types, and open-source excess properties)
   return Object.assign({}, src);
 }
 
 export function assignFreshNoopPrimitive(
   flag: boolean,
 ): { a: number } | { a: number; b: string } {
-  // @skjs-expect-error This function is marked unsound in SKJS: Object.assign mutates target in place (ignoring readonly, existing field types, and open-source excess properties)
   return Object.assign({ a: 1 }, flag ? { b: "ok" } : undefined);
 }
 
 export function assignFreshNullOnly(): { a: number } {
-  // @skjs-expect-error This function is marked unsound in SKJS: Object.assign mutates target in place (ignoring readonly, existing field types, and open-source excess properties)
   return Object.assign({ a: 1 }, null, undefined);
+}
+
+// Method bodies on a fresh object literal target see post-merge field types.
+export function assignFreshMethodSeesPostMerge(): string {
+  const obj = Object.assign(
+    {
+      a: 1,
+      m(): string {
+        return this.a;
+      },
+    },
+    { a: "overridden" },
+  );
+  return obj.m();
 }
 
 // Fresh object literal with open source must stay rejected (open source may carry
@@ -56,7 +64,6 @@ export function assignFreshStringSourceRejected(): object {
 // --- Case 2: Fresh arrow function target ---
 
 export function assignArrowFn(): number {
-  // @skjs-expect-error This function is marked unsound in SKJS: Object.assign mutates target in place (ignoring readonly, existing field types, and open-source excess properties)
   const fn = Object.assign((x: number): number => x + 1, {
     tag: "inc",
     count: 10,
@@ -65,7 +72,6 @@ export function assignArrowFn(): number {
 }
 
 export function assignAsyncArrowFn(): Promise<number> {
-  // @skjs-expect-error This function is marked unsound in SKJS: Object.assign mutates target in place (ignoring readonly, existing field types, and open-source excess properties)
   const fn = Object.assign(async (x: number): Promise<number> => x + 1, {
     label: "async-inc",
   });
@@ -75,7 +81,6 @@ export function assignAsyncArrowFn(): Promise<number> {
 export function assignArrowFnClosedSource(
   meta: Closed<{ tag: string }>,
 ): ((x: number) => number) & { tag: string } {
-  // @skjs-expect-error This function is marked unsound in SKJS: Object.assign mutates target in place (ignoring readonly, existing field types, and open-source excess properties)
   return Object.assign((x: number): number => x, meta);
 }
 
@@ -101,7 +106,6 @@ export function assignInPlaceWritable(target: { a: number; b: string }): {
   a: number;
   b: string;
 } {
-  // @skjs-expect-error This function is marked unsound in SKJS: Object.assign mutates target in place (ignoring readonly, existing field types, and open-source excess properties)
   Object.assign(target, { a: 42 });
   return target;
 }
@@ -110,21 +114,18 @@ export function assignInPlaceClosedPatch(
   target: { a: number; readonly b: string },
   patch: Closed<{ a?: number }>,
 ): { a: number; readonly b: string } {
-  // @skjs-expect-error This function is marked unsound in SKJS: Object.assign mutates target in place (ignoring readonly, existing field types, and open-source excess properties)
   return Object.assign(target, patch);
 }
 
 export function assignInPlaceUnionTarget(
   target: { a: number; x: string } | { a: number; y: boolean },
 ): void {
-  // @skjs-expect-error This function is marked unsound in SKJS: Object.assign mutates target in place (ignoring readonly, existing field types, and open-source excess properties)
   Object.assign(target, { a: 99 });
 }
 
 export function assignInPlaceWritableIndex(target: {
   [k: string]: number;
 }): void {
-  // @skjs-expect-error This function is marked unsound in SKJS: Object.assign mutates target in place (ignoring readonly, existing field types, and open-source excess properties)
   Object.assign(target, { a: 1, b: 2 });
 }
 
@@ -132,8 +133,8 @@ export function assignInPlaceNarrowingInvalidated(target: {
   a: number | string;
 }): number {
   if (typeof target.a === "number") {
-    // @skjs-expect-error This function is marked unsound in SKJS: Object.assign mutates target in place (ignoring readonly, existing field types, and open-source excess properties)
     Object.assign(target, { a: "now a string" });
+    // @skjs-expect-error Type of returned value is not assignable to the function's return type
     return target.a;
   }
   return 0;
@@ -143,8 +144,8 @@ export function assignInPlaceReturnTypeNotStale(target: {
   a: number | string;
 }): number {
   if (typeof target.a === "number") {
-    // @skjs-expect-error This function is marked unsound in SKJS: Object.assign mutates target in place (ignoring readonly, existing field types, and open-source excess properties)
     const r = Object.assign(target, { a: "now a string" });
+    // @skjs-expect-error Type of returned value is not assignable to the function's return type
     return r.a;
   }
   return 0;

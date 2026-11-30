@@ -85,13 +85,20 @@ function stringifySafe(x: unknown): number {
 // Object.assign
 ///////////////////////////////////////////////////////////////////////////////
 
-// Object.assign is marked SKJS_Unsound in SKJS because in-place mutation of
-// target breaks soundness: it can overwrite target properties with wrong types,
-// mutate readonly fields, and copy hidden extra properties from open sources.
+// Object.assign is marked SKJS_Unsound in SKJS, with sound partial support
+// for direct calls (#1226). Unsound calls still fail with SKJS2085, and
+// unannotated local field growth still rejects incompatible uses.
 function assignOverwriteType(): number {
-  const o = { a: 1 };
+  const o: { a: number } = { a: 1 };
   // @skjs-expect-error This function is marked unsound in SKJS: Object.assign mutates target in place (ignoring readonly, existing field types, and open-source excess properties)
   Object.assign(o, { a: "not a number" });
+  return o.a;
+}
+
+function assignOverwriteUnannotatedLocal(): number {
+  const o = { a: 1 };
+  Object.assign(o, { a: "not a number" });
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return o.a;
 }
 

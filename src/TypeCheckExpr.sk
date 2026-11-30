@@ -109,7 +109,11 @@ class ObjectSpreadState{
   // Finish a branch: add the synthetic string/symbol index type variables that
   // let a fresh object literal be assigned to indexed types via subtyping (they
   // are invisible to field resolution), then build the TFields.
-  fun toTFields(subst: mutable Subst, pos: PosRange): TFields {
+  fun toTFields(
+    subst: mutable Subst,
+    pos: PosRange,
+    call: Callability = CAbsent(),
+  ): TFields {
     tIndexes = this.tIndexes;
     if (tIndexes.stringIndex.isNone()) {
       !tIndexes.stringIndex = Some(TField::createSyntheticIndex(subst, pos))
@@ -121,9 +125,9 @@ class ObjectSpreadState{
       fields => this.fields,
       symbolFields => this.symbolFields,
       tIndexes,
-      // An object literal (or spread result) is a plain object: never
-      // callable or constructible.
-      call => CAbsent(),
+      // An object literal (or spread result) is a plain object unless `call`
+      // is explicitly supplied (e.g. `Object.assign(arrowFn, props)`).
+      call,
       new => CAbsent(),
       isArray => Some(false),
     }
@@ -3073,340 +3077,8 @@ extension class TypeChecker {
       | Some(localDef) -> localDef
       }
     | Object(efields) ->
-      // Worklist of prospective result branches. Starts with one empty branch;
-      // spreading a union-typed source fans it out (one branch per source
-      // member), so most literals keep a single state.
-      states = mutable Vector[ObjectSpreadState::empty];
-      for (efield in efields) {
-        // When Some, the field's value is routed through a growable field type
-        // variable so a precise inferred type can widen to a non-literal
-        // declared field type under the invariant subtyping a mutable field
-        // requires (see the FDNormal arm). The wrap happens per worklist state:
-        // each distributed branch must get its OWN tvar, or checking the branch
-        // against one member of a union target would grow a shared tvar and
-        // poison the other members' checks.
-        growableFieldOrigin: ?TVarOrigin = None();
-        (name, ty) = efield match {
-        | FDNormal(name, y) ->
-          currentType = this.expr(tcenv, y, true);
-          // The slot is fresh, but an object stored in it may remain aliased.
-          ttype = this.stableAliasExprType(tcenv, y, currentType);
-          // A field value is routed through a growable field type variable so
-          // a precise inferred type can widen to a non-literal declared field
-          // type under the invariant subtyping a mutable field requires. This
-          // already covers object and primitive values; a function literal
-          // (`{ fn: () => "x" }`) needs the same treatment so its literal
-          // return type can widen to e.g. `() => string`, and an async arrow
-          // (`{ fn: async () => "x" }`, parsed as `Async(Closure)`) likewise
-          // so its `() => Promise<'x'>` widens to `() => Promise<string>`.
-          //
-          // Two facts make this safe. Soundness: the object literal is fresh,
-          // so no alias holds the field at the narrower type and it may grow
-          // to the declared type at the assignment. No lost inference: a field
-          // position does not pin a type parameter (a primitive field does not
-          // either) — which is the difference from a function passed directly
-          // as a generic callback argument, whose return type does drive
-          // type-parameter inference and so must keep its precise type (e.g.
-          // `p.then(n => n.toString())`, `p.catch(() => 0)`).
-          //
-          // A plain variable reference needs it too: its type may have been
-          // narrowed below the declared field type (`let r: List<T>` narrowed
-          // to the non-null branch, then `{ head: x, tail: r }`), and a
-          // function value referenced by name is no different from one written
-          // inline. The freshness argument above does NOT carry over — the
-          // variable is a live alias of the stored object — but growth is
-          // still sound because it never replaces the field's type: Subst::grow
-          // unions the bounds, so the variable's type remains a lower bound
-          // that is checked against the declared field type with the full
-          // invariant-interior subtyping. Only the fresh slot's own setter
-          // obligation is discharged; the slot admits no interior write the
-          // alias's own type does not already permit (pinned by
-          // tests/expect-error/obj-literal-var-field-growth.ts).
-          // Two variables must NOT grow, though:
-          //   - a tracked local object, whose own precise binding stays
-          //     observable: growing the field would widen the view of it that
-          //     the container hands out, and a write through that view would
-          //     corrupt the narrower type the local is still read at (see
-          //     tests/expect-error/obj-literal-indexes.ts).
-          //   - one that already stands for a type variable, which would be
-          //     wrapped twice: the inner variable then grows to the outer
-          //     one's bound and loses the literal it was solved to (#520, see
-          //     tests/expect-error/tvar-widening-in-constraint-check.ts).
-          if (
-            y.value is Object _ ||
-            y.value is Closure _ ||
-            y.value is Async(Expr(_, Closure _)) ||
-            (y.value match {
-            | Var(n) ->
-              tcenv.localObjectState(n).isNone() &&
-                ttype.getSingleVar().isNone()
-            | _ -> false
-            }) ||
-            ttype.isConcretePrimitive()
-          ) {
-            !growableFieldOrigin = Some(FromObjectField(y.pos))
-          };
-          (name, ttype)
-
-        | FDSpread(spreadExpr) ->
-          spreadTy = this.expr(tcenv, spreadExpr, mostPrecise);
-          stableSpreadTy = this.stableAliasExprType(
-            tcenv,
-            spreadExpr,
-            spreadTy,
-          );
-          // Collect the source branches to distribute over. `{ ...(A | B) }`
-          // is `(spread A) | (spread B)`: each object arm contributes its
-          // TObject branches. A union arm that is a primitive spreading to a
-          // no-op — any primitive EXCEPT a string (whose indexed characters
-          // WOULD be copied, e.g. `{...'ab'}` is `{0:'a',1:'b'}`) and void
-          // (which must never be observed) — contributes the accumulated
-          // state UNCHANGED (the "spread did not fire" branch), which makes
-          // the fields the object arms add optional in the distributed
-          // union (the `cond && { x: T }` idiom, whose type is
-          // `false | { x: T }`). A void or string arm, or any
-          // non-object/non-primitive stype, makes the whole spread invalid.
-          sourceBranches = mutable Vector<TFields>[];
-          sawNoopPrimitive = false;
-          sawInvalid = spreadTy.getSTypes(
-            tcenv.subst,
-            this,
-            Covariant(),
-          ) match {
-          | None() -> true
-          | Some(sTypes) ->
-            invalid = false;
-            for (stype in sTypes.values()) {
-              stype match {
-              | obj @ TObject _ ->
-                sourceBranches.extend(
-                  obj.getBranches().map(fields ->
-                    this.stablePropertyCopyFields(
-                      tcenv,
-                      fields,
-                      if (stableSpreadTy == spreadTy) None() else {
-                        Some(stableSpreadTy)
-                      },
-                    )
-                  ),
-                )
-              | TPrimUnit(TVoid(), _)
-              | TPrimString(_, _) ->
-                !invalid = true
-              | TPrimValue _
-              | TPrimUnit _ ->
-                !sawNoopPrimitive = true
-              }
-            };
-            invalid
-          };
-          if (sawInvalid || sourceBranches.isEmpty()) {
-            tcenv.error(
-              Array[
-                (spreadExpr.pos, "Only an object type can be spread here"),
-                (spreadTy.pos, `This has type ${this.ppType(tcenv, spreadTy)}`),
-              ],
-              SKJSCode(2038),
-            );
-            continue
-          };
-          // Sound spread typing (per source branch, in
-          // ObjectSpreadState::merge): a non-optional source field wins;
-          // otherwise keep the existing optionality and union the get type
-          // with the source's contribution (optional field / covering index
-          // / Top); values are read via getters.
-          this.checkSpreadPrivacy(
-            tcenv,
-            spreadExpr.pos,
-            sourceBranches,
-            branch -> branch.fields,
-            "field",
-          );
-          this.checkSpreadPrivacy(
-            tcenv,
-            spreadExpr.pos,
-            sourceBranches,
-            branch -> branch.symbolFields,
-            "symbol field",
-          );
-          // Cross-product the worklist with the source branches, deduplicating
-          // structurally-identical results at push time so converging spreads
-          // (e.g. `{ ...x, ...x }`, or a final spread whose branches override
-          // every discriminating field) count only DISTINCT branches toward
-          // the cap. If the deduplicated distributed union would still exceed
-          // the cap, stop distributing THIS spread and degrade (below).
-          newStates = mutable Vector[];
-          seenByHash = mutable Map<Int, mutable Vector<ObjectSpreadState>>[];
-          overflow = false;
-          // Dedup a candidate branch and push it; returns true if that pushed
-          // the deduplicated worklist past the branch cap.
-          pushState = candidate -> {
-            bucket = seenByHash.getOrAdd(candidate.xxhash().value, () ->
-              mutable Vector[]
-            );
-            if (bucket.all(seen -> !seen.dedupEquals(candidate))) {
-              bucket.push(candidate);
-              newStates.push(candidate);
-              newStates.size() > kMaxObjectBranches
-            } else {
-              false
-            }
-          };
-          for (state in states) {
-            for (branch in sourceBranches) {
-              if (
-                pushState(
-                  ObjectSpreadState::merge(
-                    tcenv.subst,
-                    this,
-                    state,
-                    branch,
-                    spreadExpr.pos,
-                  ),
-                )
-              ) {
-                !overflow = true;
-                break void
-              }
-            };
-            if (overflow) break void;
-            // The "spread did not fire" branch: a no-op primitive arm leaves
-            // the accumulated state unchanged, so the object arms' fields
-            // become optional in the union.
-            if (sawNoopPrimitive && pushState(state)) {
-              !overflow = true;
-              break void
-            }
-          };
-          if (overflow) {
-            // The deduplicated cross-product would exceed kMaxObjectBranches.
-            // Collapse the whole worklist to a SINGLE degraded object
-            // (ObjectSpreadState::degrade, construction A of SkipLabs/skjs#1091):
-            // it keeps the fields present in EVERY source branch of this spread
-            // (unioning the per-branch getter types, widening to optional when
-            // any branch is optional or a no-op-primitive arm leaves the state
-            // unchanged) and folds an index signature common to every branch,
-            // while retaining the open `[string]/[symbol]: unknown` excess
-            // indexes so arbitrary extra fields stay covered. Collapsing to
-            // size 1 (rather than mapping every state) keeps any further union
-            // spreads in the same literal bounded, instead of re-materializing
-            // ~cap states each time (which drives peak memory up — the #756
-            // win). The degraded object is a supertype of every distributed
-            // branch merge(s, b) (any object inhabits its open indexes; kept
-            // fields subsume each branch's contribution per the per-field
-            // soundness argument in degradeFieldMap) and of the unchanged
-            // no-op-primitive state, so this stays sound — a fresh literal's
-            // value inhabits it by its getters; it is only imprecise for
-            // fields not common to all branches, so warn rather than reject.
-            tcenv.warning(
-              Array[
-                (
-                  spreadExpr.pos,
-                  "This object spread distributes over more than " +
-                    kMaxObjectBranches +
-                    " union branches; its type is over-approximated to an open " +
-                    "object, so some properties are typed 'unknown'",
-                ),
-              ],
-              SKJSCode(9009),
-            );
-            !states = mutable Vector[
-              ObjectSpreadState::degrade(
-                tcenv.subst,
-                this,
-                states,
-                sourceBranches,
-                sawNoopPrimitive,
-                spreadExpr.pos,
-              ),
-            ]
-          } else {
-            !states = newStates
-          };
-          // The source's call/construct signatures are dropped: object spread
-          // copies only own enumerable properties, and a call/construct
-          // signature is not one. The merged result never carries them (an
-          // object literal populates no call/new), so there is nothing to do —
-          // matching TypeScript and JavaScript.
-          continue
-        | FDComputed(keyExpr, valueExpr) ->
-          keyType = this.expr(tcenv, keyExpr, true);
-          currentType = this.expr(tcenv, valueExpr, mostPrecise);
-          valueTy = this.stableAliasExprType(tcenv, valueExpr, currentType);
-          keyType
-            .getSTypes(tcenv.subst, this, Covariant())
-            .flatMap(stypes -> stypes.singleElt())
-            .flatMap(stype -> FieldKey::ofSType(keyExpr.pos, stype)) match {
-          | Some(FKName(name, _)) -> (name, valueTy)
-          | Some(FKSymbol(_, uniqueId)) ->
-            field = TField::create{
-              pos => keyExpr.pos,
-              name => uniqueId,
-              isOptional => false,
-              isReadonly => None(),
-              type => valueTy,
-              access => FAPublic(),
-            };
-            for (i in Range(0, states.size())) {
-              states![i] = states[i].withSymbolField(field)
-            };
-            continue
-          | None() ->
-            tcenv.error(
-              Array[
-                (
-                  keyExpr.pos,
-                  "A computed property key must be a literal or a 'unique symbol'",
-                ),
-              ],
-              TSCode(1170),
-            );
-            continue
-          }
-        | fd @ FDMethod{name => FNNormal(name)} ->
-          cgNode = CGNode::create(AnonymousFunDef(fd));
-          tFuns = this.funDecl(tcenv, None(), fd, cgNode);
-          (name, TType::single(TObject::createCall(tFuns)))
-        };
-        for (i in Range(0, states.size())) {
-          fieldTy = growableFieldOrigin match {
-          | Some(origin) -> this.makeBoundTVarForField(tcenv, ty, origin)
-          | None() -> ty
-          };
-          field = TField::create{
-            pos => name.pos,
-            name => name.value,
-            isOptional => false,
-            isReadonly => None(),
-            type => fieldTy,
-            access => FAPublic(),
-          };
-          states![i] = states[i].withField(field)
-        }
-      };
-      // Build one object branch per accumulated state (each adds its synthetic
-      // indexes in toTFields): a single branch for a literal with no union
-      // spread, otherwise the distributed union.
-      branches = mutable Vector<TFields>[];
-      for (state in states) {
-        branches.push(state.toTFields(tcenv.subst, pos))
-      };
-      obj = TType::single(
-        if (branches.size() == 1) {
-          TObject::createSingleBranch(branches[0], None(), pos)
-        } else {
-          TObject::createFromBranches(branches, pos)
-        },
-      );
-      for (efield in efields) {
-        efield match {
-        | fd @ FDMethod _ ->
-          cgNode = CGNode::create(AnonymousFunDef(fd));
-          this.funDef(tcenv.subst, Some((CKClass(), obj)), fd, cgNode)
-        | _ -> void
-        }
-      };
-      obj
+      states = this.buildObjectLiteralStates(tcenv, efields, mostPrecise);
+      this.finishObjectLiteral(tcenv, pos, states, efields)
     | Call(Expr(_, Var(Name(superPos, "super"))), targs, args) ->
       this.super match {
       | None() ->
@@ -3450,6 +3122,26 @@ extension class TypeChecker {
       this.showTypes(tcenv, args, true, pos)
     | Call(f, targs, args) ->
       tcenv.markForInImpure(pos);
+      f match {
+      | Expr(
+        _,
+        Dot(
+          NormalDot(),
+          Expr(_, Var(objName @ Name(_, "Object"))),
+          Name(_, "assign"),
+        ),
+      ) ->
+        if (
+          tcenv.scope.maybeGet(objName).isNone() &&
+          this.defMap.isBuiltinValue(tcenv, objName) &&
+          targs.isEmpty() &&
+          !args.isEmpty() &&
+          !args.any(a -> a.value is Spread _)
+        ) {
+          return this.checkDirectObjectAssign(tcenv, pos, args, mostPrecise)
+        }
+      | _ -> void
+      };
       normTargs = targs.map(ty -> this.normalize(tcenv, ty));
       // Resolve a callable value and invoke it with the given receiver.
       dispatchCall = (fty: TType, thisArgOpt: ?TType) -> {
@@ -7444,6 +7136,717 @@ extension class TypeChecker {
       tcenv.recordCallPredicate(pos, tfun.typePred)
     };
     tfun.retType
+  }
+
+  private fun buildObjectLiteralStates(
+    tcenv: mutable TCEnv,
+    efields: Array<Field>,
+    mostPrecise: Bool,
+  ): mutable Vector<ObjectSpreadState> {
+    states = mutable Vector[ObjectSpreadState::empty];
+    for (efield in efields) {
+      growableFieldOrigin: ?TVarOrigin = None();
+      (name, ty) = efield match {
+      | FDNormal(name, y) ->
+        currentType = this.expr(tcenv, y, true);
+        // The slot is fresh, but an object stored in it may remain aliased.
+        ttype = this.stableAliasExprType(tcenv, y, currentType);
+        if (
+          y.value is Object _ ||
+          y.value is Closure _ ||
+          y.value is Async(Expr(_, Closure _)) ||
+          (y.value match {
+          | Var(n) ->
+            tcenv.localObjectState(n).isNone() && ttype.getSingleVar().isNone()
+          | _ -> false
+          }) ||
+          ttype.isConcretePrimitive()
+        ) {
+          !growableFieldOrigin = Some(FromObjectField(y.pos))
+        };
+        (name, ttype)
+
+      | FDSpread(spreadExpr) ->
+        spreadTy = this.expr(tcenv, spreadExpr, mostPrecise);
+        stableSpreadTy = this.stableAliasExprType(tcenv, spreadExpr, spreadTy);
+        sourceBranches = mutable Vector<TFields>[];
+        sawNoopPrimitive = false;
+        sawInvalid = spreadTy.getSTypes(tcenv.subst, this, Covariant()) match {
+        | None() -> true
+        | Some(sTypes) ->
+          invalid = false;
+          for (stype in sTypes.values()) {
+            stype match {
+            | obj @ TObject _ ->
+              sourceBranches.extend(
+                obj.getBranches().map(fields ->
+                  this.stablePropertyCopyFields(
+                    tcenv,
+                    fields,
+                    if (stableSpreadTy == spreadTy) None() else {
+                      Some(stableSpreadTy)
+                    },
+                  )
+                ),
+              )
+            | TPrimUnit(TVoid(), _)
+            | TPrimString(_, _) ->
+              !invalid = true
+            | TPrimValue _
+            | TPrimUnit _ ->
+              !sawNoopPrimitive = true
+            }
+          };
+          invalid
+        };
+        if (sawInvalid || sourceBranches.isEmpty()) {
+          tcenv.error(
+            Array[
+              (spreadExpr.pos, "Only an object type can be spread here"),
+              (spreadTy.pos, `This has type ${this.ppType(tcenv, spreadTy)}`),
+            ],
+            SKJSCode(2038),
+          );
+          continue
+        };
+        this.checkSpreadPrivacy(
+          tcenv,
+          spreadExpr.pos,
+          sourceBranches,
+          branch -> branch.fields,
+          "field",
+        );
+        this.checkSpreadPrivacy(
+          tcenv,
+          spreadExpr.pos,
+          sourceBranches,
+          branch -> branch.symbolFields,
+          "symbol field",
+        );
+        !states = this.mergeObjectSpreadBranches(
+          tcenv,
+          states,
+          sourceBranches,
+          sawNoopPrimitive,
+          spreadExpr.pos,
+        );
+        continue
+      | FDComputed(keyExpr, valueExpr) ->
+        keyType = this.expr(tcenv, keyExpr, true);
+        currentType = this.expr(tcenv, valueExpr, mostPrecise);
+        valueTy = this.stableAliasExprType(tcenv, valueExpr, currentType);
+        keyType
+          .getSTypes(tcenv.subst, this, Covariant())
+          .flatMap(stypes -> stypes.singleElt())
+          .flatMap(stype -> FieldKey::ofSType(keyExpr.pos, stype)) match {
+        | Some(FKName(name, _)) -> (name, valueTy)
+        | Some(FKSymbol(_, uniqueId)) ->
+          field = TField::create{
+            pos => keyExpr.pos,
+            name => uniqueId,
+            isOptional => false,
+            isReadonly => None(),
+            type => valueTy,
+            access => FAPublic(),
+          };
+          for (i in Range(0, states.size())) {
+            states![i] = states[i].withSymbolField(field)
+          };
+          continue
+        | None() ->
+          tcenv.error(
+            Array[
+              (
+                keyExpr.pos,
+                "A computed property key must be a literal or a 'unique symbol'",
+              ),
+            ],
+            TSCode(1170),
+          );
+          continue
+        }
+      | fd @ FDMethod{name => FNNormal(name)} ->
+        cgNode = CGNode::create(AnonymousFunDef(fd));
+        tFuns = this.funDecl(tcenv, None(), fd, cgNode);
+        (name, TType::single(TObject::createCall(tFuns)))
+      };
+      for (i in Range(0, states.size())) {
+        fieldTy = growableFieldOrigin match {
+        | Some(origin) -> this.makeBoundTVarForField(tcenv, ty, origin)
+        | None() -> ty
+        };
+        field = TField::create{
+          pos => name.pos,
+          name => name.value,
+          isOptional => false,
+          isReadonly => None(),
+          type => fieldTy,
+          access => FAPublic(),
+        };
+        states![i] = states[i].withField(field)
+      }
+    };
+    states
+  }
+
+  private fun finishObjectLiteral(
+    tcenv: mutable TCEnv,
+    pos: PosRange,
+    states: readonly Vector<ObjectSpreadState>,
+    efields: Array<Field>,
+  ): TType {
+    branches = mutable Vector<TFields>[];
+    for (state in states) {
+      branches.push(state.toTFields(tcenv.subst, pos))
+    };
+    obj = TType::single(
+      if (branches.size() == 1) {
+        TObject::createSingleBranch(branches[0], None(), pos)
+      } else {
+        TObject::createFromBranches(branches, pos)
+      },
+    );
+    for (efield in efields) {
+      efield match {
+      | fd @ FDMethod _ ->
+        cgNode = CGNode::create(AnonymousFunDef(fd));
+        this.funDef(tcenv.subst, Some((CKClass(), obj)), fd, cgNode)
+      | _ -> void
+      }
+    };
+    obj
+  }
+
+  private fun mergeObjectSpreadBranches(
+    tcenv: mutable TCEnv,
+    states: mutable Vector<ObjectSpreadState>,
+    sourceBranches: readonly Vector<TFields>,
+    sawNoopPrimitive: Bool,
+    spreadPos: PosRange,
+  ): mutable Vector<ObjectSpreadState> {
+    if (sourceBranches.isEmpty() && sawNoopPrimitive) {
+      return states
+    };
+    newStates = mutable Vector[];
+    seenByHash = mutable Map<Int, mutable Vector<ObjectSpreadState>>[];
+    overflow = false;
+    pushState = candidate -> {
+      bucket = seenByHash.getOrAdd(candidate.xxhash().value, () ->
+        mutable Vector[]
+      );
+      if (bucket.all(seen -> !seen.dedupEquals(candidate))) {
+        bucket.push(candidate);
+        newStates.push(candidate);
+        newStates.size() > kMaxObjectBranches
+      } else {
+        false
+      }
+    };
+    for (state in states) {
+      for (branch in sourceBranches) {
+        if (
+          pushState(
+            ObjectSpreadState::merge(
+              tcenv.subst,
+              this,
+              state,
+              branch,
+              spreadPos,
+            ),
+          )
+        ) {
+          !overflow = true;
+          break void
+        }
+      };
+      if (overflow) break void;
+      if (sawNoopPrimitive && pushState(state)) {
+        !overflow = true;
+        break void
+      }
+    };
+    if (overflow) {
+      tcenv.warning(
+        Array[
+          (
+            spreadPos,
+            "This object spread distributes over more than " +
+              kMaxObjectBranches +
+              " union branches; its type is over-approximated to an open " +
+              "object, so some properties are typed 'unknown'",
+          ),
+        ],
+        SKJSCode(9009),
+      );
+      mutable Vector[
+        ObjectSpreadState::degrade(
+          tcenv.subst,
+          this,
+          states,
+          sourceBranches,
+          sawNoopPrimitive,
+          spreadPos,
+        ),
+      ]
+    } else {
+      newStates
+    }
+  }
+
+  private static fun isForbiddenFunctionAssignKey(key: String): Bool {
+    key match {
+    | "length" | "name" | "arguments" | "caller" | "prototype" | "__proto__"
+    | "call" | "apply" | "bind" ->
+      true
+    | _ -> false
+    }
+  }
+
+  private fun reportObjectAssignUnsound(
+    tcenv: mutable TCEnv,
+    callPos: PosRange,
+    detailPos: PosRange,
+    detail: String,
+  ): void {
+    tcenv.error(
+      Array[
+        (
+          callPos,
+          "This function is marked unsound in SKJS: Object.assign mutates target in place (ignoring readonly, existing field types, and open-source excess properties)",
+        ),
+        (detailPos, detail),
+      ],
+      SKJSCode(2085),
+    )
+  }
+
+  // Verify that a single object branch of an Object.assign source is provably
+  // closed (no untracked excess properties, closing any unbound synthetic
+  // literal index to `never`), free of `"__proto__"`, free of non-public
+  // fields, and (when targeting a function) free of non-writable/poisoned
+  // function keys. Returns `None()` on success or `Some(reason)` on failure.
+  private fun validateObjectAssignSourceBranch(
+    tcenv: mutable TCEnv,
+    branch: TFields,
+    pos: PosRange,
+    forbidFunctionKeys: Bool,
+  ): ?String {
+    if (branch.maybeGet("__proto__").isSome()) {
+      return Some(
+        "Source property '__proto__' cannot be assigned with Object.assign",
+      )
+    };
+    for (field in branch.fields.values()) {
+      if (!(field.access is FAPublic())) {
+        return Some(
+          `Source contains non-public property '${
+            field.name.value
+          }' which cannot be copied with Object.assign`,
+        )
+      };
+      if (
+        forbidFunctionKeys &&
+        static::isForbiddenFunctionAssignKey(field.name.value)
+      ) {
+        return Some(
+          `Property '${
+            field.name.value
+          }' cannot be assigned onto a function target`,
+        )
+      }
+    };
+    for (field in branch.symbolFields.values()) {
+      if (!(field.access is FAPublic())) {
+        return Some(
+          "Source contains a non-public symbol property which cannot be copied with Object.assign",
+        )
+      }
+    };
+    isClosedIdx = (idxOpt: ?TField, allowNone: Bool) ->
+      idxOpt match {
+      | None() -> allowNone
+      | Some(idx) if (idx.isSynthetic()) ->
+        TType::isSub(tcenv.subst, this, idx.get, TType::bottom(pos)) is STOk()
+      | Some(idx) -> idx.get.isBottom() && idx.set.isBottom()
+      };
+    if (
+      !isClosedIdx(branch.stringIndex, false) ||
+      !isClosedIdx(branch.symbolIndex, false) ||
+      !isClosedIdx(branch.numberIndex, true)
+    ) {
+      return Some(
+        "Source type is open and may carry hidden extra properties; pass an object literal or Closed<T>",
+      )
+    };
+    None()
+  }
+
+  private fun collectObjectAssignSources(
+    tcenv: mutable TCEnv,
+    srcExprs: Array<Expr>,
+    mostPrecise: Bool,
+    forbidFunctionKeys: Bool,
+  ): (Array<(PosRange, Vector<TFields>, Bool)>, ?(PosRange, String)) {
+    collected = mutable Vector<(PosRange, Vector<TFields>, Bool)>[];
+    firstError: ?(PosRange, String) = None();
+    for (srcExpr in srcExprs) {
+      srcTy = this.expr(tcenv, srcExpr, mostPrecise);
+      if (firstError.isSome()) continue;
+      stableSrcTy = this.stableAliasExprType(tcenv, srcExpr, srcTy);
+      sourceBranches = mutable Vector<TFields>[];
+      sawNoopPrimitive = false;
+      srcTy.getSTypes(tcenv.subst, this, Covariant()) match {
+      | None() ->
+        !firstError = Some(
+          (
+            srcExpr.pos,
+            `Source type ${this.ppType(
+              tcenv,
+              srcTy,
+            )} is not a concrete closed object or no-op primitive`,
+          ),
+        )
+      | Some(sTypes) ->
+        for (stype in sTypes.values()) {
+          if (firstError.isSome()) break void;
+          stype match {
+          | obj @ TObject _ ->
+            for (branch in obj.getBranches()) {
+              this.validateObjectAssignSourceBranch(
+                tcenv,
+                branch,
+                srcExpr.pos,
+                forbidFunctionKeys,
+              ) match {
+              | Some(reason) ->
+                !firstError = Some((srcExpr.pos, reason));
+                break void
+              | None() ->
+                sourceBranches.push(
+                  this.stablePropertyCopyFields(
+                    tcenv,
+                    branch,
+                    if (stableSrcTy == srcTy) None() else {
+                      Some(stableSrcTy)
+                    },
+                  ),
+                )
+              }
+            }
+          | TPrimUnit(TVoid(), _) ->
+            !firstError = Some(
+              (
+                srcExpr.pos,
+                "Void value cannot be passed as an Object.assign source",
+              ),
+            )
+          | TPrimString(_, _) ->
+            !firstError = Some(
+              (
+                srcExpr.pos,
+                "String primitive sources copy indexed character properties onto the target",
+              ),
+            )
+          | TPrimValue _
+          | TPrimUnit _ ->
+            !sawNoopPrimitive = true
+          }
+        }
+      };
+      if (firstError.isNone()) {
+        collected.push((srcExpr.pos, sourceBranches.chill(), sawNoopPrimitive))
+      }
+    };
+    (collected.toArray(), firstError)
+  }
+
+  // Sound partial support for direct `Object.assign(target, ...sources)` calls
+  // (#1226):
+  //   1. Fresh object literal target: `Object.assign({ ... }, s1, ...)`
+  //   2. Fresh arrow function target: `Object.assign((...) => ..., s1, ...)`
+  //   3. Sound in-place mutation of an existing object: every target branch is
+  //      an object, every source is closed or a no-op primitive, and every
+  //      source property maps to a public writable field or index on every
+  //      target branch with `source.get <: target.set`.
+  // Any call outside these sound cases is rejected with `SKJS2085`.
+  private fun checkDirectObjectAssign(
+    tcenv: mutable TCEnv,
+    pos: PosRange,
+    args: Array<Expr>,
+    mostPrecise: Bool,
+  ): TType {
+    targetExpr = args[0];
+    srcExprs = args.slice(1, args.size());
+    targetExpr.value match {
+    | Object(efields) ->
+      states = this.buildObjectLiteralStates(tcenv, efields, mostPrecise);
+      saved = tcenv.subst.save();
+      (sources, errOpt) = this.collectObjectAssignSources(
+        tcenv,
+        srcExprs,
+        mostPrecise,
+        false,
+      );
+      errOpt match {
+      | Some((errPos, detail)) ->
+        tcenv.subst.restore(saved);
+        this.reportObjectAssignUnsound(tcenv, pos, errPos, detail);
+        return TType::bottom(pos)
+      | None() -> void
+      };
+      for ((srcPos, sourceBranches, sawNoopPrimitive) in sources) {
+        !states = this.mergeObjectSpreadBranches(
+          tcenv,
+          states,
+          sourceBranches,
+          sawNoopPrimitive,
+          srcPos,
+        )
+      };
+      this.finishObjectLiteral(tcenv, pos, states, efields)
+
+    | Closure _
+    | Async(Expr(_, Closure _)) ->
+      fnTy = this.expr(tcenv, targetExpr, mostPrecise);
+      tfunsOpt = fnTy
+        .getSTypes(tcenv.subst, this, Covariant())
+        .flatMap(stypes ->
+          stypes.singleElt() match {
+          | Some(obj @ TObject _) -> obj.maybeGetCall(tcenv.subst, this)
+          | _ -> None()
+          }
+        );
+      saved = tcenv.subst.save();
+      (sources, errOpt) = this.collectObjectAssignSources(
+        tcenv,
+        srcExprs,
+        mostPrecise,
+        true,
+      );
+      (tfunsOpt, errOpt) match {
+      | (_, Some((errPos, detail))) ->
+        tcenv.subst.restore(saved);
+        this.reportObjectAssignUnsound(tcenv, pos, errPos, detail);
+        TType::bottom(pos)
+      | (None(), None()) ->
+        tcenv.subst.restore(saved);
+        this.reportObjectAssignUnsound(
+          tcenv,
+          pos,
+          targetExpr.pos,
+          "Target expression is not a callable arrow function",
+        );
+        TType::bottom(pos)
+      | (Some(tfuns), None()) ->
+        states = mutable Vector[ObjectSpreadState::empty];
+        for ((srcPos, sourceBranches, sawNoopPrimitive) in sources) {
+          !states = this.mergeObjectSpreadBranches(
+            tcenv,
+            states,
+            sourceBranches,
+            sawNoopPrimitive,
+            srcPos,
+          )
+        };
+        branches = mutable Vector<TFields>[];
+        for (state in states) {
+          branches.push(state.toTFields(tcenv.subst, pos, CPresent(tfuns)))
+        };
+        TType::single(
+          if (branches.size() == 1) {
+            TObject::createSingleBranch(branches[0], None(), pos)
+          } else {
+            TObject::createFromBranches(branches, pos)
+          },
+        )
+      }
+
+    | _ ->
+      targetTy = this.expr(tcenv, targetExpr, mostPrecise);
+      stableTargetTy = this.stableAliasExprType(tcenv, targetExpr, targetTy);
+      ignorableRet = TType::inst(
+        Name(pos, "SKJS_Ignorable"),
+        TArgs(Array[stableTargetTy]),
+      );
+      targetBranches = mutable Vector<TFields>[];
+      targetErr: ?(PosRange, String) = stableTargetTy.getSTypes(
+        tcenv.subst,
+        this,
+        Covariant(),
+      ) match {
+      | None() ->
+        Some(
+          (
+            targetExpr.pos,
+            `Target type ${this.ppType(
+              tcenv,
+              stableTargetTy,
+            )} is not a concrete object type`,
+          ),
+        )
+      | Some(sTypes) ->
+        err: ?(PosRange, String) = None();
+        for (stype in sTypes.values()) {
+          stype match {
+          | obj @ TObject _ -> targetBranches.extend(obj.getBranches())
+          | _ ->
+            !err = Some(
+              (
+                targetExpr.pos,
+                `Target type ${this.ppType(
+                  tcenv,
+                  stableTargetTy,
+                )} must be an object`,
+              ),
+            );
+            break void
+          }
+        };
+        if (err.isNone() && targetBranches.isEmpty()) {
+          Some((targetExpr.pos, "Target has no object branches"))
+        } else {
+          err
+        }
+      };
+      saved = tcenv.subst.save();
+      (sources, srcErr) = this.collectObjectAssignSources(
+        tcenv,
+        srcExprs,
+        mostPrecise,
+        false,
+      );
+      targetErr match {
+      | Some((errPos, detail)) ->
+        tcenv.subst.restore(saved);
+        this.reportObjectAssignUnsound(tcenv, pos, errPos, detail);
+        return TType::bottom(pos)
+      | None() -> void
+      };
+      srcErr match {
+      | Some((errPos, detail)) ->
+        tcenv.subst.restore(saved);
+        this.reportObjectAssignUnsound(tcenv, pos, errPos, detail);
+        return TType::bottom(pos)
+      | None() -> void
+      };
+      writeErr: ?(PosRange, String) = None();
+      for ((srcPos, sourceBranches, _) in sources) {
+        if (writeErr.isSome()) break void;
+        for (srcBranch in sourceBranches) {
+          if (writeErr.isSome()) break void;
+          for (tgtBranch in targetBranches) {
+            if (writeErr.isSome()) break void;
+            for (srcField in srcBranch.fields.values()) {
+              key = srcField.name.value;
+              if (
+                !(tgtBranch.call is CAbsent()) &&
+                static::isForbiddenFunctionAssignKey(key)
+              ) {
+                !writeErr = Some(
+                  (
+                    srcPos,
+                    `Property '${key}' cannot be assigned onto a potentially callable target`,
+                  ),
+                );
+                break void
+              };
+              tgtSlot = tgtBranch.maybeGet(key) match {
+              | some @ Some _ -> some
+              | None() ->
+                tgtBranch.nonSyntheticIndexForFieldKey(
+                  FKName(Name(srcPos, key), TString()),
+                )
+              };
+              tgtSlot match {
+              | None() ->
+                !writeErr = Some(
+                  (srcPos, `Target property '${key}' does not exist on target`),
+                );
+                break void
+              | Some(tf) if (!(tf.access is FAPublic())) ->
+                !writeErr = Some(
+                  (srcPos, `Target property '${key}' is not public`),
+                );
+                break void
+              | Some(tf) if (tf.set.isBottom()) ->
+                !writeErr = Some(
+                  (srcPos, `Target property '${key}' is readonly`),
+                );
+                break void
+              | Some(tf) ->
+                if (
+                  !(TType::isSub(
+                    tcenv.subst,
+                    this,
+                    srcField.get,
+                    tf.set,
+                  ) is STOk())
+                ) {
+                  !writeErr = Some(
+                    (
+                      srcPos,
+                      `Source property '${key}' of type ${this.ppType(
+                        tcenv,
+                        srcField.get,
+                      )} is not assignable to target property '${key}'`,
+                    ),
+                  );
+                  break void
+                }
+              }
+            };
+            if (writeErr.isSome()) break void;
+            for (srcField in srcBranch.symbolFields.values()) {
+              tgtSlot = tgtBranch.symbolFields.maybeGet(srcField.name) match {
+              | some @ Some _ -> some
+              | None() -> tgtBranch.nonSyntheticIndexForKeyKind(TSymbol())
+              };
+              tgtSlot match {
+              | None() ->
+                !writeErr = Some(
+                  (srcPos, "Target symbol property does not exist on target"),
+                );
+                break void
+              | Some(tf) if (!(tf.access is FAPublic())) ->
+                !writeErr = Some(
+                  (srcPos, "Target symbol property is not public"),
+                );
+                break void
+              | Some(tf) if (tf.set.isBottom()) ->
+                !writeErr = Some(
+                  (srcPos, "Target symbol property is readonly"),
+                );
+                break void
+              | Some(tf) ->
+                if (
+                  !(TType::isSub(
+                    tcenv.subst,
+                    this,
+                    srcField.get,
+                    tf.set,
+                  ) is STOk())
+                ) {
+                  !writeErr = Some(
+                    (
+                      srcPos,
+                      "Source symbol property type is not assignable to target symbol property",
+                    ),
+                  );
+                  break void
+                }
+              }
+            }
+          }
+        }
+      };
+      writeErr match {
+      | Some((errPos, detail)) ->
+        tcenv.subst.restore(saved);
+        this.reportObjectAssignUnsound(tcenv, pos, errPos, detail);
+        TType::bottom(pos)
+      | None() -> ignorableRet
+      }
+    }
   }
 }
 
