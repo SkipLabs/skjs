@@ -1415,7 +1415,19 @@ extension class TypeChecker {
         }
       | _ -> (false, None(), Array[], false)
       };
-      ty = this.expr(tcenv, e, kind is BKConst());
+      preNormalizedAnnot = (type, e.value, tcenv.getForInContext()) match {
+      | (
+        Some(annotAst),
+        PostOp(POExcl(), _),
+        Some(ForInContext{impureCall => None()}),
+      ) ->
+        Some(this.normalize(tcenv, annotAst))
+      | _ -> None()
+      };
+      ty = tcenv.withForInExclTarget(
+        preNormalizedAnnot.map(a -> (e.pos, a)),
+        () -> this.expr(tcenv, e, kind is BKConst()),
+      );
       // Wrap null/undefined initializers in a bound TVar so the variable
       // can be widened later (e.g., `let x = null; x = 1`).
       // We only do this here (not in expr) to avoid sealing container TVars
@@ -1431,7 +1443,10 @@ extension class TypeChecker {
       | None() ->
         (tcenv.stableExprTypes.maybeGet((e.pos, ty)).default(ty), true)
       | Some(annotAst) ->
-        annot = this.normalize(tcenv, annotAst);
+        annot = preNormalizedAnnot match {
+        | Some(a) -> a
+        | None() -> this.normalize(tcenv, annotAst)
+        };
         aliasType = this.stableAliasExprType(tcenv, e, ty);
         !annot = this.preserveCopyProvenance(tcenv.subst, aliasType, annot);
         annotObjBranches = if (viewSrcTracked) {
@@ -4824,33 +4839,102 @@ extension class TypeChecker {
             isTop = presentWithoutNullish.isTop();
             dropsNull = hasNull || isTop;
             dropsUndefined = hasUndefined || isTop;
-            resultType = if (dropsNull || dropsUndefined) {
+            stablePresentType = tcenv.stableExprTypes
+              .maybeGet((subExpr.pos, presentType))
+              .default(presentType);
+            targetOpt = tcenv.forInExclTarget.flatMap(entry ->
+              if (entry.i0 == pos) Some(entry.i1) else None()
+            );
+            normalType = TType::unionUndefined(
+              tcenv.subst,
+              this,
+              stablePresentType,
+              pos,
+            );
+            normalAcceptedByTarget = targetOpt match {
+            | Some(target) ->
+              this.materializeSubtypeDecision(tcenv, pos, normalType, target)
+            | None() -> false
+            };
+            stripped = false;
+            resultType = if (normalAcceptedByTarget) {
+              // The target already accepts the unasserted `v[k]` type (including
+              // `undefined`), so `!` is completely redundant and can be removed.
+              tcenv.warning(
+                Array[
+                  (pos, "This '!' is unnecessary here; remove '!'"),
+                  (
+                    subExpr.pos,
+                    `The target type already accepts ${this.ppType(
+                      tcenv,
+                      normalType,
+                    )}`,
+                  ),
+                ],
+                ESLintCode("@typescript-eslint/no-unnecessary-condition"),
+              );
+              presentType
+            } else if (dropsNull || dropsUndefined) {
               dropped = (dropsNull, dropsUndefined) match {
               | (true, true) -> "'null' or 'undefined'"
               | (true, false) -> "'null'"
               | (false, true) -> "'undefined'"
               | (false, false) -> invariant_violation("unreachable")
               };
-              tcenv.error(
-                Array[
-                  (
-                    pos,
-                    `The non-null assertion operator '!' is not allowed here because it may drop ${dropped}`,
-                  ),
-                  (
-                    subExpr.pos,
-                    `Even when the key is present, this expression has type ${this.ppType(
-                      tcenv,
-                      presentType,
-                    )}`,
-                  ),
-                ],
-                ESLintCode("@typescript-eslint/no-non-null-assertion"),
-              );
-              if (isTop) {
-                TType::single(TObject::createEmpty(pos))
+              presentAcceptedByTarget = targetOpt match {
+              | Some(target) ->
+                this.materializeSubtypeDecision(
+                  tcenv,
+                  pos,
+                  stablePresentType,
+                  target,
+                )
+              | None() -> false
+              };
+              if (presentAcceptedByTarget) {
+                // Safe in SKJS because the target type accepts `presentType`
+                // without narrowing the binding to the stripped type, but warn
+                // that `!` drops nullish values in TypeScript.
+                tcenv.warning(
+                  Array[
+                    (
+                      pos,
+                      `The non-null assertion operator '!' may drop ${dropped}, though the target type accepts it`,
+                    ),
+                    (
+                      subExpr.pos,
+                      `Even when the key is present, this expression has type ${this.ppType(
+                        tcenv,
+                        presentType,
+                      )}`,
+                    ),
+                  ],
+                  ESLintCode("@typescript-eslint/no-non-null-assertion"),
+                );
+                presentType
               } else {
-                presentWithoutNullish
+                !stripped = true;
+                tcenv.error(
+                  Array[
+                    (
+                      pos,
+                      `The non-null assertion operator '!' is not allowed here because it may drop ${dropped}`,
+                    ),
+                    (
+                      subExpr.pos,
+                      `Even when the key is present, this expression has type ${this.ppType(
+                        tcenv,
+                        presentType,
+                      )}`,
+                    ),
+                  ],
+                  ESLintCode("@typescript-eslint/no-non-null-assertion"),
+                );
+                if (isTop) {
+                  TType::single(TObject::createEmpty(pos))
+                } else {
+                  presentWithoutNullish
+                }
               }
             } else {
               // Keep `presentType` unexpanded when nothing was dropped so type
@@ -4858,13 +4942,15 @@ extension class TypeChecker {
               presentType
             };
             // Preserve the stable alias contract produced by `propertyReadType`,
-            // applying the same nullish removal when `!` stripped null/undefined.
+            // applying the same nullish removal only when `!` stripped nullish.
             tcenv.stableExprTypes
               .maybeGet((subExpr.pos, presentType))
               .each(stableTy ->
-                tcenv.!stableExprTypes[(pos, resultType)] = if (isTop) {
+                tcenv.!stableExprTypes[(pos, resultType)] = if (!stripped) {
+                  stableTy
+                } else if (isTop) {
                   resultType
-                } else if (dropsNull || dropsUndefined) {
+                } else {
                   stableTy.mapSTypes(
                     tcenv.subst,
                     this,
@@ -4873,8 +4959,6 @@ extension class TypeChecker {
                       stypes.map(ss -> ss.filterSTypes(st -> !st.isNullish()))
                     ,
                   )
-                } else {
-                  stableTy
                 }
               );
             resultType

@@ -241,6 +241,12 @@ mutable class TCEnv private {
   // Their symbolic field types remain dependencies of the live substitution.
   localObjectContracts: mutable Map<PosRange, TType> = mutable Map[],
   mutable forInContext: ?ForInContext = None(),
+  // Target type for an immediately-enclosed `v[k]!` inside a clean `for..in`
+  // loop when the target does not narrow the binding/result to the stripped
+  // type (annotated `const`/`let` bindings and annotated `return` statements).
+  // Keyed by the `v[k]!` expression's exact PosRange so nested expressions
+  // never match.
+  mutable forInExclTarget: ?(PosRange, TType) = None(),
   // Stack of enclosing loops/switches, innermost last; see `JumpCatcher`.
   mutable jumpCatchers: mutable Vector<mutable JumpCatcher> = mutable Vector[],
   // One write-log per `try` being checked, innermost last: the running union
@@ -740,6 +746,23 @@ mutable class TCEnv private {
         this.!forInContext = Some(ctx with {impureCall => Some(pos)})
       }
     })
+  }
+
+  mutable fun withForInExclTarget<T>(
+    target: ?(PosRange, TType),
+    f: () -> T,
+  ): T {
+    prev = this.forInExclTarget;
+    this.!forInExclTarget = target;
+    try {
+      res = f();
+      this.!forInExclTarget = prev;
+      res
+    } catch {
+    | exn ->
+      this.!forInExclTarget = prev;
+      throw exn
+    }
   }
 
   // Record the instantiated assertion predicate of a validated call at `pos`.

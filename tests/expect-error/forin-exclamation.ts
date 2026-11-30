@@ -242,28 +242,102 @@ function testForInTypeParamSafe<T>(v: { [k: string]: T }): void {
   }
 }
 
-function testForInUnknownDropsBoth(v: { [k: string]: unknown }): void {
+// Warning cases: safe because the target type already accepts the value
+// without narrowing the binding to the stripped type.
+function testForInUnknownUnnecessaryWarn(v: { [k: string]: unknown }): void {
   for (const k in v) {
-    // @skjs-expect-error The non-null assertion operator '!' is not allowed here because it may drop 'null' or 'undefined'
+    // @skjs-expect-warning This '!' is unnecessary here; remove '!'
     const val: unknown = v[k]!;
   }
 }
 
-function testForInNullableRejectedEvenAtNullableType(v: {
+function testForInNullableAtNullableTypeWarn(v: {
   [k: string]: number | null;
 }): void {
   for (const k in v) {
-    // @skjs-expect-error The non-null assertion operator '!' is not allowed here because it may drop 'null'
+    // @skjs-expect-warning The non-null assertion operator '!' may drop 'null', though the target type accepts it
     const val: number | null = v[k]!;
+    // Binding keeps its annotated type `number | null`, so null misuse is still caught
+    // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+    const _n: number = val;
   }
 }
 
-function testForInUndefinedRejectedEvenAtUndefinedType(v: {
+function testForInUndefinedAtUndefinedTypeWarn(v: {
   [k: string]: number | undefined;
 }): void {
   for (const k in v) {
-    // @skjs-expect-error The non-null assertion operator '!' is not allowed here because it may drop 'undefined'
+    // @skjs-expect-warning This '!' is unnecessary here; remove '!'
     const val: number | undefined = v[k]!;
+  }
+}
+
+function testForInNullableAtNullableOrUndefinedWarn(v: {
+  [k: string]: number | null;
+}): void {
+  for (const k in v) {
+    // @skjs-expect-warning This '!' is unnecessary here; remove '!'
+    const val: number | null | undefined = v[k]!;
+  }
+}
+
+function testForInNonNullishAtUndefinedTargetWarn(v: {
+  [k: string]: number;
+}): void {
+  for (const k in v) {
+    // @skjs-expect-warning This '!' is unnecessary here; remove '!'
+    const val: number | undefined = v[k]!;
+  }
+}
+
+function testForInReturnUnknownUnnecessaryWarn(v: {
+  [k: string]: unknown;
+}): unknown {
+  for (const k in v) {
+    // @skjs-expect-warning This '!' is unnecessary here; remove '!'
+    return v[k]!;
+  }
+  return undefined;
+}
+
+function testForInReturnNullableWarn(v: {
+  [k: string]: number | null;
+}): number | null {
+  for (const k in v) {
+    // @skjs-expect-warning The non-null assertion operator '!' may drop 'null', though the target type accepts it
+    return v[k]!;
+  }
+  return null;
+}
+
+function testForInReturnNullableUnsound(v: {
+  [k: string]: number | null;
+}): number {
+  for (const k in v) {
+    // @skjs-expect-error The non-null assertion operator '!' is not allowed here because it may drop 'null'
+    return v[k]!;
+  }
+  return 0;
+}
+
+function testForInAssignToNullableStillErrors(v: {
+  [k: string]: number | null;
+}): void {
+  let x: number | null = null;
+  for (const k in v) {
+    // Assignment marks the loop impure and narrows `x` to the RHS type, so `!` is rejected
+    // @skjs-expect-error The non-null assertion operator '!' is not allowed here
+    x = v[k]!;
+  }
+}
+
+function testForInNestedInAnnotatedExprStillErrors(v: {
+  [k: string]: number | null;
+}): void {
+  for (const k in v) {
+    // Target belongs to `+ 1`, not `v[k]!`, so `v[k]!` must remain an error
+    // @skjs-expect-error The non-null assertion operator '!' is not allowed here because it may drop 'null'
+    const val: number | null = v[k]! + 1;
   }
 }
 
@@ -420,14 +494,14 @@ function testForInUnionObjectNullableUnsound(
 
 function testForInAlwaysNullIndex(v: { [k: string]: null }): void {
   for (const k in v) {
-    // @skjs-expect-error The non-null assertion operator '!' is not allowed here because it may drop 'null'
+    // @skjs-expect-warning The non-null assertion operator '!' may drop 'null', though the target type accepts it
     const val: null = v[k]!;
   }
 }
 
 function testForInAlwaysUndefinedIndex(v: { [k: string]: undefined }): void {
   for (const k in v) {
-    // @skjs-expect-error The non-null assertion operator '!' is not allowed here because it may drop 'undefined'
+    // @skjs-expect-warning This '!' is unnecessary here; remove '!'
     const val: undefined = v[k]!;
   }
 }
