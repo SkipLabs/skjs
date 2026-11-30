@@ -74,14 +74,12 @@ base class EnumFold {
 
 // JS ToInt32 of an integer already exact in a double.
 private fun enumToInt32(x: Int): Int {
-  u = enumToUint32(x);
-  if (u >= 2147483648) u - 4294967296 else u
+  jsIntToInt32(x)
 }
 
 // JS ToUint32 of an integer already exact in a double.
 private fun enumToUint32(x: Int): Int {
-  m = x % 4294967296;
-  if (m < 0) m + 4294967296 else m
+  jsIntToUint32(x)
 }
 
 // Floor division (JS `>>` sign-extends, i.e. floors).
@@ -135,7 +133,7 @@ private fun enumIsFinite(f: Float): Bool {
 // correctly rounded, and truncating its result gives the integer part for
 // every finite double, at any magnitude.
 private fun enumDoubleInt32Base(f: Float): Int {
-  if (!enumIsFinite(f)) 0 else Math.fmod(f, 4294967296.0).toInt()
+  jsDoubleInt32Base(f)
 }
 
 // JS shift counts: ToUint32 of the shift amount, mod 32.
