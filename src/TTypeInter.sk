@@ -180,6 +180,17 @@ extension class TType {
     };
     !tenv.seenInter = tenv.seenInter.set((ty1, ty2));
     subst.introduceTypeQueryAssumption(TQIntersection(ty1, ty2));
+    TType::tryInterGlobalPromiseWithEmptyAnonObject(
+      ty1,
+      ty2,
+      name -> tenv.isBuiltinClass(subst.context, name, "Promise"),
+      name -> tenv.maybeGetTypeDef(subst.context, name).isSome(),
+      (name, targs) -> tenv.expandNamed(subst, name, targs),
+      tInter -> tInter.expand(subst, tenv),
+    ) match {
+    | Some(result) -> return result
+    | None() -> void
+    };
     clauses1 = ty1.expandToClauses(subst, tenv, Covariant());
     clauses2 = ty2.expandToClauses(subst, tenv, Covariant());
     // Returning the primitive requires a live subtype justification against
@@ -259,6 +270,131 @@ extension class TType {
       (prim, obj) -> obj.admitsPrimitiveKind(subst, tenv, prim.asClassName()),
     );
     TType::fromClauses(ty1.pos, clauses);
+  }
+
+  // True when every clause is strictly `null` or `undefined` (no type
+  // parameters, no brands, no `void`, no primitives, no objects).
+  private static fun isNullishClauses(clauses: Clauses): Bool {
+    !clauses.isTop() &&
+      clauses.all(clause ->
+        clause.vars.isEmpty() &&
+          clause.brands.isEmpty() &&
+          (clause.stypes match {
+          | Some(stypes) -> stypes.all(stype -> stype.isNullish())
+          | None() -> false
+          })
+      )
+  }
+
+  // True when `ty` is (or expands through type aliases to) the anonymous empty
+  // object type `{}` (as in `NonNullable<T> = T & {}`), distinct from named
+  // empty interfaces (`interface Empty {}`, which are `Class` declarations).
+  private static fun isEmptyAnonObjectWith(
+    ty: TType,
+    isTypeDef: Name -> Bool,
+    expandNamed: (Name, TArgs) -> TType,
+  ): Bool {
+    cur = ty;
+    seen = SortedSet[];
+    steps = 0;
+    loop {
+      if (cur.insts.isEmpty()) {
+        return cur.clauses.singleElt() match {
+        | Some(
+          Clause(vars, Some(stypes), brands),
+        ) if (vars.isEmpty() && brands.isEmpty()) ->
+          stypes.singleElt() match {
+          | Some(obj @ TObject _) -> obj.isEmptyAnonObject()
+          | _ -> false
+          }
+        | _ -> false
+        }
+      };
+      if (!cur.clauses.isEmpty() || cur.insts.size() != 1) return false;
+      if (steps >= 16) return false;
+      !steps = steps + 1;
+      inst = cur.insts.first();
+      if (seen.contains(inst)) return false;
+      !seen = seen.set(inst);
+      inst match {
+      | TSInst(name, targs) ->
+        if (isTypeDef(name)) {
+          !cur = expandNamed(name, targs)
+        } else {
+          return false
+        }
+      | _ -> return false
+      }
+    }
+  }
+
+  // When intersecting with the anonymous empty object `{}` (e.g.
+  // `NonNullable<Promise<T> | null>` or `Promise<T> & {}`), preserve a single
+  // unexpanded global `Promise<T>` instantiation when every other constituent
+  // is nullish, rather than eagerly flattening `Promise<T>` into a structural
+  // `TObject`. Never expands non-alias classes and never calls `expandClauses`.
+  static fun tryInterGlobalPromiseWithEmptyAnonObject(
+    ty1: TType,
+    ty2: TType,
+    isBuiltinPromise: Name -> Bool,
+    isTypeDef: Name -> Bool,
+    expandNamed: (Name, TArgs) -> TType,
+    expandInter: TInter -> TType,
+  ): ?TType {
+    target = if (
+      !ty1.insts.isEmpty() &&
+      TType::isEmptyAnonObjectWith(ty2, isTypeDef, expandNamed)
+    ) {
+      ty1
+    } else if (
+      !ty2.insts.isEmpty() &&
+      TType::isEmptyAnonObjectWith(ty1, isTypeDef, expandNamed)
+    ) {
+      ty2
+    } else {
+      return None()
+    };
+    if (!TType::isNullishClauses(target.clauses)) return None();
+    found: ?TInst = None();
+    todo = Vector::mcreateFromItems(target.insts);
+    seenAliases = SortedSet[];
+    steps = 0;
+    while (!todo.isEmpty()) {
+      if (steps >= 32) return None();
+      !steps = steps + 1;
+      inst = todo.pop();
+      inst match {
+      | TSInst(name, targs) ->
+        if (isBuiltinPromise(name)) {
+          found match {
+          | None() -> !found = Some(inst)
+          | Some _ -> return None()
+          }
+        } else if (isTypeDef(name)) {
+          if (seenAliases.contains(inst)) return None();
+          !seenAliases = seenAliases.set(inst);
+          expanded = expandNamed(name, targs);
+          if (!TType::isNullishClauses(expanded.clauses)) return None();
+          for (subInst in expanded.insts) {
+            todo.push(subInst)
+          }
+        } else {
+          return None()
+        }
+      | tInter @ TInter _ ->
+        if (seenAliases.contains(inst)) return None();
+        !seenAliases = seenAliases.set(inst);
+        expanded = expandInter(tInter);
+        if (!TType::isNullishClauses(expanded.clauses)) return None();
+        for (subInst in expanded.insts) {
+          todo.push(subInst)
+        }
+      | _ -> return None()
+      }
+    };
+    found.map(promiseInst ->
+      TType::create(ty1.pos, TInsts::single(promiseInst), Clauses::empty())
+    )
   }
 
   static fun interN(

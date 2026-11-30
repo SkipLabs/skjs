@@ -288,46 +288,38 @@ async function testAsyncRetOrSame(): Promise<1> | Promise<1> {
   return 1;
 }
 
-// @skjs-expect-error The return type of an async function must be the global Promise<T> type
 async function testAsyncRetNonNullable(): NonNullable<
   Promise<number> | null | undefined
 > {
   return 1;
 }
 
-// @skjs-expect-error The return type of an async function must be the global Promise<T> type
 async function testAsyncRetNonNullableAlias(): NonNullable<MyPromiseAlias<number> | null> {
   return 1;
 }
 
-// @skjs-expect-error The return type of an async function must be the global Promise<T> type
 async function testAsyncRetNonNullableMaybeAlias(): NonNullable<MaybeNumPromise> {
   return 1;
 }
 
-// @skjs-expect-error The return type of an async function must be the global Promise<T> type
 async function testAsyncRetNonNullableGeneric<T>(
   x: T,
 ): NonNullable<Promise<T> | undefined> {
   return x;
 }
 
-// @skjs-expect-error The return type of an async function must be the global Promise<T> type
 async function testAsyncRetInterEmpty(): Promise<number> & {} {
   return 1;
 }
 
-// @skjs-expect-error The return type of an async function must be the global Promise<T> type
 async function testAsyncRetInterEmptyRev(): {} & Promise<number> {
   return 1;
 }
 
-// @skjs-expect-error The return type of an async function must be the global Promise<T> type
 async function testAsyncRetInterEmptyAlias(): Promise<number> & EmptyLitAlias {
   return 1;
 }
 
-// @skjs-expect-error The return type of an async function must be the global Promise<T> type
 async function testAsyncRetBothEmpty(): BothTypes<Promise<number>, {}> {
   return 1;
 }
@@ -381,11 +373,13 @@ async function testAsyncRetNonNullableTParam<
 }
 
 // Type parameters (even bounded by Promise<T>) and intersections with type
-// parameters are not the global Promise<T> type (currently falsely accepted).
+// parameters are not the global Promise<T> type.
+// @ts-expect-error The return type of an async function must be the global Promise<T> type
 async function testAsyncRetTParam<T extends Promise<number>>(): T {
   return 1;
 }
 
+// @ts-expect-error The return type of an async function must be the global Promise<T> type
 async function testAsyncRetInterTParam<T>(): Promise<number> & T {
   return 1;
 }
@@ -395,6 +389,7 @@ class AsyncMethodReturnChecks {
     return 1;
   }
 
+  // @ts-expect-error The return type of an async function must be the global Promise<T> type
   async badTParam<T extends Promise<number>>(): T {
     return 1;
   }
@@ -405,6 +400,7 @@ function testAsyncObjectMethodChecks(): void {
     async okAlias(): MyPromiseAlias<number> {
       return 1;
     },
+    // @ts-expect-error The return type of an async function must be the global Promise<T> type
     async badTParam<T extends Promise<number>>(): T {
       return 1;
     },
@@ -421,28 +417,33 @@ function testAsyncArrowReturnValid(): void {
 }
 
 function testAsyncArrowReturnPromiseLikeExpr(): void {
+  // @ts-expect-error The return type of an async function must be the global Promise<T> type
   const bad = async (): PromiseLike<number> => 1;
 }
 
 function testAsyncArrowReturnPromiseLikeBlock(): void {
+  // @ts-expect-error The return type of an async function must be the global Promise<T> type
   const bad = async (): PromiseLike<number> => {
     return 1;
   };
 }
 
 function testAsyncArrowReturnInterTagBlock(): void {
+  // @ts-expect-error The return type of an async function must be the global Promise<T> type
   const bad = async (): Promise<number> & { readonly tag: 1 } => {
     return 1;
   };
 }
 
 function testAsyncArrowReturnNumberBlock(): void {
+  // @ts-expect-error The return type of an async function must be the global Promise<T> type
   const bad = async (): number => {
     return 1;
   };
 }
 
 function testAsyncArrowReturnUnionBlock(): void {
+  // @ts-expect-error The return type of an async function must be the global Promise<T> type
   const bad = async (): Promise<number> | Promise<string> => {
     return 1;
   };
