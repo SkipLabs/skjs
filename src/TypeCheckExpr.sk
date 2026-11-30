@@ -1884,6 +1884,101 @@ extension class TypeChecker {
         ],
         SKJSCode(2058),
       )
+    | FAConstructorVirtual(owner) ->
+      tcenv.error(
+        Array[
+          (
+            accessPos,
+            `Cannot access overridable method '${displayName()}' on 'this' during construction of class '${owner}'; a subclass override may run before its fields are initialized`,
+          ),
+          (field.pos, "Declared here"),
+        ],
+        SKJSCode(2089),
+      )
+    | FAMethodInFieldInit(owner) ->
+      tcenv.error(
+        Array[
+          (
+            accessPos,
+            `Cannot access method '${displayName()}' on 'this' in a field initializer of class '${owner}'; not all fields are initialized yet`,
+          ),
+          (field.pos, "Declared here"),
+        ],
+        SKJSCode(2089),
+      )
+    | FAConstructorPrivate(owner) ->
+      this.enclosingClass match {
+      | Some(
+        enc,
+      ) if (
+        enc.value == owner.value &&
+        enc.pos.fileName == owner.pos.fileName
+      ) ->
+        tcenv.ctorRequiredThis.each(req -> {
+          (requiredType, methods) = req;
+          currentThis = tcenv.scope.get(Name(accessPos, "this"));
+          objType = static::filterMethods(
+            TType::finishConstruction(tcenv.subst, this, currentThis),
+            tcenv.subst,
+            this,
+            methods,
+          );
+          this.checkSubType(
+            tcenv,
+            accessPos,
+            `Cannot access private method '${displayName()}' on 'this' before all fields of class '${owner}' are initialized`,
+            objType,
+            requiredType,
+            SKJSCode(2089),
+          )
+        });
+        tcenv.ctorPrivateCalls.each(calls -> {
+          if (!calls.containsKey(field.name.value)) {
+            calls![field.name.value] = accessPos
+          }
+        })
+      | _ ->
+        tcenv.error(
+          Array[
+            (
+              accessPos,
+              `Property '${displayName()}' is private and only accessible within class '${owner}'`,
+            ),
+            (field.pos, "Declared here"),
+          ],
+          TSCode(2341),
+        )
+      }
+    }
+  }
+
+  // Evaluates the receiver of a member access (`e.prop`, `e[idx]`, `e.m()`).
+  // During class construction, bare `this` is rejected as a standalone value
+  // to prevent leaking the partially constructed instance, while `this` as a
+  // direct member receiver is allowed so own data fields and safe private
+  // methods can be accessed (overridable methods remain blocked by
+  // FieldAccess::FAConstructorVirtual on the member lookup).
+  private fun exprMemberReceiver(
+    tcenv: mutable TCEnv,
+    e: Expr,
+    mostPrecise: Bool,
+    isLValue: Bool = false,
+    typeQuery: Bool = false,
+  ): TType {
+    e.value match {
+    | Var(Name(_, "this")) if (tcenv.inConstruction is Some _) ->
+      saved = tcenv.inConstruction;
+      tcenv.!inConstruction = None();
+      try {
+        res = this.expr(tcenv, e, mostPrecise, isLValue, typeQuery);
+        tcenv.!inConstruction = saved;
+        res
+      } catch {
+      | exn ->
+        tcenv.!inConstruction = saved;
+        throw exn
+      }
+    | _ -> this.expr(tcenv, e, mostPrecise, isLValue, typeQuery)
     }
   }
 
@@ -3365,6 +3460,20 @@ extension class TypeChecker {
         Array[(thisPos, "'this' is not available in this context")],
         SKJSCode(2076),
       )
+    | Var(
+      thisName @ Name(thisPos, "this"),
+    ) if (tcenv.inConstruction is Some _) ->
+      owner = tcenv.inConstruction.fromSome();
+      tcenv.markLocalObjectUsed(thisName);
+      fatalError(
+        Array[
+          (
+            thisPos,
+            `Cannot use 'this' as a standalone value during construction of class '${owner}'; leaking 'this' before subclass initialization completes is unsound`,
+          ),
+        ],
+        SKJSCode(2090),
+      )
     | Var(local) ->
       // Transition local objects to LOUsed state when read/referenced.
       // Once used, the type is frozen - no more fields can be added.
@@ -3826,11 +3935,16 @@ extension class TypeChecker {
         };
         this.callConstructor(tcenv, pos, superCstr, args);
         thisName = Name(pos, "this");
+        superForThis = tcenv.inConstruction match {
+        | Some(owner) ->
+          TType::forConstruction(tcenv.subst, this, super, owner, false)
+        | None() -> super
+        };
         thisType = TType::inter(
           tcenv.subst,
           this,
           tcenv.scope.get(thisName),
-          super,
+          superForThis,
         );
         tcenv.scope.set(thisName, thisType, (x, y) -> {
           this.checkSubType(
@@ -3959,7 +4073,7 @@ extension class TypeChecker {
         getPos: PosRange,
         accessKind: AccessKind,
       ) -> {
-        e1Ty = this.expr(tcenv, e1, mostPrecise);
+        e1Ty = this.exprMemberReceiver(tcenv, e1, mostPrecise);
         stableReceiver = this.stableAliasExprType(tcenv, e1, e1Ty);
         !idxTy = idxOpt match {
         | Some(idx) ->
@@ -4160,7 +4274,7 @@ extension class TypeChecker {
       // #787: a literal-key reverse-mapping read on an enum with duplicate
       // values is ambiguous (only the last-declared member is reachable).
       this.warnAmbiguousEnumReverseAccess(tcenv, arr, idx);
-      objOrArray = this.expr(tcenv, arr, mostPrecise);
+      objOrArray = this.exprMemberReceiver(tcenv, arr, mostPrecise);
       stableReceiver = if (isLValue) objOrArray else {
         this.stableAliasExprType(tcenv, arr, objOrArray)
       };
@@ -4334,7 +4448,13 @@ extension class TypeChecker {
       | (false, OptionalDot()) -> AKOptionalChain()
       | (false, NormalDot()) -> AKNormal()
       };
-      receiverType = this.expr(tcenv, e1, mostPrecise, false, typeQuery);
+      receiverType = this.exprMemberReceiver(
+        tcenv,
+        e1,
+        mostPrecise,
+        false,
+        typeQuery,
+      );
       stableReceiver = if (isLValue) receiverType else {
         this.stableAliasExprType(tcenv, e1, receiverType)
       };
@@ -5897,9 +6017,17 @@ extension class TypeChecker {
     savedJumpCatchers = tcenv.jumpCatchers;
     savedPendingFinallyEffectDepth = tcenv.pendingFinallyEffectDepth;
     savedForInContext = tcenv.forInContext;
+    savedInConstruction = tcenv.inConstruction;
+    savedCtorPrivateCalls = tcenv.ctorPrivateCalls;
+    savedCtorRequiredThis = tcenv.ctorRequiredThis;
     tcenv.!jumpCatchers = mutable Vector[];
     tcenv.!pendingFinallyEffectDepth = 0;
     tcenv.!forInContext = None();
+    if (params.size() > 0 && params[0].isThisParam()) {
+      tcenv.!inConstruction = None();
+      tcenv.!ctorPrivateCalls = None();
+      tcenv.!ctorRequiredThis = None();
+    };
     tcenv.!scope = tcenv.mcreateSubScope{
       isLoop => false,
       isFunction => true,
@@ -6014,6 +6142,9 @@ extension class TypeChecker {
     tcenv.!jumpCatchers = savedJumpCatchers;
     tcenv.!pendingFinallyEffectDepth = savedPendingFinallyEffectDepth;
     tcenv.!forInContext = savedForInContext;
+    tcenv.!inConstruction = savedInConstruction;
+    tcenv.!ctorPrivateCalls = savedCtorPrivateCalls;
+    tcenv.!ctorRequiredThis = savedCtorRequiredThis;
 
     // Build a CFG for the lambda body, keyed by its AnonymousLambda node, just
     // like funDef does for named functions and methods. An expression body

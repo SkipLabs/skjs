@@ -1,11 +1,13 @@
-// Pinning tests for base-constructor virtual dispatch and construction-time
-// `this` escape (docs/typescript-soundness-holes.md).
-// Note: tsc --strict --noEmit accepts the unsafe virtual-dispatch patterns
-// below even though they throw at runtime on `new Derived()`.
+// Construction-time virtual dispatch and standalone `this` escape
+// (docs/typescript-soundness-holes.md, skjs-rules.md rule 41).
+// Note: tsc --strict --noEmit (both TS 5.7.3 and TS 7) accepts cases 1-15
+// even though they can observe uninitialized fields at runtime on
+// `new Derived()`. Case 16 also triggers TS17009 in tsc.
 
 // 1. Canonical base-constructor virtual dispatch (soundness-holes repro).
 class BaseDirect {
   constructor() {
+    // @skjs-expect-error Cannot access overridable method 'init' on 'this' during construction of class 'BaseDirect'; a subclass override may run before its fields are initialized
     this.init();
   }
   init(): void {}
@@ -22,6 +24,7 @@ export class DerivedDirect extends BaseDirect {
 // 2. Bracket access to an overridable method in a constructor.
 class BaseBracket {
   constructor() {
+    // @skjs-expect-error Cannot access overridable method 'init' on 'this' during construction of class 'BaseBracket'; a subclass override may run before its fields are initialized
     this["init"]();
   }
   init(): void {}
@@ -31,6 +34,7 @@ class BaseBracket {
 class BaseOptional {
   constructor() {
     // @skjs-expect-warning This '?.' is unnecessary; the value is never nullish, so use '.' instead
+    // @skjs-expect-error Cannot access overridable method 'init' on 'this' during construction of class 'BaseOptional'; a subclass override may run before its fields are initialized
     this?.init();
   }
   init(): void {}
@@ -39,6 +43,7 @@ class BaseOptional {
 // 4. Extracting an overridable method reference in a constructor.
 class BaseExtract {
   constructor() {
+    // @skjs-expect-error Cannot access overridable method 'init' on 'this' during construction of class 'BaseExtract'; a subclass override may run before its fields are initialized
     const f = this.init;
     void f;
   }
@@ -49,6 +54,7 @@ class BaseExtract {
 class BaseClosure {
   constructor() {
     const cb = (): void => {
+      // @skjs-expect-error Cannot access overridable method 'init' on 'this' during construction of class 'BaseClosure'; a subclass override may run before its fields are initialized
       this.init();
     };
     cb();
@@ -59,6 +65,7 @@ class BaseClosure {
 // 6. Constructor parameter default calling an overridable method.
 class BaseDefaultParam {
   a: number;
+  // @skjs-expect-error Cannot access overridable method 'compute' on 'this' during construction of class 'BaseDefaultParam'; a subclass override may run before its fields are initialized
   constructor(x: number = this.compute()) {
     this.a = x;
   }
@@ -78,12 +85,14 @@ class MidDerived extends MidBase {
   constructor() {
     super();
     this.x = 2;
+    // @skjs-expect-error Cannot access overridable method 'init' on 'this' during construction of class 'MidDerived'; a subclass override may run before its fields are initialized
     this.init();
   }
 }
 
 // 8. Field initializer calling an overridable method.
 class FieldInitVirtual {
+  // @skjs-expect-error Cannot access overridable method 'compute' on 'this' during construction of class 'FieldInitVirtual'; a subclass override may run before its fields are initialized
   a: number = this.compute();
   compute(): number {
     return 1;
@@ -92,6 +101,7 @@ class FieldInitVirtual {
 
 // 9. Field initializer calling a private method before later fields initialize.
 class FieldInitPrivate {
+  // @skjs-expect-error Cannot access method 'setup' on 'this' in a field initializer of class 'FieldInitPrivate'; not all fields are initialized yet
   a: number = this.setup();
   b: number = 1;
   private setup(): number {
@@ -103,6 +113,7 @@ class FieldInitPrivate {
 class FieldInitArrowVirtual {
   a: number = 1;
   fn: () => void = (): void => {
+    // @skjs-expect-error Cannot access overridable method 'init' on 'this' during construction of class 'FieldInitArrowVirtual'; a subclass override may run before its fields are initialized
     this.init();
   };
   init(): void {}
@@ -116,6 +127,7 @@ class TransitivePrivate1 {
     this.setup();
   }
   private setup(): void {
+    // @skjs-expect-error Cannot access overridable method 'init' on 'this' during construction of class 'TransitivePrivate1'; a subclass override may run before its fields are initialized
     this.init();
   }
   init(): void {}
@@ -132,6 +144,7 @@ class TransitivePrivate2 {
     this.h2();
   }
   private h2(): void {
+    // @skjs-expect-error Cannot access overridable method 'init' on 'this' during construction of class 'TransitivePrivate2'; a subclass override may run before its fields are initialized
     this.init();
   }
   init(): void {}
@@ -150,6 +163,7 @@ class TransitivePrivateEscape {
     this.leak();
   }
   private leak(): void {
+    // @skjs-expect-error Cannot use 'this' as a standalone value during construction of class 'TransitivePrivateEscape'; leaking 'this' before subclass initialization completes is unsound
     void takeUnknown(this);
   }
 }
@@ -161,6 +175,7 @@ function takeShape(o: { init(): void }): void {
 
 class EscapeAlias {
   constructor() {
+    // @skjs-expect-error Cannot use 'this' as a standalone value during construction of class 'EscapeAlias'; leaking 'this' before subclass initialization completes is unsound
     const self = this;
     self.init();
   }
@@ -169,6 +184,7 @@ class EscapeAlias {
 
 class EscapeParam {
   constructor() {
+    // @skjs-expect-error Cannot use 'this' as a standalone value during construction of class 'EscapeParam'; leaking 'this' before subclass initialization completes is unsound
     takeShape(this);
   }
   init(): void {}
@@ -177,6 +193,7 @@ class EscapeParam {
 class EscapeUnknown {
   a: number = 1;
   constructor() {
+    // @skjs-expect-error Cannot use 'this' as a standalone value during construction of class 'EscapeUnknown'; leaking 'this' before subclass initialization completes is unsound
     void takeUnknown(this);
   }
 }
@@ -184,6 +201,7 @@ class EscapeUnknown {
 class EscapeInstanceofBase {
   a: number = 1;
   constructor() {
+    // @skjs-expect-error Cannot use 'this' as a standalone value during construction of class 'EscapeInstanceofBase'; leaking 'this' before subclass initialization completes is unsound
     if (this instanceof EscapeInstanceofDerived) {
       const s: string = this.x.toFixed(2);
       void s;
@@ -197,6 +215,7 @@ class EscapeInstanceofDerived extends EscapeInstanceofBase {
 
 class EscapeDestructure {
   constructor() {
+    // @skjs-expect-error Cannot use 'this' as a standalone value during construction of class 'EscapeDestructure'; leaking 'this' before subclass initialization completes is unsound
     const { init } = this;
     void init;
   }
@@ -204,19 +223,40 @@ class EscapeDestructure {
 }
 
 class EscapeFieldInit {
+  // @skjs-expect-error Cannot use 'this' as a standalone value during construction of class 'EscapeFieldInit'; leaking 'this' before subclass initialization completes is unsound
   a: number = takeUnknown(this);
 }
 
-// 15. Private helper called BEFORE own field is assigned (already rejected).
+// 15. Private helper called BEFORE own field is assigned.
 class PrivateBeforeInit {
   a: number;
   constructor() {
+    // @skjs-expect-error Cannot access private method 'helper' on 'this' before all fields of class 'PrivateBeforeInit' are initialized
     void this.helper();
     // @skjs-expect-error Cannot add a field to this object after it has been used
     this.a = 1;
   }
   private helper(): number {
     return this.a + 1;
+  }
+}
+
+// 16. Private helper called BEFORE super() initializes base fields.
+class PrivateBeforeSuperBase {
+  baseVal: number;
+  constructor() {
+    this.baseVal = 1;
+  }
+}
+
+class PrivateBeforeSuperDerived extends PrivateBeforeSuperBase {
+  constructor() {
+    // @skjs-expect-error Cannot access private method 'peek' on 'this' before all fields of class 'PrivateBeforeSuperDerived' are initialized
+    void this.peek();
+    super();
+  }
+  private peek(): number {
+    return this.baseVal + 1;
   }
 }
 
@@ -335,6 +375,7 @@ export function useClasses(
   q: EscapeDestructure,
   r: EscapeFieldInit,
   s: PrivateBeforeInit,
+  t: PrivateBeforeSuperDerived,
 ): void {
   void a;
   void b;
@@ -355,4 +396,5 @@ export function useClasses(
   void q;
   void r;
   void s;
+  void t;
 }

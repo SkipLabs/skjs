@@ -218,6 +218,18 @@ mutable class TCEnv private {
   // or type predicate's subject, because `finally` runs before the function
   // returns and may mutate mutable fields (e.g. `this.value = null`).
   mutable pendingFinallyEffectDepth: Int = 0,
+  // Enclosing class whose instance is currently under construction (in a field
+  // initializer, constructor body, or private helper re-checked during
+  // construction). Standalone uses of `this` are rejected while this is set.
+  mutable inConstruction: ?Name = None(),
+  // Own private methods accessed on `this` during construction, mapped to the
+  // first access position, for transitive construction-mode re-checking.
+  mutable ctorPrivateCalls: ?mutable Map<String, PosRange> = None(),
+  // In a constructor body, the data-field contract (`fullType` and own method
+  // names) that `this` must already satisfy before invoking an own private
+  // method on `this`. None() outside constructors (including transitive private
+  // helpers, whose caller has already proved all fields initialized).
+  mutable ctorRequiredThis: ?(TType, SortedSet<String>) = None(),
   /*
    * Tracks local objects: object literals bound to variables that can grow.
    *

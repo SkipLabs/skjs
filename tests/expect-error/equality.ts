@@ -599,6 +599,7 @@ class ConcreteSubOfAmbient extends AmbientFreshBox {
 class EscapingCtor {
   x: number = 1;
   constructor(box: { c: EscapingCtor | null }) {
+    // @skjs-expect-error Cannot use 'this' as a standalone value during construction of class 'EscapingCtor'; leaking 'this' before subclass initialization completes is unsound
     box.c = this;
   }
 }
@@ -606,6 +607,7 @@ class EscapingCtor {
 class CallbackEscapingCtor {
   x: number = 1;
   constructor(register: (self: CallbackEscapingCtor) => void) {
+    // @skjs-expect-error Cannot use 'this' as a standalone value during construction of class 'CallbackEscapingCtor'; leaking 'this' before subclass initialization completes is unsound
     register(this);
   }
 }

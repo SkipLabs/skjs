@@ -148,6 +148,50 @@ class TType private {
     )
   }
 
+  // Mark `this`'s prototype methods for construction of class `owner`
+  // (blocking virtual dispatch on overridable methods, blocking private
+  // methods during field initializers, and tracking own private methods in
+  // constructors) and strip class identity until construction finishes.
+  static fun forConstruction(
+    subst: mutable Subst,
+    tenv: TEnv,
+    ty: TType,
+    owner: Name,
+    inFieldInit: Bool,
+  ): TType {
+    ty.mapSTypes(subst, tenv, None(), stypesOpt ->
+      stypesOpt.map(stypes ->
+        stypes.mapSTypes(stype ->
+          stype match {
+          | obj @ TObject _ ->
+            obj.map(fields -> fields.forConstruction(owner, inFieldInit))
+          | prim -> prim
+          }
+        )
+      )
+    )
+  }
+
+  // Restore construction-time method access flags back to their normal
+  // public/private access once checking the constructor's initialized `this`
+  // against the class's declared instance type.
+  static fun finishConstruction(
+    subst: mutable Subst,
+    tenv: TEnv,
+    ty: TType,
+  ): TType {
+    ty.mapSTypes(subst, tenv, None(), stypesOpt ->
+      stypesOpt.map(stypes ->
+        stypes.mapSTypes(stype ->
+          stype match {
+          | obj @ TObject _ -> obj.map(fields -> fields.finishConstruction())
+          | prim -> prim
+          }
+        )
+      )
+    )
+  }
+
   // A single atomic type.
   static fun single(sType: SType): TType {
     TType::fromSTypes(sType.pos, STypes::single(sType))
@@ -2809,12 +2853,29 @@ class TPrimString(literals: ?PrimLiterals) extends SType {
 // the underlying declaration (and visibility) is unknown. Carries the
 // position of the `in` check so diagnostics can cite it. Access through a
 // phantom always errors — it might be a private field of some class.
+// FAConstructorVirtual marks an overridable (non-private) prototype method
+// accessed on `this` during construction of `owner`: dispatching through it
+// can invoke a subclass override before subclass fields are initialized.
+// FAMethodInFieldInit marks an own private prototype method accessed on
+// `this` inside a field initializer of `owner` (before all fields of `owner`
+// are initialized).
+// FAConstructorPrivate marks an own private prototype method accessed on
+// `this` inside `owner`'s constructor body (or a private helper transitively
+// called from it): allowed once `owner`'s fields are initialized, and
+// recorded for transitive construction-mode checking.
 base class FieldAccess uses XXHashable, Orderable, Equality {
   children =
   | FAPublic()
   | FAPrivate(owner: Name)
   | FANever()
   | FAPhantom(inPos: PosRange)
+  | FAConstructorVirtual(owner: Name)
+  | FAMethodInFieldInit(owner: Name)
+  | FAConstructorPrivate(owner: Name)
+
+  static fun sameOwner(o1: Name, o2: Name): Bool {
+    o1.value == o2.value && o1.pos.fileName == o2.pos.fileName
+  }
 
   // Most-restrictive combination: access succeeds on the result iff
   // access succeeds on both inputs. Used when fields are unioned or
@@ -2824,18 +2885,30 @@ base class FieldAccess uses XXHashable, Orderable, Equality {
     | (FAPublic(), x)
     | (x, FAPublic()) ->
       x
-    | (
-      FAPrivate(o1),
-      FAPrivate(o2),
-    ) if (o1.value == o2.value && o1.pos.fileName == o2.pos.fileName) ->
-      FAPrivate(o1)
-    | (FAPrivate _, FAPrivate _)
     | (FANever(), _)
     | (_, FANever()) ->
       FANever()
     | (p @ FAPhantom _, _)
     | (_, p @ FAPhantom _) ->
       p
+    | (v @ FAConstructorVirtual _, _)
+    | (_, v @ FAConstructorVirtual _) ->
+      v
+    | (m @ FAMethodInFieldInit _, _)
+    | (_, m @ FAMethodInFieldInit _) ->
+      m
+    | (FAConstructorPrivate(o1), FAConstructorPrivate(o2))
+    | (FAConstructorPrivate(o1), FAPrivate(o2))
+    | (FAPrivate(o1), FAConstructorPrivate(o2)) if (
+      FieldAccess::sameOwner(o1, o2)
+    ) ->
+      FAConstructorPrivate(o1)
+    | (FAConstructorPrivate _, _)
+    | (_, FAConstructorPrivate _) ->
+      FANever()
+    | (FAPrivate(o1), FAPrivate(o2)) if (FieldAccess::sameOwner(o1, o2)) ->
+      FAPrivate(o1)
+    | (FAPrivate _, FAPrivate _) -> FANever()
     }
   }
 
@@ -2852,11 +2925,26 @@ base class FieldAccess uses XXHashable, Orderable, Equality {
     | FANever() -> true
     | FAPrivate(t) ->
       this match {
-      | FAPrivate(s) -> s.value == t.value && s.pos.fileName == t.pos.fileName
+      | FAPrivate(s) -> FieldAccess::sameOwner(s, t)
       | _ -> false
       }
     | FAPublic() -> this is FAPublic _
     | FAPhantom _ -> this is FAPhantom _
+    | FAConstructorVirtual(t) ->
+      this match {
+      | FAConstructorVirtual(s) -> FieldAccess::sameOwner(s, t)
+      | _ -> false
+      }
+    | FAMethodInFieldInit(t) ->
+      this match {
+      | FAMethodInFieldInit(s) -> FieldAccess::sameOwner(s, t)
+      | _ -> false
+      }
+    | FAConstructorPrivate(t) ->
+      this match {
+      | FAConstructorPrivate(s) -> FieldAccess::sameOwner(s, t)
+      | _ -> false
+      }
     }
   }
 
@@ -2869,10 +2957,15 @@ base class FieldAccess uses XXHashable, Orderable, Equality {
   fun ==(other: FieldAccess): Bool {
     (this, other) match {
     | (FAPublic(), FAPublic()) -> true
-    | (FAPrivate(o1), FAPrivate(o2)) ->
-      o1.value == o2.value && o1.pos.fileName == o2.pos.fileName
+    | (FAPrivate(o1), FAPrivate(o2)) -> FieldAccess::sameOwner(o1, o2)
     | (FANever(), FANever()) -> true
     | (FAPhantom(_), FAPhantom(_)) -> true
+    | (FAConstructorVirtual(o1), FAConstructorVirtual(o2)) ->
+      FieldAccess::sameOwner(o1, o2)
+    | (FAMethodInFieldInit(o1), FAMethodInFieldInit(o2)) ->
+      FieldAccess::sameOwner(o1, o2)
+    | (FAConstructorPrivate(o1), FAConstructorPrivate(o2)) ->
+      FieldAccess::sameOwner(o1, o2)
     | _ -> false
     }
   }
@@ -3538,6 +3631,55 @@ class TFields protected {
   // The structural view: same members, no class identity.
   fun withoutClassIdentity(): TFields {
     this with {classIds => None()}
+  }
+
+  // Mark prototype methods (`mayBeOmittedByCopy == true`) with construction-
+  // time access checks for `owner` and clear class identity. Own data fields
+  // (`mayBeOmittedByCopy == false`) are left untouched; inherited private
+  // methods belonging to a superclass stay `FAPrivate(superOwner)`.
+  fun forConstruction(owner: Name, inFieldInit: Bool): TFields {
+    mapField = (field: TField) -> {
+      if (!field.mayBeOmittedByCopy) return field;
+      newAccess = field.access match {
+      | FAPublic() -> FAConstructorVirtual(owner)
+      | FAPrivate(
+        fieldOwner,
+      ) if (
+        fieldOwner.value == owner.value &&
+        fieldOwner.pos.fileName == owner.pos.fileName
+      ) ->
+        if (inFieldInit) {
+          FAMethodInFieldInit(owner)
+        } else {
+          FAConstructorPrivate(owner)
+        }
+      | other -> other
+      };
+      field with {access => newAccess}
+    };
+    this with {
+      fields => this.fields.mapKeyed(mapField),
+      symbolFields => this.symbolFields.mapKeyed(mapField),
+      classIds => None(),
+    }
+  }
+
+  // Restore construction-time method access flags back to FAPublic/FAPrivate.
+  fun finishConstruction(): TFields {
+    mapField = (field: TField) -> {
+      newAccess = field.access match {
+      | FAConstructorVirtual _ -> FAPublic()
+      | FAMethodInFieldInit(owner)
+      | FAConstructorPrivate(owner) ->
+        FAPrivate(owner)
+      | other -> other
+      };
+      field with {access => newAccess}
+    };
+    this with {
+      fields => this.fields.mapKeyed(mapField),
+      symbolFields => this.symbolFields.mapKeyed(mapField),
+    }
   }
 
   // Meet this branch's class identity with `ids` (see TFields::interClassIds):
