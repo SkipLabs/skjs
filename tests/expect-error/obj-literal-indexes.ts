@@ -125,35 +125,35 @@ function testAliasMutableOptionalThenOptional(): void {
   const g: { b?: string } = t;
 }
 
-// `b` views `t` at a never index; `c` then writes `a: number` where `b`'s never
-// index forbids any inhabited value — unsound. NOT caught by the second-view
-// index gate: `c`'s target is a named optional, not an index, so the gate does
-// not fire; catching it needs per-key recording of `b`'s grant.
+// `b` views `t` at a never index; `c` then grants a mutable `a?: number` where
+// `b`'s never index forbids any inhabited value — rejected by the per-key
+// second-view gate (`b`'s non-synthetic never index has bottom setter, so the
+// mutable `a?: number` view cannot upgrade it).
 function testAliasNeverIndexThenMutableOptional(): void {
   const t = {};
   const b: { [k: string]: never } = t;
-  // TODO(#678): still accepted — needs per-key recording of the prior never-index view.
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  // @skjs-expect-error-line2 But this object has already been used here
   const c: { a?: number } = t;
 }
 
-// Two readonly optional views of disjoint keys: accepted. Neither targets an
-// index type (the gate never fires) and both are pure reads of disjoint keys,
-// so there is no aliasing hazard — sound to accept.
+// Two readonly optional views of disjoint keys: accepted. Both are disjoint
+// keys with no overlap against prior recorded views, so there is no aliasing
+// hazard — sound to accept.
 function testAliasTwoReadonlyOptionals(): void {
   const t = {};
   const f: { readonly a?: number } = t;
   const g: { readonly b?: string } = t;
 }
 
-// `f` grants a mutable `a?: number`. The index view `i` of the now-used local
-// is rejected by the second-view index gate. The widened same-key named view
-// `h` is NOT caught — both `f` and `h` are named views with no index, so the
-// gate (which keys on index-typed views) does not fire; distinguishing `h` from
-// a sound disjoint-key view needs per-key recording, so it stays TODO(#678).
+// `f` grants a mutable `a?: number`. Both the widened same-key named view `h`
+// (`number | string` is not assignable to `f`'s `number` setter) and the
+// subsequent index view `i` are rejected by the second-view gate.
 function testAliasWidenedGrantThenIndex(): void {
   const t = {};
   const f: { a?: number } = t;
-  // TODO(#678): still accepted — named-named same-key widening needs per-key recording.
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  // @skjs-expect-error-line2 But this object has already been used here
   const h: { a?: number | string } = t;
   // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   // @skjs-expect-error-line2 But this object has already been used here
@@ -185,6 +185,157 @@ function testAliasMutableSymbolOptionalThenIndex(): void {
   // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   // @skjs-expect-error-line2 But this object has already been used here
   const g: { [s: symbol]: string } = t;
+}
+
+// ============================================================================
+// Per-key / never-index local-object view soundness matrix (#678):
+// index-then-optional, optional-then-never-index, named-named same-key
+// conflicts/widenings/upgrades, symbol-key analogs, nullable-union indexes,
+// and sound compatible views.
+// ============================================================================
+
+// `b` views `t` at a mutable number index; `c` then grants a conflicting
+// mutable string optional on `a` (writing "boom" through `c` corrupts `b["a"]`).
+function testAliasIndexThenConflictingOptional(): void {
+  const t = {};
+  const b: { [k: string]: number } = t;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  // @skjs-expect-error-line2 But this object has already been used here
+  const c: { a?: string } = t;
+}
+
+// `b` views `t` at a mutable number index; `c` widens `a` to `number | string`.
+function testAliasIndexThenWidenedOptional(): void {
+  const t = {};
+  const b: { [k: string]: number } = t;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  // @skjs-expect-error-line2 But this object has already been used here
+  const c: { a?: number | string } = t;
+}
+
+// `b` views `t` at a mutable number index; compatible same-type mutable or
+// wider readonly optional views on `a` are sound and stay accepted.
+function testAliasIndexThenCompatibleOptionals(): void {
+  const t = {};
+  const b: { [k: string]: number } = t;
+  const c: { a?: number } = t;
+  const d: { readonly a?: number | string } = t;
+}
+
+// `b` views `t` at a readonly number index; a mutable optional on `a` upgrades
+// readonly to mutable and must be rejected.
+function testAliasReadonlyIndexThenMutableOptional(): void {
+  const t = {};
+  const b: { readonly [k: string]: number } = t;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  // @skjs-expect-error-line2 But this object has already been used here
+  const c: { a?: number } = t;
+}
+
+// `b` views `t` at a never index; a readonly optional on `a` only reads
+// absent keys (undefined), which is sound and stays accepted.
+function testAliasNeverIndexThenReadonlyOptional(): void {
+  const t = {};
+  const b: { [k: string]: never } = t;
+  const c: { readonly a?: number } = t;
+}
+
+// `f` grants a mutable `a?: number`; viewing `t` at a never index afterwards
+// claims all keys are absent even though `f.a = 1` can populate `a` — unsound.
+function testAliasMutableOptionalThenNeverIndex(): void {
+  const t = {};
+  const f: { a?: number } = t;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  // @skjs-expect-error-line2 But this object has already been used here
+  const g: { [k: string]: never } = t;
+}
+
+// `b` views `t` at a never index; a subsequent readonly index view is sound
+// (`never <: number`), whereas a mutable index view must be rejected.
+function testAliasNeverIndexThenReadonlyIndex(): void {
+  const t = {};
+  const b: { [k: string]: never } = t;
+  const c: { readonly [k: string]: number } = t;
+}
+
+function testAliasNeverIndexThenMutableIndex(): void {
+  const t = {};
+  const b: { [k: string]: never } = t;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  // @skjs-expect-error-line2 But this object has already been used here
+  const d: { [k: string]: number } = t;
+}
+
+// Named-named same-key conflicting mutable optionals: `f` writes `number`,
+// `g` reads `string | undefined` — unsound.
+function testAliasSameKeyConflictingOptionals(): void {
+  const t = {};
+  const f: { a?: number } = t;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  // @skjs-expect-error-line2 But this object has already been used here
+  const g: { a?: string } = t;
+}
+
+// Named-named readonly optional followed by mutable optional on the same key:
+// upgrading readonly to mutable on a previously-established readonly contract
+// lets `g.a = 1` violate a narrower readonly view (or a readonly-only view).
+function testAliasReadonlyOptionalThenMutableOptionalSameKey(): void {
+  const t = {};
+  const f: { readonly a?: number } = t;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  // @skjs-expect-error-line2 But this object has already been used here
+  const g: { a?: number } = t;
+}
+
+// Named-named compatible same-key optional views: identical repeat, mutable to
+// readonly, and covariant readonly widening are sound and stay accepted.
+function testAliasCompatibleSameKeyOptionals(): void {
+  const t = {};
+  const f: { a?: number } = t;
+  const g: { a?: number } = t;
+  const h: { readonly a?: number | string } = t;
+}
+
+// Accumulated disjoint named views: `f` claims `a`, `g` claims `b`, then a
+// third view conflicting on `b` (not just the first view `a`) must be caught,
+// while a compatible view of both `a` and `b` stays accepted.
+function testAliasAccumulatedDisjointOptionals(): void {
+  const t = {};
+  const f: { a?: number } = t;
+  const g: { b?: string } = t;
+  const ok: { a?: number; b?: string } = t;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  // @skjs-expect-error-line2 But this object has already been used here
+  const bad: { b?: number } = t;
+}
+
+// Symbol-key analogs: never symbol index then mutable symbol optional, and
+// named-named same-symbol widening.
+function testAliasNeverSymbolIndexThenMutableSymbolOptional(): void {
+  const t = {};
+  const b: { [s: symbol]: never } = t;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  // @skjs-expect-error-line2 But this object has already been used here
+  const c: { [sk]?: number } = t;
+}
+
+function testAliasSameSymbolWidening(): void {
+  const t = {};
+  const f: { [sk]?: number } = t;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  // @skjs-expect-error-line2 But this object has already been used here
+  const g: { [sk]?: number | string } = t;
+}
+
+// Nullable-union index view: `a` views `t` through `{ [k: string]: number } | null`,
+// then `b` widens the index inside a union to `{ [k: string]: number | string } | null`.
+// Narrowing `b !== null` and writing a string corrupts `a["x"]`.
+function testAliasUnionIndexWidening(): void {
+  const t = {};
+  const a: { [k: string]: number } | null = t;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  // @skjs-expect-error-line2 But this object has already been used here
+  const b: { [k: string]: number | string } | null = t;
 }
 
 // ============================================================================
@@ -460,14 +611,13 @@ function testLoopViewAfterPriorSameView(): void {
 //     escaping into `t`'s outer-scope synthetic index).
 //   - Any conflicting second index view inside or after the loop is already rejected
 //     by the non-loop arm (`prevView <: annot` fails).
-//   - Any pre-view read of `t` inside or before the loop marks `t` as `LOUsed(_, None())`,
+//   - Any pre-view read of `t` inside or before the loop marks `t` as `LOUsed(_, [])`,
 //     so the non-loop arm already rejects `f`; any post-view read of `t.x` sees `t.x`'s
 //     TVar already widened by `t <: A`; adding a new field inside a loop is already
 //     rejected by `SKJSCode(2069)`.
 //   - An index view followed by a conflicting named-optional view (e.g. `{ a?: number }`)
-//     is a straight-line gap tracked under #678 (`testAliasNeverIndexThenMutableOptional`),
-//     not a loop-specific hole; likewise a generic closure capturing `t` crosses a
-//     function boundary rather than a loop.
+//     is already rejected by the per-key second-view gate (`testAliasNeverIndexThenMutableOptional`);
+//     likewise a generic closure capturing `t` crosses a function boundary rather than a loop.
 //
 // Keeping the through-loop arm mirrors the general local-object loop rule (no
 // field growth of an outside-declared local inside a loop, `SKJSCode(2069)`):
