@@ -1,6 +1,6 @@
-// Conformance mode (`"conformance": true`): `var` in a function body is
-// accepted and checked like `let` (block-scoped, mutable; hoisting is not
-// modeled, SkipLabs/skjs#841).
+// Conformance mode (`"conformance": true`, via its `allowVar` sub-option):
+// `var` in a function body is accepted with sound function-scoped hoisting
+// semantics (SkipLabs/skjs#841).
 
 function f(): void {
   var x = 1;

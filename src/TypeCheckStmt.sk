@@ -109,27 +109,28 @@ extension class TypeChecker {
 
     | Bind(bkind, bindings) ->
       if (bkind is BKVar() && !this.allowVar) {
-        // `var` stays an error rather than a warning: unlike `let`/`const` it is
-        // function-scoped and hoisted, which SKJS's block-scoped narrow-on-write
-        // typing does not yet model. Supporting it soundly is tracked in
-        // SkipLabs/skjs#841. When `allowVar` (or umbrella `conformance`) is
-        // enabled, it is accepted and checked like `let` (block-scoped,
-        // mutable) so TypeScript files can be checked verbatim.
+        // Default mode enforces `no-var`; enable `allowVar` (or umbrella
+        // `conformance`) to allow function-scoped, hoisted `var` declarations
+        // (SkipLabs/skjs#841). Checking continues below with real `var`
+        // semantics so diagnostics stay accurate.
         tcenv.error(
           Array[(st.pos, "Unexpected 'var'; use 'let' or 'const' instead")],
           ESLintCode("no-var"),
         )
       };
 
-      // Every name in the declaration shadows outer names before any
-      // initializer runs. Initialize the reserved bindings in source order.
-      for (binding in bindings) {
-        this.reserveBindingNames(
-          tcenv,
-          binding.pat,
-          TType::top(binding.pat.pos),
-          !(bkind is BKConst()),
-        )
+      // Lexical declarations (`let`/`const`) shadow outer names before any
+      // initializer runs. `var` declarations are hoisted to the enclosing
+      // function body scope instead.
+      if (!(bkind is BKVar())) {
+        for (binding in bindings) {
+          this.reserveBindingNames(
+            tcenv,
+            binding.pat,
+            TType::top(binding.pat.pos),
+            !(bkind is BKConst()),
+          )
+        }
       };
       for (binding in bindings) {
         (ty, isInitialized) = this.bindType(
@@ -176,6 +177,7 @@ extension class TypeChecker {
           false,
           binding.value.map(e -> this.stableAliasExprType(tcenv, e, ty)),
           isLiteralConst,
+          binding.value.isSome(),
         );
         if (binding.type.isNone()) {
           (binding.pat.value, binding.value) match {
@@ -331,20 +333,25 @@ extension class TypeChecker {
       initScope = tcenv.mcreateSubScope{isLoop => false};
       tcenv.!scope = initScope;
 
-      // The loop's lexical bindings shadow outer names even while its
-      // iterable is evaluated. Binding each iteration then initializes them.
-      initStmt.value match {
-      | Bind(bindingKind, bindings) ->
-        for (binding in bindings) {
-          this.reserveBindingNames(
-            tcenv,
-            binding.pat,
-            TType::top(binding.pat.pos),
-            !(bindingKind is BKConst()),
-          )
+      isVarLoopInit = initStmt.value is Bind(BKVar(), _);
+      // Lexical loop bindings (`let`/`const`) shadow outer names even while
+      // the iterable is evaluated. `var` bindings are hoisted to the function
+      // scope and written per iteration inside `loopScope` so a 0-iteration
+      // loop does not mark an unassigned `var` as definitely initialized.
+      if (!isVarLoopInit) {
+        initStmt.value match {
+        | Bind(bindingKind, bindings) ->
+          for (binding in bindings) {
+            this.reserveBindingNames(
+              tcenv,
+              binding.pat,
+              TType::top(binding.pat.pos),
+              !(bindingKind is BKConst()),
+            )
+          }
+        | _ ->
+          void // Invalid loop targets are diagnosed by bindLoopVar.
         }
-      | _ ->
-        void // Invalid loop targets are diagnosed by bindLoopVar.
       };
 
       iterableType = this.expr(tcenv, iterable, true);
@@ -356,7 +363,9 @@ extension class TypeChecker {
         this.getValueType(tcenv, iterable.pos, iterableType, "for-of loop")
       };
 
-      this.bindLoopVar(tcenv, initStmt, ty);
+      if (!isVarLoopInit) {
+        this.bindLoopVar(tcenv, initStmt, ty)
+      };
 
       // The variable position must be a plain target, so that binding it per
       // iteration cannot itself divert control. Reported here, once — the
@@ -381,6 +390,9 @@ extension class TypeChecker {
       // edges into its exit. With no condition or increment to run on the way
       // out, break and continue edges join at the same point.
       writes = mutable CaptureWrites{};
+      if (isVarLoopInit) {
+        writes.stmt(initStmt)
+      };
       writes.stmts(block);
       tcenv.beginLoopWrites(
         loopScope.widenLoopBindings(
@@ -405,6 +417,9 @@ extension class TypeChecker {
         writes.firstEffectPos().each(effectPos ->
           tcenv.markForInImpure(effectPos)
         )
+      };
+      if (isVarLoopInit) {
+        this.bindLoopVar(tcenv, initStmt, ty)
       };
       // Compute for-in context for safe `v[k]!` detection, checking whether
       // the loop body can rebind or replace the iterable across iterations
@@ -443,7 +458,7 @@ extension class TypeChecker {
               };
               (
                 keyVar.value,
-                initScope.bindingPos(keyVar),
+                loopScope.bindingPos(keyVar),
                 iterableKey,
                 scopeCopy.bindingPos(rootName),
                 initialImpure,
@@ -586,20 +601,25 @@ extension class TypeChecker {
       // any prefix, so the catch and finally entries below union the log in
       // (SkipLabs/skjs#963). Each block gets its own log; what escapes to any
       // enclosing try is decided at the end, gated on who can actually throw.
+      tryScope = tcenv.mcreateSubScope{isLoop => false};
       (tryTerm, tryLog) = tcenv.withTryWriteLog(() -> {
-        tryScope = tcenv.mcreateSubScope{isLoop => false};
         tcenv.!scope = tryScope;
         term = this.blockStatements(tcenv, tryBlock);
         tcenv.!scope = scopeCopy;
-        tcenv.popScope(this, tryScope);
         term
       });
 
-      (afterCatchTerm, catchLogOpt) = catchClause match {
+      (
+        afterCatchTerm,
+        catchScopeOpt,
+        catchTermMayFallthrough,
+        catchLogOpt,
+      ) = catchClause match {
       | Some(CatchClause(param, type, catchBlock)) ->
         catchScope = tcenv.mcreateSubScope{isLoop => false};
         // Entered only when the try threw — after any prefix of it, so with
         // any value the try wrote.
+        catchScope.uniteEscapingRefs(tcenv.subst, this, tryScope);
         catchScope.uniteTryWrites(tcenv.subst, this, tryLog);
         (catchTerm, catchLog) = tcenv.withTryWriteLog(() -> {
           tcenv.!scope = catchScope;
@@ -627,9 +647,7 @@ extension class TypeChecker {
           tcenv.!scope = scopeCopy;
           term
         });
-        if (catchTerm.mayFallthrough) {
-          tcenv.popScope(this, catchScope)
-        } else {
+        if (!catchTerm.mayFallthrough) {
           // The catch never completes normally, so its state is not part of
           // the flow after the construct — merging it would put states there
           // that only exceptions ever saw. It still leaves along its own
@@ -640,8 +658,13 @@ extension class TypeChecker {
         };
         // TODO: warning if tryTerm.mayThrow is false
         // Remove mayThrow from try and combine with catch
-        (tryTerm.noThrow() / catchTerm, Some(catchLog))
-      | None() -> (tryTerm, None())
+        (
+          tryTerm.noThrow() / catchTerm,
+          Some(catchScope),
+          catchTerm.mayFallthrough,
+          Some(catchLog),
+        )
+      | None() -> (tryTerm, None(), false, None())
       };
       if (finallyHasEffects) {
         tcenv.setPendingFinallyEffectDepth(
@@ -649,30 +672,71 @@ extension class TypeChecker {
         )
       };
 
-      (finalTerm, finallyLogOpt, finallyMayThrow) = finallyBlock match {
+      (
+        finalTerm,
+        finallyScopeOpt,
+        finallyMayFallthrough,
+        finallyLogOpt,
+        finallyMayThrow,
+      ) = finallyBlock match {
       | Some(finallyStmts) ->
-        finallyScope = tcenv.mcreateSubScope{isLoop => false};
-        // The finally runs however the try (or catch) ended — normally, or
-        // thrown out of after any prefix — so it unions both blocks' writes.
-        finallyScope.uniteTryWrites(tcenv.subst, this, tryLog);
+        // `finally` runs however `try` (or `catch`) ended — normally, or
+        // thrown out of after any prefix — so it starts from a separate
+        // entry scope seeded with the pre-try state unioned with try/catch
+        // writes, without committing normal-exit narrowings/initializations
+        // from `try` into `finally`.
+        finallyEntryScope = tcenv.mcreateSubScope{isLoop => false};
+        finallyEntryScope.uniteEscapingRefs(tcenv.subst, this, tryScope);
+        if (catchTermMayFallthrough) {
+          catchScopeOpt.each(catchScope ->
+            finallyEntryScope.uniteEscapingRefs(tcenv.subst, this, catchScope)
+          )
+        };
+        finallyEntryScope.uniteTryWrites(tcenv.subst, this, tryLog);
         catchLogOpt.each(catchLog ->
-          finallyScope.uniteTryWrites(tcenv.subst, this, catchLog)
+          finallyEntryScope.uniteTryWrites(tcenv.subst, this, catchLog)
         );
+        tcenv.!scope = finallyEntryScope;
+        finallyScope = tcenv.mcreateSubScope{isLoop => false};
         (finallyTerm, finallyLog) = tcenv.withTryWriteLog(() -> {
           tcenv.!scope = finallyScope;
           term = this.blockStatements(tcenv, finallyStmts);
-          tcenv.!scope = scopeCopy;
-          tcenv.popScope(this, finallyScope);
+          tcenv.!scope = finallyEntryScope;
           tcenv.foldFinallyIntoJumpEdges(this, edgeMarks, finallyScope);
+          tcenv.!scope = scopeCopy;
           term
         });
         // TODO: warning if afterCatchTerm always loops or terminates normally
         (
           afterCatchTerm.finally(finallyTerm),
+          Some(finallyScope),
+          finallyTerm.mayFallthrough,
           Some(finallyLog),
           finallyTerm.mayThrow,
         )
-      | None() -> (afterCatchTerm, None(), false)
+      | None() -> (afterCatchTerm, None(), false, None(), false)
+      };
+      // Commit normal fallthrough of `try`/`catch` onto `scopeCopy` now that
+      // `finally` has been checked against the pre-try + try-write union.
+      catchScopeOpt match {
+      | Some(catchScope) ->
+        (tryTerm.mayFallthrough, catchTermMayFallthrough) match {
+        | (true, true) -> tcenv.mergeScope(this, tryScope, catchScope)
+        | (true, false) -> tcenv.popScopeReplace(tryScope)
+        | (false, true) -> tcenv.popScopeReplace(catchScope)
+        | (false, false) -> void
+        }
+      | None() ->
+        if (tryTerm.mayFallthrough) {
+          tcenv.popScopeReplace(tryScope)
+        }
+      };
+      // Apply any writes/initializations made by a falling-through `finally`
+      // body on top of the normal `try`/`catch` exit state.
+      if (finallyMayFallthrough) {
+        finallyScopeOpt.each(finallyScope ->
+          scopeCopy.applyFinallyFallthrough(finallyScope)
+        )
       };
       // What escapes to an enclosing try is what an exception can leave THIS
       // construct carrying, beyond the end states the ordinary merges already

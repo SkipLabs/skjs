@@ -10,7 +10,6 @@ export function hoistedFromIf(cond: boolean): number {
   } else {
     var x = 2;
   }
-  // @skjs-expect-error Cannot find name
   return x;
 }
 
@@ -18,13 +17,11 @@ export function hoistedFromBlock(): number {
   {
     var x = 1;
   }
-  // @skjs-expect-error Cannot find name
   return x;
 }
 
 export function hoistedFromFor(): number {
   for (var i = 0; i < 3; i++) {}
-  // @skjs-expect-error Cannot find name
   return i;
 }
 
@@ -34,11 +31,9 @@ export function hoistedFromSwitch(k: 1 | 2): number {
       var y = 10;
       break;
     case 2:
-      // @skjs-expect-error Cannot redeclare block-scoped variable 'y'
       var y = 20;
       break;
   }
-  // @skjs-expect-error Cannot find name
   return y;
 }
 
@@ -48,7 +43,6 @@ export function hoistedFromTryCatch(): number {
   } catch {
     var x = 2;
   }
-  // @skjs-expect-error Cannot find name
   return x;
 }
 
@@ -58,7 +52,6 @@ export function hoistedFromTryFinally(): number {
   } finally {
     var y = 2;
   }
-  // @skjs-expect-error Cannot find name
   return x + y;
 }
 
@@ -90,14 +83,13 @@ export function readBeforeInitInferredError(): number {
 }
 
 export function readBeforeInitUndefinedAllowed(): number | undefined {
-  // @skjs-expect-error Variable 'x' is used before being assigned
   const a = x;
   var x: number | undefined = 1;
   return a;
 }
 
 export function readBeforeInitUndefinedNotNumber(): number {
-  // @skjs-expect-error Variable 'x' is used before being assigned
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const a: number = x;
   var x: number | undefined = 1;
   return a;
@@ -107,7 +99,7 @@ export function conditionalHoistUnassignedError(cond: boolean): number {
   if (cond) {
     var x = 1;
   }
-  // @skjs-expect-error Cannot find name
+  // @skjs-expect-error Variable 'x' is used before being assigned
   return x;
 }
 
@@ -117,7 +109,6 @@ export function conditionalHoistUndefinedAllowed(
   if (cond) {
     var x: number | undefined = 1;
   }
-  // @skjs-expect-error Cannot find name
   return x;
 }
 
@@ -128,14 +119,13 @@ export function selfReferencingInitError(): number {
 }
 
 export function writeBeforeDeclThenRead(): number {
-  // @skjs-expect-error Variable 'x' is used before being assigned
   x = 1;
   var x: number;
   return x;
 }
 
 export function writeWrongTypeBeforeDecl(): void {
-  // @skjs-expect-error Variable 'x' is used before being assigned
+  // @skjs-expect-error Type is not assignable to the variable's type
   x = "bad";
   var x: number = 1;
 }
@@ -153,7 +143,6 @@ export function closureCapturesUninitVar(): number {
 }
 
 export function closureCapturesUninitUndefinedVar(): number | undefined {
-  // @skjs-expect-error Variable 'x' is used before being assigned
   const get = (): number | undefined => x;
   var x: number | undefined = 1;
   return get();
@@ -169,21 +158,18 @@ export function closureCapturesInitializedVar(): number {
 
 export function redeclareSameAnnotatedType(): number {
   var x: number = 1;
-  // @skjs-expect-error Cannot redeclare block-scoped variable 'x'
   var x: number = 2;
   return x;
 }
 
 export function redeclareSameInferredType(): number {
   var x = 1;
-  // @skjs-expect-error Cannot redeclare block-scoped variable 'x'
   var x = 2;
   return x;
 }
 
 export function redeclareInferredThenAnnotated(): number {
   var x = 1;
-  // @skjs-expect-error Cannot redeclare block-scoped variable 'x'
   var x: number = 2;
   return x;
 }
@@ -210,13 +196,13 @@ export function redeclareNoInitKeepsNarrowedFlow(cond: boolean): number {
 
 export function redeclareMismatchedAnnotatedType(): void {
   var x: number = 1;
-  // @skjs-expect-error Cannot redeclare block-scoped variable 'x'
+  // @skjs-expect-error Subsequent variable declarations must have the same type. Variable 'x' must be of type 'number', but here has type 'string'
   var x: string = "a";
 }
 
 export function redeclareMismatchedInferredType(): void {
   var x = 1;
-  // @skjs-expect-error Cannot redeclare block-scoped variable 'x'
+  // @skjs-expect-error Subsequent variable declarations must have the same type. Variable 'x' must be of type 'number', but here has type 'string'
   var x = "a";
 }
 
@@ -224,6 +210,7 @@ export function redeclareMismatchedAcrossBranches(cond: boolean): void {
   if (cond) {
     var x = 1;
   } else {
+    // @skjs-expect-error Subsequent variable declarations must have the same type. Variable 'x' must be of type 'number', but here has type 'string'
     var x = "a";
   }
 }
@@ -234,37 +221,34 @@ export function hoistedVarPostMergeWriteChecked(cond: boolean): void {
   } else {
     var x = 2;
   }
-  // @skjs-expect-error Cannot find name 'x'
+  // @skjs-expect-error Type is not assignable to the variable's type
   x = "bad";
 }
 
 export function redeclareUnionThenNarrow(): void {
   var x: number | string = 1;
-  // @skjs-expect-error Cannot redeclare block-scoped variable 'x'
+  // @skjs-expect-error Subsequent variable declarations must have the same type. Variable 'x' must be of type 'number | string', but here has type 'number'
   var x: number = 2;
 }
 
 export function redeclareNarrowThenUnion(): void {
   var x: number = 1;
-  // @skjs-expect-error Cannot redeclare block-scoped variable 'x'
+  // @skjs-expect-error Subsequent variable declarations must have the same type. Variable 'x' must be of type 'number', but here has type 'number | string'
   var x: number | string = 2;
 }
 
 export function redeclareParamSameType(p: number): number {
-  // @skjs-expect-error Cannot redeclare block-scoped variable 'p'
   var p: number = 2;
   return p;
 }
 
 export function redeclareParamNoInit(p: number): number {
-  // @skjs-expect-error Cannot redeclare block-scoped variable 'p'
   var p: number;
-  // @skjs-expect-error Variable 'p' is used before being assigned
   return p;
 }
 
 export function redeclareParamMismatchedType(p: number): void {
-  // @skjs-expect-error Cannot redeclare block-scoped variable 'p'
+  // @skjs-expect-error Subsequent variable declarations must have the same type. Variable 'p' must be of type 'number', but here has type 'string'
   var p: string = "a";
 }
 
@@ -287,7 +271,6 @@ export function hoistedVarShadowedBySiblingConst(): number {
     const x = "hello";
     const s: string = x;
   }
-  // @skjs-expect-error Cannot find name
   return x;
 }
 
@@ -298,14 +281,15 @@ export function letThenVarSameScopeError(): void {
 }
 
 export function varThenLetSameScopeError(): void {
-  var x = 1;
   // @skjs-expect-error Cannot redeclare block-scoped variable 'x'
+  var x = 1;
   let x = 2;
 }
 
 export function outerLetInnerVarError(): void {
   let x = 1;
   {
+    // @skjs-expect-error Cannot redeclare block-scoped variable 'x'
     var x = 2;
   }
 }
@@ -314,6 +298,7 @@ export function enclosingBlockConstInnerVarError(): void {
   {
     const x = "a";
     {
+      // @skjs-expect-error Cannot redeclare block-scoped variable 'x'
       var x = 1;
     }
   }
@@ -355,7 +340,7 @@ export function forOfVarUnassignedAfterLoop(xs: number[]): number {
   for (var x of xs) {
     const n: number = x;
   }
-  // @skjs-expect-error Cannot find name
+  // @skjs-expect-error Variable 'x' is used before being assigned
   return x;
 }
 
@@ -369,6 +354,7 @@ export function forOfVarInitializedBeforeLoop(xs: number[]): number {
 
 export function forOfVarTypeMismatch(xs: number[]): void {
   var x: string = "";
+  // @skjs-expect-error Subsequent variable declarations must have the same type. Variable 'x' must be of type 'string', but here has type 'number'
   for (var x of xs) {
     const _ = x;
   }
@@ -378,7 +364,7 @@ export function forInVarUnassignedAfterLoop(o: { a: number }): string {
   for (var k in o) {
     const s: string = k;
   }
-  // @skjs-expect-error Cannot find name
+  // @skjs-expect-error Variable 'k' is used before being assigned
   return k;
 }
 
@@ -401,7 +387,6 @@ export function destructuringVarHoisted(
   } else {
     var { a, b } = { a: 0, b: "" };
   }
-  // @skjs-expect-error Cannot find name
   return a;
 }
 
@@ -412,7 +397,7 @@ export function destructuringVarUnassignedError(
   if (cond) {
     var { a, b } = p;
   }
-  // @skjs-expect-error Cannot find name
+  // @skjs-expect-error Variable 'a' is used before being assigned
   return a;
 }
 
@@ -422,12 +407,11 @@ export function destructuringVarArrayHoisted(cond: boolean): number {
   } else {
     var [a, b]: [number, string] = [2, "y"];
   }
-  // @skjs-expect-error Cannot find name
   return a;
 }
 
 export function destructuringVarRedeclareMismatch(): void {
   var a: number = 1;
-  // @skjs-expect-error Cannot redeclare block-scoped variable 'a'
+  // @skjs-expect-error Subsequent variable declarations must have the same type. Variable 'a' must be of type 'number', but here has type 'string'
   var { a } = { a: "bad" };
 }

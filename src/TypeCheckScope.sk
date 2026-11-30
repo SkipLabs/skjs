@@ -228,6 +228,11 @@ mutable class Scope{
   up: ?readonly Scope = None(),
   private mutable locals: SortedMap<String, Name> = SortedMap[],
   private mutable refs: SortedMap<String, LocalRef> = SortedMap[],
+  // Names declared with `var` in this scope (hoisted to the function body's
+  // top-level scope). Distinguished from lexical `let`/`const` bindings so
+  // `var` redeclarations are checked for type agreement (TS2403) while
+  // lexical collisions report TS2451/TS2481.
+  private mutable varLocals: SortedSet<String> = SortedSet[],
   private mutable hasCaptureSummary: Bool = false,
   private mutable captureWrites: ?SortedSet<String> = None(),
   private mutable capturedNames: ?SortedSet<String> = None(),
@@ -454,6 +459,80 @@ mutable class Scope{
       None(),
       isLiteralConst,
     )
+  }
+
+  // Whether `name` is already bound in this scope or in an enclosing
+  // parameter scope (used when hoisting `var` declarations into the function
+  // body's top-level scope).
+  readonly fun hasOwnOrParamBinding(name: String): Bool {
+    if (this.locals.containsKey(name)) {
+      true
+    } else {
+      this.up match {
+      | Some(up) if (up.isParamScope) -> up.locals.containsKey(name)
+      | _ -> false
+      }
+    }
+  }
+
+  // Hoist a `var` binding into the function body's top-level scope.
+  // Never overwrites an existing parameter or previously hoisted `var`.
+  mutable fun bindHoistedVar(
+    name: Name,
+    ty: TType,
+    hasDeclaredContract: Bool,
+    isInitialized: Bool,
+  ): void {
+    this.!locals[name.value] = name;
+    this.!varLocals = this.varLocals.set(name.value);
+    this.!refs[name.value] = LocalRef(
+      ty,
+      ty,
+      hasDeclaredContract,
+      isInitialized,
+      true,
+    )
+  }
+
+  // Look up the enclosing lexical (`let`/`const`/catch-param) binding that
+  // would collide with a `var` declaration at `this` scope, walking up until
+  // the function's top-level body scope (whose `up` is `isParamScope` or
+  // `None()`). A `var` local or function parameter does not collide.
+  readonly fun findCollidingLexical(name: String): ?Name {
+    if (this.locals.containsKey(name) && !this.varLocals.contains(name)) {
+      return this.locals.maybeGet(name)
+    };
+    this.up match {
+    | None() -> None()
+    | Some(up) if (up.isParamScope) -> None()
+    | Some(up) -> up.findCollidingLexical(name)
+    }
+  }
+
+  // Look up the declaration name and current ref of a hoisted `var` (or
+  // matching parameter) in the enclosing function scope, skipping any
+  // intermediate lexical shadowing blocks (already rejected by
+  // `findCollidingLexical` when called at a `var` declaration site).
+  readonly fun lookupDeclaredRef(name: String): ?(Name, LocalRef) {
+    (this.maybeGetLocalValue(name), this.maybeGetRef(name)) match {
+    | (Some(decl), Some((_, ref))) -> Some((decl, ref))
+    | _ -> None()
+    }
+  }
+
+  // Establish the concrete declared contract on a hoisted `var` whose type
+  // was initially an open inference variable (e.g. `var x = 1;`). Updates the
+  // ref in the current scope so subsequent writes and redeclarations check
+  // against the established contract, and preserves `isInitialized`.
+  mutable fun refineVarContract(
+    name: Name,
+    declaredType: TType,
+    hasDeclaredContract: Bool,
+  ): void {
+    this.maybeGetRef(name.value).each(pair -> {
+      ref = pair.i1;
+      this.!refs[name.value] = ref with {declaredType, hasDeclaredContract}
+    })
   }
 
   // Only for names already reserved in this scope. Initialization
@@ -1631,6 +1710,57 @@ mutable class Scope{
     };
     for (nameRef in scope.escapingRefs()) {
       this.!refs[nameRef.name] = nameRef.ref;
+    }
+  }
+
+  // Union each escaping binding from `other` into `this` without raising
+  // `isInitialized` (same merge law as `popMerge`, used to seed `catch` and
+  // `finally` entry scopes from sibling `try`/`catch` scopes).
+  mutable fun uniteEscapingRefs(
+    subst: mutable Subst,
+    tenv: TEnv,
+    other: readonly Scope,
+  ): void {
+    for (nameRef in other.escapingRefs()) {
+      this.maybeGetRef(nameRef.name) match {
+      | Some((_, cur)) ->
+        this.!refs[nameRef.name] = LocalRef(
+          TType::union(subst, tenv, cur.type, nameRef.ref.type),
+          tenv.preserveCopyProvenance(
+            subst,
+            nameRef.ref.declaredType,
+            cur.declaredType,
+          ),
+          cur.hasDeclaredContract,
+          cur.isInitialized,
+          cur.isMutable,
+          cur.hasFieldRefinement || nameRef.ref.hasFieldRefinement,
+          static::mergeInvalidation(nameRef.ref.invalidation, cur.invalidation),
+          cur.isLiteralConst,
+          cur.provenTruthy && nameRef.ref.provenTruthy,
+          static::intersectExcludedTypes(
+            cur.excludedTypes,
+            nameRef.ref.excludedTypes,
+          ),
+        )
+      | None() -> void
+      }
+    }
+  }
+
+  // Apply the escaping bindings of a falling-through `finally` body onto the
+  // enclosing post-`try`/`catch` normal-exit scope. Initialization is
+  // monotonic: a binding already initialized on normal exit from `try`/`catch`
+  // remains initialized after `finally` runs.
+  mutable fun applyFinallyFallthrough(finallyScope: readonly Scope): void {
+    for (nameRef in finallyScope.escapingRefs()) {
+      this.maybeGetRef(nameRef.name) match {
+      | Some((_, cur)) ->
+        this.!refs[nameRef.name] = nameRef.ref with {
+          isInitialized => cur.isInitialized || nameRef.ref.isInitialized,
+        }
+      | None() -> void
+      }
     }
   }
 }
