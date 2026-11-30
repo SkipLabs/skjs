@@ -270,6 +270,17 @@ class CustomHasInstance {
 
 function badCustomHasInstance(x: unknown): x is CustomHasInstance {
   // @skjs-expect-error Cannot prove 'x' is 'CustomHasInstance' when returning 'true': 'x' has type 'unknown'
+  // @skjs-expect-error-line2 The type predicate is declared here
+  // @skjs-expect-error-line3 'CustomHasInstance' has a custom '[Symbol.hasInstance]', so 'instanceof' does not narrow 'x'
+  return x instanceof CustomHasInstance;
+}
+
+function badCustomHasInstanceFalse(
+  x: CustomHasInstance,
+): x is CustomHasInstance {
+  // @skjs-expect-error Cannot prove 'x' is not 'CustomHasInstance' when returning 'false': a value of type 'CustomHasInstance' may still reach this return
+  // @skjs-expect-error-line2 The type predicate is declared here
+  // @skjs-expect-error-line3 'CustomHasInstance' has a custom '[Symbol.hasInstance]', so 'instanceof' does not narrow 'x'
   return x instanceof CustomHasInstance;
 }
 
@@ -285,7 +296,8 @@ function badUnconstrainedDefined<T>(x: T | null | undefined): x is T {
 
 // 4a. Reassigning the predicate parameter does not change the caller's variable
 function badReassignParam(x: unknown): x is string {
-  // @skjs-expect-error Cannot assign to 'x' because it is a constant
+  // @skjs-expect-error Cannot reassign type predicate parameter 'x'
+  // @skjs-expect-error-line2 The type predicate is declared here
   x = "ok";
   return typeof x === "string";
 }
@@ -330,6 +342,8 @@ class BadCallInvalidatesBox {
     if (this.value !== null) {
       sideEffect();
       // @skjs-expect-error Cannot prove 'this' is 'ReadyBox' when returning 'true': 'this' has type 'this extends BadCallInvalidatesBox'
+      // @skjs-expect-error-line2 The type predicate is declared here
+      // @skjs-expect-error-line3 This call may have changed a property of 'this'
       return true;
     }
     return false;

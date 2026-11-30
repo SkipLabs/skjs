@@ -2125,7 +2125,7 @@ extension class TypeChecker {
                 objType2,
               )}`,
             ),
-          ],
+          ].concat(receiverNotes),
           TSCode(2339),
         )
       }
