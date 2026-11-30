@@ -18,15 +18,43 @@ base class TypeComputationPurpose {
 
 // Immutable output of mapped-key classification. A negative/abstract decision
 // is data too: subsequent field construction relies on the entire decision.
+// String and number literals are kept separate so binding `P` per key preserves
+// `P = "0"` vs `P = 0`.
 value class MappedKeyShape(
   valid: Bool,
   isAbstract: Bool,
   hasString: Bool,
   hasNumber: Bool,
   hasSymbol: Bool,
-  namedLiterals: Array<String>,
+  stringLiterals: Array<String>,
+  numberLiterals: Array<String>,
   symbolLiterals: Array<String>,
 )
+
+// Source `readonly` / `?` flags for a single member of a homomorphic mapped
+// type target. For union targets, a key is `readonly` if any branch marks it
+// `readonly` and optional if any branch marks it optional.
+value class HomomorphicMemberModifiers(isReadonly: Bool, isOptional: Bool)
+
+// Collected source modifiers for a homomorphic mapped type target `T`
+// (`{ [P in keyof T]: ... }` or `{ [P in K]: ... }` with `K extends keyof T`).
+class HomomorphicSourceModifiers(
+  named: SortedMap<String, HomomorphicMemberModifiers>,
+  symbols: SortedMap<String, HomomorphicMemberModifiers>,
+  stringIndexReadonly: Bool,
+  numberIndexReadonly: Bool,
+  symbolIndexReadonly: Bool,
+) {
+  fun namedModifiers(name: String): HomomorphicMemberModifiers {
+    this.named.maybeGet(name).default(HomomorphicMemberModifiers(false, false))
+  }
+
+  fun symbolModifiers(uniqueId: String): HomomorphicMemberModifiers {
+    this.symbols.maybeGet(uniqueId).default(
+      HomomorphicMemberModifiers(false, false),
+    )
+  }
+}
 
 // Single tuple or array branch of a homomorphic mapped type target.
 base class HomomorphicSeqBranch {
