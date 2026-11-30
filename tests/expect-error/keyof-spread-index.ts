@@ -1,19 +1,21 @@
-// Pinning test for internal open-spread excess indexes leaking into keyof (#1237).
+// Regression test: internal open-spread excess indexes must not leak into keyof (#1237).
 
-function pinOpenSpreadIndexKeyof(): void {
+function testOpenSpreadIndexKeyof(): void {
   const base: { a: number } = { a: 1 };
   const copy = { ...base, b: "hi" };
   const okA: keyof typeof copy = "a";
   const okB: keyof typeof copy = "b";
 
-  // BUG (#1237): open object spreads add internal `SKJS_ObjectSpread: unknown`
-  // excess indexes which leak `string | number | symbol` into `keyof typeof copy`.
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const bogusStr: keyof typeof copy = "nonexistent";
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const bogusNum: keyof typeof copy = 99;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const emptyRecord: Record<keyof typeof copy, number> = {};
+  const validRecord: Record<keyof typeof copy, number> = { a: 1, b: 2 };
 }
 
-function pinSpreadWithRealUserIndex(): void {
+function testSpreadWithRealUserIndex(): void {
   const base: { a: number } = { a: 1 };
   const dict: { [k: string]: number } = {};
   const merged1 = { ...dict, b: 2 };

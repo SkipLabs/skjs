@@ -2914,6 +2914,16 @@ class TField{
     this.name.value == kSyntheticIndexName
   }
 
+  // True if this field is the internal open-spread excess index created by
+  // ObjectSpreadState::mergeSpreadIndex / degrade to over-approximate unknown
+  // extra keys on a spread of an open object (see kSpreadExcessIndexName).
+  // Kept for sound property reads/subtyping, but excluded from `keyof` so an
+  // open spread's over-approximation does not explode `keyof` to
+  // `string | number | symbol`.
+  fun isSpreadExcessIndex(): Bool {
+    this.name.value == kSpreadExcessIndexName
+  }
+
   // The never index: get = set = bottom. On a residual index this states
   // that every covered (unnamed) key is provably absent — the closed-object
   // encoding used by Closed<T> and as-const literals. Since never IS bottom,
@@ -3066,6 +3076,7 @@ fun missingAnnotationPlaceholderDescription(name: String): ?String {
 //   `obj.z` on `{ x: 1 }` still reports "Unbound field" rather than resolving
 //   through the synthetic index.
 const kSyntheticIndexName: String = "__SKJS_internal_index";
+const kSpreadExcessIndexName: String = "SKJS_ObjectSpread";
 
 base class TIndexesBase protected {
   // At most one index per key kind: string, number, symbol.

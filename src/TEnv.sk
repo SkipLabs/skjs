@@ -5899,21 +5899,25 @@ base class TEnv{
             strings = SortedSet[];
             numbers = SortedSet[];
             symbols = SortedSet[];
-            // A synthetic object-literal index is a subtyping artifact (not a
-            // real index signature), and a never-valued index (get = bottom,
-            // e.g. from Closed<T>) proves its keys absent, so neither widens
-            // keyof.
+            // Synthetic object-literal indexes (subtyping artifacts), internal
+            // open-spread excess indexes (`SKJS_ObjectSpread: unknown`), and
+            // never-valued indexes (get = bottom, e.g. from Closed<T>) do not
+            // declare user-visible index keys, so none of them widens keyof.
+            isDeclaredKeyIndex = (idx: TField) ->
+              !idx.isSynthetic() &&
+                !idx.isSpreadExcessIndex() &&
+                !idx.get.isBottom();
             fields.stringIndex.each(idx ->
-              if (!idx.isSynthetic() && !idx.get.isBottom()) {
+              if (isDeclaredKeyIndex(idx)) {
                 !allStrings = true;
                 !allNumbers = true;
               }
             );
             fields.numberIndex.each(idx ->
-              if (!idx.isSynthetic() && !idx.get.isBottom()) !allNumbers = true
+              if (isDeclaredKeyIndex(idx)) !allNumbers = true
             );
             fields.symbolIndex.each(idx ->
-              if (!idx.isSynthetic() && !idx.get.isBottom()) !allSymbols = true
+              if (isDeclaredKeyIndex(idx)) !allSymbols = true
             );
             if (!allStrings || !allNumbers) {
               for (field in fields.fields) {

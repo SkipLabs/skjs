@@ -371,7 +371,9 @@ class ObjectSpreadState{
     | None() ->
       TField::create{
         pos => branchIndex.map(f -> f.pos).default(pos),
-        name => branchIndex.map(f -> f.name.value).default("SKJS_ObjectSpread"),
+        name => branchIndex
+          .map(f -> f.name.value)
+          .default(kSpreadExcessIndexName),
         isOptional => true,
         isReadonly => None(),
         type => spreadGet,
@@ -379,9 +381,17 @@ class ObjectSpreadState{
       }
     | Some(existingIdx) ->
       type = TType::union(subst, tenv, existingIdx.get, spreadGet);
+      // If an earlier open spread installed the internal spread-excess index
+      // and a later branch contributes a user-declared index, promote to the
+      // user-declared name so `keyof` still sees the declared index signature.
+      mergedName = if (existingIdx.isSpreadExcessIndex()) {
+        branchIndex.map(f -> f.name.value).default(existingIdx.name.value)
+      } else {
+        existingIdx.name.value
+      };
       TField::create{
         pos => existingIdx.pos,
-        name => existingIdx.name.value,
+        name => mergedName,
         isOptional => true,
         isReadonly => None(),
         type,
