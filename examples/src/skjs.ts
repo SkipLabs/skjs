@@ -1,5 +1,4 @@
 export function array<T>(...elts: T[]): Array<T> {
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return elts;
 }
 
