@@ -1183,6 +1183,10 @@ mutable class TypePp{
             pp.out(level, margin, "Closed<");
             pp.type(level, margin, inner);
             pp.out(level, margin, ">")
+          | TAwaited(_, inner) ->
+            pp.out(level, margin, "Awaited<");
+            pp.type(level, margin, inner);
+            pp.out(level, margin, ">")
           | tvar @ TVar _ -> pp.tvar(level, margin, tvar)
           }
         }
@@ -1207,6 +1211,10 @@ mutable class TypePp{
           | TInter(tys) -> pp.inter(level, margin, tys)
           | TClosed(_, inner) ->
             pp.out(level, margin, "Closed<");
+            pp.type(level, margin, inner);
+            pp.out(level, margin, ">")
+          | TAwaited(_, inner) ->
+            pp.out(level, margin, "Awaited<");
             pp.type(level, margin, inner);
             pp.out(level, margin, ">")
           | tvar @ TVar _ -> pp.tvar(level, margin, tvar)
@@ -1301,7 +1309,8 @@ mutable class TypePp{
             this.substValues.maybeGet(tvar.identity()).isSome()
         | TArrayLit _
         | TSInst _
-        | TClosed _ ->
+        | TClosed _
+        | TAwaited _ ->
           false
         }
       }

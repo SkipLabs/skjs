@@ -1925,7 +1925,11 @@ extension class TType {
           )
         | TClosed(_, inner) ->
           static::collectTVars(subst, tenv, inner.insts, tvarsToGrow, seen)
-        | TArrayLit _ -> void
+        // Awaited<T> is not injective (Awaited<number> == Awaited<Promise<number>>),
+        // so growing a TVar backwards through Awaited<T> would be unsound.
+        | TAwaited _
+        | TArrayLit _ ->
+          void
         }
       }
     }
@@ -2628,7 +2632,7 @@ extension class TType {
     cur = ty;
     visited = seen;
     loop {
-      if (cur.insts.any(i -> i is TClosed _)) break true;
+      if (cur.insts.any(i -> i is TClosed _ || i is TAwaited _)) break true;
       cur.getSingleInst() match {
       | Some(TSInst(name, targs)) ->
         if (!tenv.isTypeAliasDef(subst, name)) break false;

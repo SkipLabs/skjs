@@ -460,6 +460,10 @@ class VariadicTyping() {
             inner,
           ),
         )
+      | TAwaited(awaitedPos, inner) ->
+        Some(
+          readEnv.awaitedType(scratch, useSitePos.default(awaitedPos), inner),
+        )
       | TVar _ -> None()
       | arrLit @ TArrayLit _ ->
         Some(ArrayLitTyping::expand(scratch, readEnv, arrLit))

@@ -375,7 +375,8 @@ class ArrayLitTyping() {
           todo.extend(part.insts)
         };
         TType::bottom(type.pos)
-      | TClosed(_, inner) ->
+      | TClosed(_, inner)
+      | TAwaited(_, inner) ->
         todo.extend(inner.insts);
         TType::bottom(type.pos)
       | literal @ TArrayLit _ ->

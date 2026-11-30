@@ -8733,7 +8733,8 @@ extension class TypeChecker {
             out,
           )
         }
-      | TClosed(_, inner) ->
+      | TClosed(_, inner)
+      | TAwaited(_, inner) ->
         this.walkOwnedSpecializedBrands(
           tcenv,
           inner,
@@ -8858,7 +8859,8 @@ extension class TypeChecker {
         for (member in tys) {
           this.collectGenericHelperBrands(tcenv, member, argBrands, seen, out)
         }
-      | TClosed(_, inner) ->
+      | TClosed(_, inner)
+      | TAwaited(_, inner) ->
         this.collectGenericHelperBrands(tcenv, inner, argBrands, seen, out)
       | TSInst(name, targs) ->
         if (name.value.startsWith(kMissingTypeAnnotationPrefix)) {
