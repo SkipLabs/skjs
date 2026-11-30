@@ -341,6 +341,11 @@ extension class TField {
       access => x.access.combine(y.access),
       // Either conjunct can establish that the present property is copied.
       mayBeOmittedByCopy => x.mayBeOmittedByCopy && y.mayBeOmittedByCopy,
+      copyOmission => if (isOptional) {
+        x.copyOmission.combine(y.copyOmission)
+      } else {
+        CopyOmission::none
+      },
     }
   }
 }

@@ -1,7 +1,5 @@
-// Pinning tests for the diagnostic continuation note explaining why a method
-// copied through object spread or object rest becomes optional (`T | undefined`).
-// Pre-change: only the generic "is not a function" / "This has type 'undefined'"
-// / assignability lines are emitted, with no copy-omission explanation.
+// Tests for the diagnostic continuation note explaining why a method copied
+// through object spread or object rest becomes optional (`T | undefined`).
 
 interface Greeter {
   greet(): string;
@@ -39,7 +37,7 @@ class OwnReader {
 function spreadInterfaceMethodDirect(g: Greeter): string {
   // @skjs-expect-error This expression is not callable
   // @skjs-expect-error-line2 Type '(this: Greeter) => string | undefined' is not a function
-  // @skjs-expect-error-line3
+  // @skjs-expect-error-line3 Object spread copies only own enumerable properties, so 'greet' may be undefined (prototype and non-enumerable properties are not copied)
   return { ...g }.greet();
 }
 
@@ -48,7 +46,7 @@ function spreadInterfaceMethodVar(g: Greeter): string {
   const copy = { ...g };
   // @skjs-expect-error This expression is not callable
   // @skjs-expect-error-line2 Type '(this: Greeter) => string | undefined' is not a function
-  // @skjs-expect-error-line3
+  // @skjs-expect-error-line3 Object spread copies only own enumerable properties, so 'greet' may be undefined (prototype and non-enumerable properties are not copied)
   return copy.greet();
 }
 
@@ -57,7 +55,7 @@ function spreadClassPrototypeMethod(source: PrototypeReader): number {
   const copy = { ...source };
   // @skjs-expect-error This expression is not callable
   // @skjs-expect-error-line2 Type '(this: PrototypeReader) => number | undefined' is not a function
-  // @skjs-expect-error-line3
+  // @skjs-expect-error-line3 Object spread copies only own enumerable properties, so 'read' may be undefined (prototype and non-enumerable properties are not copied)
   return copy.read();
 }
 
@@ -66,7 +64,7 @@ function restClassPrototypeMethod(source: PrototypeReader): number {
   const { value, ...copy } = source;
   // @skjs-expect-error This expression is not callable
   // @skjs-expect-error-line2 Type '(this: PrototypeReader) => number | undefined' is not a function
-  // @skjs-expect-error-line3
+  // @skjs-expect-error-line3 Object rest copies only own enumerable properties, so 'read' may be undefined (prototype and non-enumerable properties are not copied)
   return copy.read();
 }
 
@@ -75,7 +73,7 @@ function spreadStaticMethod(): number {
   const copy = { ...StaticReader };
   // @skjs-expect-error This expression is not callable
   // @skjs-expect-error-line2 Type '() => number | undefined' is not a function
-  // @skjs-expect-error-line3
+  // @skjs-expect-error-line3 Object spread copies only own enumerable properties, so 'read' may be undefined (prototype and non-enumerable properties are not copied)
   return copy.read();
 }
 
@@ -84,7 +82,7 @@ function spreadBracketAccess(g: Greeter): string {
   const copy = { ...g };
   // @skjs-expect-error This expression is not callable
   // @skjs-expect-error-line2 Type '(this: Greeter) => string | undefined' is not a function
-  // @skjs-expect-error-line3
+  // @skjs-expect-error-line3 Object spread copies only own enumerable properties, so 'greet' may be undefined (prototype and non-enumerable properties are not copied)
   return copy["greet"]();
 }
 
@@ -93,7 +91,7 @@ function spreadSymbolMethod(s: SymGreeter): string {
   const copy = { ...s };
   // @skjs-expect-error This expression is not callable
   // @skjs-expect-error-line2 Type '(this: SymGreeter) => string | undefined' is not a function
-  // @skjs-expect-error-line3
+  // @skjs-expect-error-line3 Object spread copies only own enumerable properties, so this symbol property may be undefined (prototype and non-enumerable properties are not copied)
   return copy[SYM]();
 }
 
@@ -103,7 +101,7 @@ function spreadAliasedPropertyAccess(source: PrototypeReader): number {
   const copy = { ...alias };
   // @skjs-expect-error Property access is not allowed on this type
   // @skjs-expect-error-line2 This has type 'undefined'
-  // @skjs-expect-error-line3
+  // @skjs-expect-error-line3 Object spread copies only own enumerable properties, so 'read' may be undefined (prototype and non-enumerable properties are not copied)
   return copy.read.call(source);
 }
 
@@ -115,7 +113,7 @@ function spreadAssignToNonOptional(
   // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   // @skjs-expect-error-line2 Type 'undefined'
   // @skjs-expect-error-line3 is not assignable to type '(this: PrototypeReader) => number'
-  // @skjs-expect-error-line4
+  // @skjs-expect-error-line4 Object spread copies only own enumerable properties, so 'read' may be undefined (prototype and non-enumerable properties are not copied)
   const fn: (this: PrototypeReader) => number = copy.read;
   return fn;
 }
@@ -128,7 +126,7 @@ function spreadOptionalChainReceiver(
   const copy = flag ? { ...g } : undefined;
   // @skjs-expect-error This expression is not callable
   // @skjs-expect-error-line2 Type '(this: Greeter) => string | undefined' is not a function
-  // @skjs-expect-error-line3
+  // @skjs-expect-error-line3 Object spread copies only own enumerable properties, so 'greet' may be undefined (prototype and non-enumerable properties are not copied)
   return copy?.greet();
 }
 
@@ -138,7 +136,7 @@ function respreadMethod(g: Greeter): string {
   const copy2 = { ...copy1 };
   // @skjs-expect-error This expression is not callable
   // @skjs-expect-error-line2 Type '(this: Greeter) => string | undefined' is not a function
-  // @skjs-expect-error-line3
+  // @skjs-expect-error-line3 Object spread copies only own enumerable properties, so 'greet' may be undefined (prototype and non-enumerable properties are not copied)
   return copy2.greet();
 }
 

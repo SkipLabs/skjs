@@ -1,0 +1,80 @@
+// Verifies that copy-omission diagnostic notes anchor at the spread or rest
+// expression that turned the method optional (`@skjs-expect-error-lineN` checks
+// message text only, not the `PosRange` of continuation lines).
+module SKJSTests;
+
+private fun renderSingleCopyOmissionError(source: String): String {
+  virtualPath = "/virtual/copy-omission-note-test.ts";
+  fs = SKJS.OverlayFs{
+    underlying => SKJS.DiskFs(),
+    overlay => mkMem(Array[(virtualPath, source)]),
+  };
+  context = SKStore.Context::mcreate{};
+  files =
+    SKJS.Files::create(
+      context,
+      fs,
+      "/virtual",
+      Array[virtualPath],
+      Array[Path.resolve("./import-stubs")],
+    ) |> expectFilesSuccess;
+  SKJS.writeConfig(
+    context,
+    SKJS.CheckerConfig{
+      errorHandling => SKJS.EHDefault(),
+      errorDetailConfig => SKJS.ErrorDetailConfig::default(),
+    },
+  );
+  checker = SKJS.Checker::create{context, fs, files}.fromSuccess();
+  checked = checker.checkFiles(context);
+  filePath = SKJS.FPath::create(
+    SKJS.RootId::project,
+    "copy-omission-note-test.ts",
+  );
+  errors = checked.getArray(context, filePath).flatMap(f -> f.errors);
+  SKTest.expectEq(1, errors.size(), `expected 1 error, got ${errors.size()}`);
+  checker.errorToString(context, errors[0])
+}
+
+@test
+fun testSpreadCopyOmissionNoteAnchorsAtSpreadSite(): void {
+  source =
+    "interface Greeter {\n" +
+    "  greet(): string;\n" +
+    "}\n" +
+    "function f(g: Greeter): string {\n" +
+    "  const copy = { ...g };\n" +
+    "  return copy.greet();\n" +
+    "}\n";
+  rendered = renderSingleCopyOmissionError(source);
+  SKTest.expectTrue(
+    rendered.contains(
+      "line 5, character 21-22:\n" +
+        "Object spread copies only own enumerable properties, so 'greet' may be undefined (prototype and non-enumerable properties are not copied)",
+    ),
+    `unexpected diagnostic:\n${rendered}`,
+  )
+}
+
+@test
+fun testRestCopyOmissionNoteAnchorsAtRestSite(): void {
+  source =
+    "class Reader {\n" +
+    "  value: number = 1;\n" +
+    "  read(): number { return this.value; }\n" +
+    "}\n" +
+    "function f(source: Reader): number {\n" +
+    "  const { value, ...copy } = source;\n" +
+    "  return copy.read();\n" +
+    "}\n";
+  rendered = renderSingleCopyOmissionError(source);
+  SKTest.expectTrue(
+    rendered.contains(
+      "line 6, character 21-25:\n" +
+        "Object rest copies only own enumerable properties, so 'read' may be undefined (prototype and non-enumerable properties are not copied)",
+    ),
+    `unexpected diagnostic:\n${rendered}`,
+  )
+}
+
+module end;

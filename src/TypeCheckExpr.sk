@@ -329,6 +329,15 @@ class ObjectSpreadState{
           isReadonly => None(),
           type => mergedGet,
           access => FAPublic(),
+          copyOmission => if (existingField.isOptional) {
+            existingField.copyOmission.combine(
+              optSpreadField
+                .map(sf -> sf.copyOmission)
+                .default(CopyOmission::none),
+            )
+          } else {
+            CopyOmission::none
+          },
         }
       }
     };
@@ -349,6 +358,11 @@ class ObjectSpreadState{
           isReadonly => None(),
           type => fieldGet,
           access => FAPublic(),
+          copyOmission => if (spreadField.isOptional) {
+            spreadField.copyOmission
+          } else {
+            CopyOmission::none
+          },
         }
       }
     };
@@ -446,12 +460,14 @@ class ObjectSpreadState{
       presentInAll = true;
       anyOptional = firstField.isOptional;
       get = firstField.get;
+      copyOmission = firstField.copyOmission;
       for (i in Range(1, sourceBranches.size())) {
         if (presentInAll) {
           branchFieldsOf(sourceBranches[i]).maybeGet(name) match {
           | Some(branchField) ->
             !get = TType::union(subst, tenv, get, branchField.get);
-            !anyOptional = anyOptional || branchField.isOptional
+            !anyOptional = anyOptional || branchField.isOptional;
+            !copyOmission = copyOmission.combine(branchField.copyOmission)
           | None() -> !presentInAll = false
           }
         }
@@ -479,6 +495,11 @@ class ObjectSpreadState{
           isReadonly => None(),
           type => get,
           access => FAPublic(),
+          copyOmission => if (isOptional) {
+            copyOmission
+          } else {
+            CopyOmission::none
+          },
         }
       }
     };
@@ -1277,6 +1298,7 @@ extension class TypeChecker {
               tcenv,
               fields.removeFields(fieldsToRemoveForRest),
               stableType.flatMap(ty -> if (ty == type) None() else Some(ty)),
+              CopyOmission(Some((CORest(), name.pos))),
             ),
           )
         };
@@ -1777,6 +1799,7 @@ extension class TypeChecker {
     fieldName: Name,
     accessKind: AccessKind,
     receiverNotes: Array<(PosRange, String)> = Array[],
+    copyOmissionNotes: ?mutable Vector<(PosRange, String)> = None(),
   ): TType {
     idxType = TType::single(
       TPrimString::single(fieldName.value, fieldName.pos),
@@ -1789,6 +1812,7 @@ extension class TypeChecker {
       fieldName.pos,
       accessKind,
       receiverNotes,
+      copyOmissionNotes,
     )
   }
 
@@ -2193,6 +2217,7 @@ extension class TypeChecker {
     idx: Expr,
     accessKind: AccessKind,
     receiverNotes: Array<(PosRange, String)> = Array[],
+    copyOmissionNotes: ?mutable Vector<(PosRange, String)> = None(),
   ): TType {
     this.getWithIndexType(
       tcenv,
@@ -2202,6 +2227,7 @@ extension class TypeChecker {
       idx.pos,
       accessKind,
       receiverNotes,
+      copyOmissionNotes,
     )
   }
 
@@ -2216,6 +2242,7 @@ extension class TypeChecker {
     idxPos: PosRange,
     accessKind: AccessKind,
     receiverNotes: Array<(PosRange, String)> = Array[],
+    copyOmissionNotes: ?mutable Vector<(PosRange, String)> = None(),
   ): TType {
     idxSTypes = idxType.getSTypes(tcenv.subst, this, Covariant()) match {
     | Some(stypes) ->
@@ -2334,6 +2361,7 @@ extension class TypeChecker {
           isPresentKey,
           receiverNotes,
           addResultCase,
+          copyOmissionNotes,
         );
         !optionalChainingIsUseless = optionalChainingIsUseless && useless;
         !optionalChainingIsAlwaysUndefined =
@@ -2384,6 +2412,7 @@ extension class TypeChecker {
     isPresentKey: Bool,
     receiverNotes: Array<(PosRange, String)>,
     addResultCase: TType -> void,
+    copyOmissionNotes: ?mutable Vector<(PosRange, String)>,
   ): (Bool, Bool) {
     optionalChainingIsUseless = isOptionalChaining;
     optionalChainingIsAlwaysUndefined = isOptionalChaining;
@@ -2402,6 +2431,17 @@ extension class TypeChecker {
         TType::unionUndefined(tcenv.subst, this, idx.get, pos)
       };
     stypes = Vector::mcreateFromItems(baseStypes);
+    recordCopyOmission = (fd: TField, fieldName: ?String) -> {
+      if (!isLValue && fd.isOptional) {
+        fd.copyOmission.toNote(fieldName).each(note ->
+          copyOmissionNotes.each(notes -> {
+            if (!notes.any(existing -> existing == note)) {
+              notes.push(note)
+            }
+          })
+        )
+      }
+    };
 
     while (!stypes.isEmpty()) {
       stype = stypes.pop();
@@ -2452,6 +2492,7 @@ extension class TypeChecker {
                 obj.maybeGetSymbol(tcenv.subst, this, symLit.val) match {
                 | Some(fd) ->
                   this.checkFieldAccess(tcenv, fd, symLit.pos);
+                  recordCopyOmission(fd, None());
                   addResultCase(resolveField(fd, symLit.pos));
                   false
                 | None() -> true
@@ -2516,6 +2557,7 @@ extension class TypeChecker {
                 } else {
                   partials.push(fieldLit.val)
                 };
+                recordCopyOmission(fd, Some(fd.name.value));
                 addResultCase(resolveField(fd, fieldLit.pos));
                 false
               // Not a declared field: synthesize .call/.apply/.bind on a
@@ -3704,6 +3746,7 @@ extension class TypeChecker {
                       if (stableSpreadTy == spreadTy) None() else {
                         Some(stableSpreadTy)
                       },
+                      CopyOmission(Some((COSpread(), spreadExpr.pos))),
                     )
                   ),
                 )
@@ -3974,7 +4017,11 @@ extension class TypeChecker {
       tcenv.markForInImpure(pos);
       normTargs = targs.map(ty -> this.normalize(tcenv, ty));
       // Resolve a callable value and invoke it with the given receiver.
-      dispatchCall = (fty: TType, thisArgOpt: ?TType) -> {
+      dispatchCall = (
+        fty: TType,
+        thisArgOpt: ?TType,
+        calleeNotes: Array<(PosRange, String)>,
+      ) -> {
         // Inside an overload trial, a call whose callee has type `never` (a
         // branch unreachable through this overload) yields never without a
         // "not callable" error. Outside a trial the error stands (tsc
@@ -4038,7 +4085,7 @@ extension class TypeChecker {
           errorArgs = Array[
             (pos, "This expression is not callable"),
             (fty.pos, detail),
-          ];
+          ].concat(calleeNotes);
           // Recovery typing: when some arms do offer a call signature, report
           // the (sound) error non-fatally and continue at their union — the
           // type tsc infers after (unsoundly) dropping the signature-less
@@ -4089,8 +4136,21 @@ extension class TypeChecker {
           t
         | None() -> idxTy
         };
-        resolve = (recv: TType, ak: AccessKind) ->
-          this.getWithIndexType(tcenv, getPos, recv, idxTy, idxPos, ak);
+        receiverNotes = this.exprInvalidationNotes(tcenv, e1);
+        resolve = (recv: TType, ak: AccessKind) -> {
+          copyNotes = mutable Vector<(PosRange, String)>[];
+          res = this.getWithIndexType(
+            tcenv,
+            getPos,
+            recv,
+            idxTy,
+            idxPos,
+            ak,
+            receiverNotes,
+            Some(copyNotes),
+          );
+          (res, copyNotes.toArray())
+        };
         callOn = (recv: TType) -> {
           stableBranch = if (stableReceiver == e1Ty) {
             this.stableAliasExprType(tcenv, e1, recv)
@@ -4102,7 +4162,8 @@ extension class TypeChecker {
             // and current primitive alternatives (including null removal).
             recv.withStableContents(tcenv.subst, this, stableReceiver, true)
           };
-          dispatchCall(resolve(recv, AKNormal()), Some(stableBranch))
+          (fty, calleeNotes) = resolve(recv, AKNormal());
+          dispatchCall(fty, Some(stableBranch), calleeNotes)
         };
         distributeOver = (stypes: STypes) ->
           TType::unionN(
@@ -4125,7 +4186,7 @@ extension class TypeChecker {
               // Receiver is always nullish: defer to the member access, which
               // yields `undefined` (no call) and emits the "always undefined"
               // warning.
-              resolve(e1Ty, accessKind)
+              resolve(e1Ty, accessKind).i0
             } else {
               // A nullish receiver skips argument evaluation too. Keep the
               // call result, but merge argument effects with that skipped path.
@@ -4141,9 +4202,11 @@ extension class TypeChecker {
             // Receiver is never nullish (or Top): the `?.` does not change the
             // call. Defer to the normal resolution, which emits the "unnecessary
             // `?.`" warning and the member error/call exactly as before.
+            (fty, calleeNotes) = resolve(e1Ty, accessKind);
             dispatchCall(
-              resolve(e1Ty, accessKind),
+              fty,
               Some(this.stableAliasExprType(tcenv, e1, e1Ty)),
+              calleeNotes,
             )
           }
         } else {
@@ -4179,7 +4242,13 @@ extension class TypeChecker {
           f.pos,
           AKNormal(),
         )
-      | _ -> dispatchCall(this.expr(tcenv, f, mostPrecise), None())
+      | _ ->
+        fty = this.expr(tcenv, f, mostPrecise);
+        dispatchCall(
+          fty,
+          None(),
+          tcenv.state.exprCopyOmissionNotes.maybeGet(f.pos).default(Array[]),
+        )
       };
       // `console.assert` only logs — it does not throw — so its condition
       // proves nothing and must not narrow (issue #1042; tsc's lib declares
@@ -4295,6 +4364,7 @@ extension class TypeChecker {
           idx,
         )
       };
+      copyOmissionNotes = mutable Vector<(PosRange, String)>[];
       result = this.getWithIndexType(
         tcenv,
         pos,
@@ -4303,7 +4373,11 @@ extension class TypeChecker {
         idx.pos,
         accessKind,
         this.exprInvalidationNotes(tcenv, arr),
+        Some(copyOmissionNotes),
       );
+      if (!isLValue && !copyOmissionNotes.isEmpty()) {
+        tcenv.setExprCopyOmissionNotes(pos, copyOmissionNotes.toArray())
+      };
       if (isLValue) result else {
         this.propertyReadType(
           tcenv,
@@ -4465,6 +4539,7 @@ extension class TypeChecker {
       stableReceiver = if (isLValue) receiverType else {
         this.stableAliasExprType(tcenv, e1, receiverType)
       };
+      copyOmissionNotes = mutable Vector<(PosRange, String)>[];
       result = this.dot(
         tcenv,
         e1.pos,
@@ -4472,7 +4547,11 @@ extension class TypeChecker {
         fieldName,
         accessKind,
         this.exprInvalidationNotes(tcenv, e1),
+        Some(copyOmissionNotes),
       );
+      if (!isLValue && !copyOmissionNotes.isEmpty()) {
+        tcenv.setExprCopyOmissionNotes(pos, copyOmissionNotes.toArray())
+      };
       if (isLValue) result else {
         this.propertyReadType(
           tcenv,
@@ -6421,8 +6500,9 @@ extension class TypeChecker {
     tcenv: mutable TCEnv,
     fields: TFields,
     stableSource: ?TType,
+    copyOmission: CopyOmission = CopyOmission::none,
   ): TFields {
-    copied = this.propertyCopyFields(tcenv.subst, fields);
+    copied = this.propertyCopyFields(tcenv.subst, fields, copyOmission);
     stableSource match {
     | None() -> copied
     | Some(source) ->

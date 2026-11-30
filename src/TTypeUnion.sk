@@ -157,6 +157,11 @@ extension class TField {
       set,
       access => x.access.combine(y.access),
       mayBeOmittedByCopy => x.mayBeOmittedByCopy || y.mayBeOmittedByCopy,
+      copyOmission => if (isOptional) {
+        x.copyOmission.combine(y.copyOmission)
+      } else {
+        CopyOmission::none
+      },
     }
   }
 
@@ -178,6 +183,11 @@ extension class TField {
         set,
         access => x.access.combine(y.access),
         mayBeOmittedByCopy => x.mayBeOmittedByCopy || y.mayBeOmittedByCopy,
+        copyOmission => if (isOptional) {
+          x.copyOmission.combine(y.copyOmission)
+        } else {
+          CopyOmission::none
+        },
       },
     )
   }
