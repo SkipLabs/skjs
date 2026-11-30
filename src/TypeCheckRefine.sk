@@ -57,6 +57,27 @@ extension class TypeChecker {
     | (Expr(typePos, EString(typeStr)), Expr(_, TypeOf(Expr(_, Var(local))))) ->
       this.evalTypeofEquality(tcenv, local, typeStr, typePos, target)
 
+    | (
+      Expr(_, TypeOf(dotExpr @ Expr(_, Dot(NormalDot(), _, _)))),
+      Expr(typePos, EString(typeStr)),
+    )
+    | (
+      Expr(typePos, EString(typeStr)),
+      Expr(_, TypeOf(dotExpr @ Expr(_, Dot(NormalDot(), _, _)))),
+    ) ->
+      this.extractDotPath(dotExpr) match {
+      | Some((local, path)) ->
+        this.evalFieldTypeofEquality(
+          tcenv,
+          local,
+          path,
+          typeStr,
+          typePos,
+          target,
+        )
+      | None() -> void
+      }
+
     | _ -> void
     }
   }
@@ -257,47 +278,100 @@ extension class TypeChecker {
     )
   }
 
-  // Narrows `local` based on `(typeof local === typeStr) === target`.
-  // Keeps SType branches whose runtime typeof matches typeStr === target.
-  fun evalTypeofEquality(
+  // Extracts `(rootLocal, [field1, field2, ...])` from a non-empty chain of
+  // `NormalDot` property accesses rooted at a `Var` (e.g. `x.a.b` or
+  // `this.a.b`). Returns `None()` if any segment is optional chaining (`?.`)
+  // or not rooted at a variable.
+  private fun extractDotPath(e: Expr): ?(Name, Array<Name>) {
+    revFields = mutable Vector<Name>[];
+    cur = e;
+    loop {
+      cur.value match {
+      | Dot(NormalDot(), base, fieldName) ->
+        revFields.push(fieldName);
+        !cur = base
+      | Var(local) ->
+        if (revFields.isEmpty()) {
+          return None()
+        };
+        revFields.reverse();
+        return Some((local, revFields.collect(Array)))
+      | _ -> return None()
+      }
+    }
+  }
+
+  // Returns `(default, filterMap)` implementing `(typeof v === typeStr) === target`
+  // on concrete SType branches and symbolic Top clauses. Returns `None()` for
+  // invalid typeof tags (already diagnosed as TS2367 by checkComparisonOverlap).
+  private fun typeofFilterSpec(
     tcenv: mutable TCEnv,
-    local: Name,
+    refPos: PosRange,
     typeStr: String,
     typePos: PosRange,
     target: Bool,
-  ): void {
+  ): ?(?STypes, SType -> ?SType) {
     typeStr match {
     | "symbol" ->
-      filter = x ~> (x is TPrimValue(TSymbol(), _, _)) == target;
-      default = if (target) Some(TPrimValue::symbol(typePos)) else None();
-      this.setLocal(tcenv, local, default, filter)
+      filter = x ->
+        if ((x is TPrimValue(TSymbol(), _, _)) == target) Some(x) else None();
+      default = if (target) {
+        Some(STypes::single(TPrimValue::symbol(typePos)))
+      } else {
+        None()
+      };
+      Some((default, filter))
     | "string" ->
-      filter = x ~> (x is TPrimString(_, _)) == target;
-      default = if (target) Some(TPrimString::full(typePos)) else None();
-      this.setLocal(tcenv, local, default, filter)
+      filter = x -> if ((x is TPrimString(_, _)) == target) Some(x) else None();
+      default = if (target) {
+        Some(STypes::single(TPrimString::full(typePos)))
+      } else {
+        None()
+      };
+      Some((default, filter))
     | "number" ->
-      filter = x ~> (x is TPrimValue(TNum(), _, _)) == target;
-      default = if (target) Some(TPrimValue::number(typePos)) else None();
-      this.setLocal(tcenv, local, default, filter)
+      filter = x ->
+        if ((x is TPrimValue(TNum(), _, _)) == target) Some(x) else None();
+      default = if (target) {
+        Some(STypes::single(TPrimValue::number(typePos)))
+      } else {
+        None()
+      };
+      Some((default, filter))
     | "bigint" ->
-      filter = x ~> (x is TPrimValue(TBigInt(), _, _)) == target;
-      default = if (target) Some(TPrimValue::bigint(typePos)) else None();
-      this.setLocal(tcenv, local, default, filter)
+      filter = x ->
+        if ((x is TPrimValue(TBigInt(), _, _)) == target) Some(x) else None();
+      default = if (target) {
+        Some(STypes::single(TPrimValue::bigint(typePos)))
+      } else {
+        None()
+      };
+      Some((default, filter))
     | "boolean" ->
-      filter = x ~> (x is TPrimValue(TBool(), _, _)) == target;
-      default = if (target) Some(TPrimValue::boolean(typePos)) else None();
-      this.setLocal(tcenv, local, default, filter)
+      filter = x ->
+        if ((x is TPrimValue(TBool(), _, _)) == target) Some(x) else None();
+      default = if (target) {
+        Some(STypes::single(TPrimValue::boolean(typePos)))
+      } else {
+        None()
+      };
+      Some((default, filter))
     | "undefined" ->
-      filter = x ~>
-        (x is TPrimUnit(TUndefined(), _) || x is TPrimUnit(TVoid(), _)) ==
-          target;
-      default = None();
-      this.setLocal(tcenv, local, default, filter)
+      filter = x ->
+        if (
+          (x is TPrimUnit(TUndefined(), _) || x is TPrimUnit(TVoid(), _)) ==
+          target
+        ) {
+          Some(x)
+        } else {
+          None()
+        };
+      Some((None(), filter))
     | "object" ->
       // An object branch is typeof "object" iff it is not typeof "function"
       // (see TFields::narrowByTypeofFunction); null joins the true branch
       // below.
-      filterMap = x ~>
+      filterMap = x ->
         x match {
         | tObj @ TObject _ ->
           // Never provenCallable here: even when this branch implies the
@@ -317,9 +391,9 @@ extension class TypeChecker {
       } else {
         None()
       };
-      this.setLocalFilterMap(tcenv, local, default, filterMap)
+      Some((default, filterMap))
     | "function" ->
-      filterMap = x ~>
+      filterMap = x ->
         x match {
         | tObj @ TObject _ ->
           // In the true branch the runtime test proves [[Call]], so the
@@ -335,17 +409,217 @@ extension class TypeChecker {
       default = if (target) {
         Some(
           STypes::single(
-            this.newObject(tcenv.subst, Name(local.pos, "Function"), Array[]),
+            this.newObject(tcenv.subst, Name(refPos, "Function"), Array[]),
           ),
         )
       } else {
         None()
       };
-      this.setLocalFilterMap(tcenv, local, default, filterMap)
+      Some((default, filterMap))
     | _ ->
       // Invalid typeof tag literals are already reported as TS2367 in
       // checkComparisonOverlap when type-checking the comparison expression.
-      void
+      None()
+    }
+  }
+
+  // Narrows `local` based on `(typeof local === typeStr) === target`.
+  // Keeps SType branches whose runtime typeof matches typeStr === target.
+  fun evalTypeofEquality(
+    tcenv: mutable TCEnv,
+    local: Name,
+    typeStr: String,
+    typePos: PosRange,
+    target: Bool,
+  ): void {
+    this.typeofFilterSpec(tcenv, local.pos, typeStr, typePos, target) match {
+    | Some((default, filterMap)) ->
+      this.setLocalFilterMap(tcenv, local, default, filterMap)
+    | None() -> void
+    }
+  }
+
+  // Narrows a dotted property path `local.p0.p1...pk` based on
+  // `(typeof local.p0...pk === typeStr) === target`. Marks `local` as carrying
+  // a transient field refinement so subsequent writes, alias writes, or
+  // side-effecting calls invalidate mutable property narrowing back to the
+  // binding's lasting contract.
+  fun evalFieldTypeofEquality(
+    tcenv: mutable TCEnv,
+    local: Name,
+    path: Array<Name>,
+    typeStr: String,
+    typePos: PosRange,
+    target: Bool,
+  ): void {
+    (default, filterMap) = this.typeofFilterSpec(
+      tcenv,
+      local.pos,
+      typeStr,
+      typePos,
+      target,
+    ) match {
+    | Some(spec) -> spec
+    | None() -> return void
+    };
+    // Optionality is cleared whenever the typeof test rules out `undefined`
+    // (i.e. `=== <non-undefined>` or `!== "undefined"`), so `resolveFieldType`
+    // does not re-add `| undefined`.
+    excludesUndefined = (typeStr == "undefined") != target;
+    hasContract = tcenv.scope.hasDeclaredContract(local);
+    this.setLocalFilterMap(tcenv, local, None(), stype ->
+      this.narrowPathInSType(
+        tcenv,
+        hasContract,
+        stype,
+        path,
+        0,
+        excludesUndefined,
+        default,
+        filterMap,
+      )
+    );
+    tcenv.scope.markFieldRefinement(local)
+  }
+
+  private fun narrowPathInSType(
+    tcenv: mutable TCEnv,
+    hasContract: Bool,
+    stype: SType,
+    path: Array<Name>,
+    idx: Int,
+    excludesUndefined: Bool,
+    default: ?STypes,
+    filterMap: SType -> ?SType,
+  ): ?SType {
+    stype match {
+    | tObj @ TObject _ ->
+      field = path[idx];
+      tObj.mapOpt(tFields ->
+        tFields.maybeGetType(
+          tcenv.subst,
+          this,
+          field.value,
+          field.pos,
+          false,
+        ) match {
+        | None() -> Some(tFields)
+        | Some(rawFieldType) ->
+          branchFieldType = if (hasContract) {
+            rawFieldType.expand(tcenv.subst, this, Some(Covariant()))
+          } else {
+            rawFieldType
+          };
+          if (idx + 1 == path.size()) {
+            this.narrowLeafByTypeof(
+              tcenv,
+              branchFieldType,
+              default,
+              filterMap,
+            ) match {
+            | None() -> Some(tFields)
+            | Some(narrowed) ->
+              if (narrowed.isBottom()) {
+                None()
+              } else {
+                Some(
+                  tFields.updateField(field.value, fd ->
+                    fd.withGet(narrowed, !excludesUndefined && fd.isOptional)
+                  ),
+                )
+              }
+            }
+          } else {
+            this.narrowIntermediateByPath(
+              tcenv,
+              hasContract,
+              branchFieldType,
+              path,
+              idx + 1,
+              excludesUndefined,
+              default,
+              filterMap,
+            ) match {
+            | None() -> Some(tFields)
+            | Some(narrowed) ->
+              if (narrowed.isBottom()) {
+                None()
+              } else {
+                Some(
+                  tFields.updateField(field.value, fd ->
+                    fd.withGet(narrowed, fd.isOptional)
+                  ),
+                )
+              }
+            }
+          }
+        }
+      )
+    | x -> Some(x)
+    }
+  }
+
+  // Applies the typeof `default`/`filterMap` to a leaf property type after
+  // establishing its head shape in a committed read decision. Returns `None()`
+  // if the read is blocked/unavailable (leaving the field unnarrowed).
+  private fun narrowLeafByTypeof(
+    tcenv: mutable TCEnv,
+    ty: TType,
+    default: ?STypes,
+    filterMap: SType -> ?SType,
+  ): ?TType {
+    tcenv.subst.withCommittedReadDecision<TType>(
+      this.forTypeReadObservation(),
+      context -> context.expand(ty, Some(Covariant())),
+    ) match {
+    | TRReady(established) ->
+      f = sTypesOpt ->
+        sTypesOpt match {
+        | None() -> default
+        | Some(sTypes) -> Some(sTypes.filterMap(filterMap))
+        };
+      Some(established.mapSTypesWith((_, _) -> None(), f))
+    | TRUnavailable()
+    | TRBlocked() ->
+      None()
+    }
+  }
+
+  // Recursively narrows an intermediate field along `path[idx..]`.
+  private fun narrowIntermediateByPath(
+    tcenv: mutable TCEnv,
+    hasContract: Bool,
+    ty: TType,
+    path: Array<Name>,
+    idx: Int,
+    excludesUndefined: Bool,
+    default: ?STypes,
+    filterMap: SType -> ?SType,
+  ): ?TType {
+    tcenv.subst.withCommittedReadDecision<TType>(
+      this.forTypeReadObservation(),
+      context -> context.expand(ty, Some(Covariant())),
+    ) match {
+    | TRReady(established) ->
+      f = sTypesOpt ->
+        sTypesOpt.map(sTypes ->
+          sTypes.filterMap(st ->
+            this.narrowPathInSType(
+              tcenv,
+              hasContract,
+              st,
+              path,
+              idx,
+              excludesUndefined,
+              default,
+              filterMap,
+            )
+          )
+        );
+      Some(established.mapSTypesWith((_, _) -> None(), f))
+    | TRUnavailable()
+    | TRBlocked() ->
+      None()
     }
   }
 
