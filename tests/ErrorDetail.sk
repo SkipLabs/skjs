@@ -162,6 +162,107 @@ fun testClosedTargetMissingIndexErrorDetail(): void {
   );
 }
 
+@test
+fun testClosedExcessAndNeverIndexSubtypingDetail(): void {
+  // Excess string property against Closed<T>
+  excessStrSource =
+    "function f(): Closed<{ readonly a: number }> {\n" +
+    "  return { a: 1, b: 2 };\n" +
+    "}\n";
+  SKTest.expectEq(
+    renderSingleSubtypingErrorAt(excessStrSource, SKJS.STErrorDetail::default),
+    Array[
+      "Type '{ a: 1; b: 2; }'",
+      "is not assignable to type 'Closed<{ readonly a: number; }>'",
+      "Excess property 'b' is not allowed on a closed object type",
+    ],
+    "default detail for excess property into Closed<T>",
+  );
+  SKTest.expectEq(
+    renderSingleSubtypingErrorAt(excessStrSource, SKJS.STErrorDetail::full),
+    Array[
+      "Type '{ a: 1; b: 2; }'",
+      "is not assignable to type 'Closed<{ readonly a: ...; }>'",
+      "Type '{ a: 1; b: 2; }'",
+      "is not assignable to type 'Closed<{ readonly a: number; }>'",
+      "Excess property 'b' is not allowed on a closed object type",
+      "Type '2'",
+      "is not assignable to type 'never'",
+      "Type '2'",
+      "is not assignable to type 'never'",
+    ],
+    "full detail for excess property into Closed<T>",
+  );
+
+  // Excess symbol property against Closed<T>
+  excessSymSource =
+    "declare const sym: unique symbol;\n" +
+    "function f(): Closed<{ readonly a: number }> {\n" +
+    "  return { a: 1, [sym]: 2 };\n" +
+    "}\n";
+  SKTest.expectEq(
+    renderSingleSubtypingErrorAt(excessSymSource, SKJS.STErrorDetail::default),
+    Array[
+      "Type '{ a: 1; [typeof sym]: 2; }'",
+      "is not assignable to type 'Closed<{ readonly a: number; }>'",
+      "Excess property '[typeof sym]' is not allowed on a closed object type",
+    ],
+    "default detail for excess symbol property into Closed<T>",
+  );
+
+  // Open object against non-closed `{ [k: string]: never }`
+  partialNeverSource =
+    "function f(x: { readonly a: number }): { readonly a: number; readonly [k: string]: never } {\n" +
+    "  return x;\n" +
+    "}\n";
+  SKTest.expectEq(
+    renderSingleSubtypingErrorAt(
+      partialNeverSource,
+      SKJS.STErrorDetail::default,
+    ),
+    Array[
+      "Type '{ readonly a: number; }'",
+      "is not assignable to type '{ readonly a: number; readonly [k: string]: never; }'",
+      "The target index signature 'k' is never: every covered key is provably absent, but the source is an open object type that may have unknown extra keys",
+    ],
+    "default detail for open object into partial never index",
+  );
+
+  // Indexed source against Closed<T>
+  indexedIntoClosedSource =
+    "function f(x: { readonly a: number; readonly [k: string]: number }): Closed<{ readonly a: number }> {\n" +
+    "  return x;\n" +
+    "}\n";
+  SKTest.expectEq(
+    renderSingleSubtypingErrorAt(
+      indexedIntoClosedSource,
+      SKJS.STErrorDetail::default,
+    ),
+    Array[
+      "Type '{ readonly a: number; readonly [k: string]: number; }'",
+      "is not assignable to type 'Closed<{ readonly a: number; }>'",
+      "The target is a closed object type: every unnamed key is provably absent, but the source has an index signature that permits additional keys",
+    ],
+    "default detail for indexed source into Closed<T>",
+  );
+  SKTest.expectEq(
+    renderSingleSubtypingErrorAt(
+      indexedIntoClosedSource,
+      SKJS.STErrorDetail::full,
+    ),
+    Array[
+      "Type '{ readonly a: number; readonly [k: string]: number; }'",
+      "is not assignable to type 'Closed<{ readonly a: ...; }>'",
+      "Type '{ readonly a: number; readonly [k: string]: number; }'",
+      "is not assignable to type 'Closed<{ readonly a: number; }>'",
+      "The target is a closed object type: every unnamed key is provably absent, but the source has an index signature that permits additional keys",
+      "Type 'number'",
+      "is not assignable to type 'never'",
+    ],
+    "full detail for indexed source into Closed<T>",
+  );
+}
+
 fun singleErrorMessages(source: String): Array<String> {
   virtualPath = "/virtual/error-detail-test.ts";
   fs = SKJS.OverlayFs{

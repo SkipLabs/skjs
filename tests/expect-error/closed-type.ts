@@ -462,3 +462,102 @@ function testUnionClosedAndOpenMissingKey(
   // @skjs-expect-error-line3 This key is provably absent: its covering index signature is never
   const v = x.b;
 }
+
+// ============================================================================
+// Closed-aware subtyping diagnostics (SkipLabs/skjs#803):
+// Excess properties, open/indexed sources against Closed<T>, and distinction
+// between Closed<T> and partial never-valued index signatures.
+// ============================================================================
+
+function testExcessLiteralPropertyIntoClosed(): void {
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  // @skjs-expect-error-line2 Type '{ a: 1; b: 2; }'
+  // @skjs-expect-error-line3 is not assignable to type 'Closed<{ readonly a: number; }>'
+  // @skjs-expect-error-line4 Excess property 'b' is not allowed on a closed object type
+  const c: Closed<{ readonly a: number }> = { a: 1, b: 2 };
+}
+
+function testExcessSymbolPropertyIntoClosed(): void {
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  // @skjs-expect-error-line2 Type '{ a: 1; [typeof sym]: 2; }'
+  // @skjs-expect-error-line3 is not assignable to type 'Closed<{ readonly a: number; }>'
+  // @skjs-expect-error-line4 Excess property '[typeof sym]' is not allowed on a closed object type
+  const c: Closed<{ readonly a: number }> = { a: 1, [sym]: 2 };
+}
+
+function testExcessPropertyClosedIntoClosed(
+  x: Closed<{ readonly a: number; readonly b: string }>,
+): void {
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  // @skjs-expect-error-line2 Type 'Closed<{ readonly a: number; readonly b: string; }>'
+  // @skjs-expect-error-line3 is not assignable to type 'Closed<{ readonly a: number; }>'
+  // @skjs-expect-error-line4 Excess property 'b' is not allowed on a closed object type
+  const c: Closed<{ readonly a: number }> = x;
+}
+
+function testExcessPropertyOpenIntoClosed(x: {
+  readonly a: number;
+  readonly b: string;
+}): void {
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  // @skjs-expect-error-line2 Type '{ readonly a: number; readonly b: string; }'
+  // @skjs-expect-error-line3 is not assignable to type 'Closed<{ readonly a: number; }>'
+  // @skjs-expect-error-line4 Excess property 'b' is not allowed on a closed object type
+  const c: Closed<{ readonly a: number }> = x;
+}
+
+function testExcessPropertyIntoPartialNeverIndex(): void {
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  // @skjs-expect-error-line2 Type '{ a: 1; b: 2; }'
+  // @skjs-expect-error-line3 is not assignable to type '{ readonly a: number; readonly [k: string]: never; }'
+  // @skjs-expect-error-line4 Excess property 'b' is forbidden by the target's never-valued index signature 'k'
+  const c: { readonly a: number; readonly [k: string]: never } = { a: 1, b: 2 };
+}
+
+function testOpenIntoPartialNeverStringIndex(x: { readonly a: number }): void {
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  // @skjs-expect-error-line2 Type '{ readonly a: number; }'
+  // @skjs-expect-error-line3 is not assignable to type '{ readonly a: number; readonly [k: string]: never; }'
+  // @skjs-expect-error-line4 The target index signature 'k' is never: every covered key is provably absent, but the source is an open object type that may have unknown extra keys
+  const c: { readonly a: number; readonly [k: string]: never } = x;
+}
+
+function testOpenIntoPartialNeverNumberIndex(x: { readonly a: number }): void {
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  // @skjs-expect-error-line2 Type '{ readonly a: number; }'
+  // @skjs-expect-error-line3 is not assignable to type '{ readonly a: number; readonly [k: number]: never; }'
+  // @skjs-expect-error-line4 The target index signature 'k' is never: every covered key is provably absent, but the source is an open object type that may have unknown extra keys
+  const c: { readonly a: number; readonly [k: number]: never } = x;
+}
+
+function testIndexedSourceIntoClosed(x: {
+  readonly a: number;
+  readonly [k: string]: number;
+}): void {
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  // @skjs-expect-error-line2 Type '{ readonly a: number; readonly [k: string]: number; }'
+  // @skjs-expect-error-line3 is not assignable to type 'Closed<{ readonly a: number; }>'
+  // @skjs-expect-error-line4 The target is a closed object type: every unnamed key is provably absent, but the source has an index signature that permits additional keys
+  const c: Closed<{ readonly a: number }> = x;
+}
+
+function testIndexedSourceIntoPartialNeverIndex(x: {
+  readonly a: number;
+  readonly [k: string]: number;
+}): void {
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  // @skjs-expect-error-line2 Type '{ readonly a: number; readonly [k: string]: number; }'
+  // @skjs-expect-error-line3 is not assignable to type '{ readonly a: number; readonly [k: string]: never; }'
+  // @skjs-expect-error-line4 The target index signature 'k' is never, forbidding additional keys, but the source has an index signature that permits them
+  const c: { readonly a: number; readonly [k: string]: never } = x;
+}
+
+function testClosedMutableFieldIntoMutableIndex(
+  x: Closed<{ a: number }>,
+): void {
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  // @skjs-expect-error-line2 Type 'number'
+  // @skjs-expect-error-line3 is not assignable to type 'never'
+  // @skjs-expect-error-line4 This would not be an error if this field were readonly
+  const m: { [k: string]: number } = x;
+}

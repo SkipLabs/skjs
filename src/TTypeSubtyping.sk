@@ -809,6 +809,14 @@ base class STErrorOnTFields(
   // an instance of. Carries the class the target names.
   | STRecFieldsClassIdentity(Name)
 
+  static fun displayFieldName(field: TField): String {
+    if (field.name.value.startsWith("unique_symbol:")) {
+      `[${TypePp::displayUniqueSymbolId(field.name.value)}]`
+    } else {
+      TypePp::escapeName(field.name.value)
+    }
+  }
+
   fun toError(
     subst: mutable Subst,
     tenv: TEnv,
@@ -942,26 +950,60 @@ base class STErrorOnTFields(
         err.toError(subst, tenv, pos1, pos2, detailForRec),
         None(),
       )
-    | STRecFieldsIndexValue(err, index1, index2, kind, _fields1, _fields2) ->
-      (
-        List[
-          (
-            index1.pos,
-            `Value type of index field '${TypePp::escapeName(
-              index1.name.value,
-            )}'`,
-          ),
-          (
-            index2.pos,
-            `is not assignable to value type of index field '${TypePp::escapeName(
-              index2.name.value,
-            )}'`,
-          ),
-        ],
-        err.toError(subst, tenv, detailForRec),
-        kind.readonlyHintPos(index2.pos),
-      )
-    | STRecFieldsMissingIndex(err, index2, _fields1, _fields2) ->
+    | STRecFieldsIndexValue(err, index1, index2, kind, _fields1, fields2) ->
+      if (kind is FMKGetter() && index2.get.isBottom()) {
+        // Target forbids unnamed keys via a closed object or never-valued
+        // index signature, while the source carries a non-never index.
+        leafMsg = if (fields2.isClosedObject()) {
+          List[
+            (
+              index1.pos,
+              "The target is a closed object type: every unnamed key is " +
+                "provably absent, but the source has an index signature " +
+                "that permits additional keys",
+            ),
+          ]
+        } else {
+          List[
+            (
+              index1.pos,
+              `The target index signature '${TypePp::escapeName(
+                index2.name.value,
+              )}' is never, forbidding additional keys, but the source has ` +
+                "an index signature that permits them",
+            ),
+          ]
+        };
+        (
+          List.Nil(),
+          if (detailForRec.maxIntermediateDepth > 0) {
+            leafMsg.concat(err.toError(subst, tenv, detailForRec))
+          } else {
+            leafMsg
+          },
+          None(),
+        )
+      } else {
+        (
+          List[
+            (
+              index1.pos,
+              `Value type of index field '${TypePp::escapeName(
+                index1.name.value,
+              )}'`,
+            ),
+            (
+              index2.pos,
+              `is not assignable to value type of index field '${TypePp::escapeName(
+                index2.name.value,
+              )}'`,
+            ),
+          ],
+          err.toError(subst, tenv, detailForRec),
+          kind.readonlyHintPos(index2.pos),
+        )
+      }
+    | STRecFieldsMissingIndex(err, index2, _fields1, fields2) ->
       // Mirror STRecFieldsMissingField: the leaf reason ("Missing index
       // signature" / closed-target explanation) belongs in the always-shown
       // `msgs` slot so default/normal/verbose stay concise. When intermediate
@@ -972,17 +1014,29 @@ base class STErrorOnTFields(
       // underlying probe witness (`unknown <: index.get` or `index.set <:
       // never`, including alias expansions and hints) is surfaced.
       missingMsg = if (index2.get.isBottom()) {
-        // A never-valued target index means the target is a CLOSED object
-        // type (e.g. Closed<T>): the real objection is that the open source
-        // may carry unknown extra keys, not a missing signature per se.
-        List[
-          (
-            index2.pos,
-            "The target is a closed object type: every unnamed key is " +
-              "provably absent, but the source is an open object type " +
-              "that may have unknown extra keys",
-          ),
-        ]
+        // Distinguish a genuinely closed object (`Closed<T>` / `as const`)
+        // from a partial never-valued index signature (e.g. `{ [k: number]:
+        // never }`), mirroring `TFields::absentKeyNote` (#803).
+        if (fields2.isClosedObject()) {
+          List[
+            (
+              index2.pos,
+              "The target is a closed object type: every unnamed key is " +
+                "provably absent, but the source is an open object type " +
+                "that may have unknown extra keys",
+            ),
+          ]
+        } else {
+          List[
+            (
+              index2.pos,
+              `The target index signature '${TypePp::escapeName(
+                index2.name.value,
+              )}' is never: every covered key is provably absent, but the ` +
+                "source is an open object type that may have unknown extra keys",
+            ),
+          ]
+        }
       } else {
         List[
           (
@@ -1002,20 +1056,57 @@ base class STErrorOnTFields(
         },
         None(),
       )
-    | STRecFieldsFieldIndex(err, field1, index2, kind, _fields1, _fields2) ->
-      (
-        List[
-          (field1.pos, `Field '${TypePp::escapeName(field1.name.value)}'`),
-          (
-            index2.pos,
-            `is not assignable to index field '${TypePp::escapeName(
-              index2.name.value,
-            )}'`,
-          ),
-        ],
-        err.toError(subst, tenv, detailForRec),
-        kind.readonlyHintPos(index2.pos),
-      )
+    | STRecFieldsFieldIndex(err, field1, index2, kind, _fields1, fields2) ->
+      if (kind is FMKGetter() && index2.get.isBottom()) {
+        // Excess property against a closed target or never-valued index:
+        // report the offending property name directly rather than a raw
+        // `T is not assignable to type 'never'` mismatch (#803).
+        propName = STErrorOnTFields::displayFieldName(field1);
+        leafMsg = if (fields2.isClosedObject()) {
+          List[
+            (
+              field1.pos,
+              `Excess property '${propName}' is not allowed on a closed object type`,
+            ),
+          ]
+        } else {
+          List[
+            (
+              field1.pos,
+              `Excess property '${propName}' is forbidden by the target's ` +
+                `never-valued index signature '${TypePp::escapeName(
+                  index2.name.value,
+                )}'`,
+            ),
+          ]
+        };
+        (
+          List.Nil(),
+          if (detailForRec.maxIntermediateDepth > 0) {
+            leafMsg.concat(err.toError(subst, tenv, detailForRec))
+          } else {
+            leafMsg
+          },
+          None(),
+        )
+      } else {
+        (
+          List[
+            (
+              field1.pos,
+              `Field '${STErrorOnTFields::displayFieldName(field1)}'`,
+            ),
+            (
+              index2.pos,
+              `is not assignable to index field '${TypePp::escapeName(
+                index2.name.value,
+              )}'`,
+            ),
+          ],
+          err.toError(subst, tenv, detailForRec),
+          kind.readonlyHintPos(index2.pos),
+        )
+      }
     | STRecFieldsIndexField(err, index1, field2, kind, _fields1, _fields2) ->
       (
         List[
