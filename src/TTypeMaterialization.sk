@@ -29,7 +29,11 @@ value class MappedKeyShape(
   stringLiterals: Array<String>,
   numberLiterals: Array<String>,
   symbolLiterals: Array<String>,
-)
+) {
+  fun namedLiterals(): Array<String> {
+    this.stringLiterals.concat(this.numberLiterals)
+  }
+}
 
 // Source `readonly` / `?` flags for a single member of a homomorphic mapped
 // type target. For union targets, a key is `readonly` if any branch marks it
@@ -45,6 +49,10 @@ class HomomorphicSourceModifiers(
   numberIndexReadonly: Bool,
   symbolIndexReadonly: Bool,
 ) {
+  static fun empty(): HomomorphicSourceModifiers {
+    HomomorphicSourceModifiers(SortedMap[], SortedMap[], false, false, false)
+  }
+
   fun namedModifiers(name: String): HomomorphicMemberModifiers {
     this.named.maybeGet(name).default(HomomorphicMemberModifiers(false, false))
   }
