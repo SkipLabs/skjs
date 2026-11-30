@@ -674,11 +674,14 @@ union/intersection member, or a reference's arguments) denotes nothing.
 - **`JSON.stringify` returns `string | undefined`**:
   - **Rule**: `JSON.stringify(value: unknown, replacer?: ((key: string, value: unknown) => unknown) | ReadonlyArray<string | number> | null, space?: string | number): string | undefined`.
   - **TypeScript difference**: `lib.es5` types `JSON.stringify` as returning `string`, which is unsound because `JSON.stringify` returns `undefined` at runtime for `undefined`, functions, symbols, objects whose `toJSON()` returns `undefined`, or values omitted by a replacer. Callers must narrow the result (e.g. `if (s === undefined) ...` or `JSON.stringify(x) ?? ""`) before using string operations. The replacer callback's `value` parameter is `unknown` (matching recursive traversal of nested properties rather than only the root input type).
-- **`Object.assign` is disallowed**:
-  - **Rule**: `Object.assign` is omitted from `import-stubs/@types/skjs/index.d.ts` (alongside `Object.create`, `defineProperty`, `freeze`, `getPrototypeOf`, and `setPrototypeOf`), so calls report `Property 'assign' does not exist on this type`.
-  - **TypeScript difference**: `lib.es5` declares `Object.assign<T extends object, U>(target: T, source: U): T & U`, which mutates `target` in place with unchecked properties from `source` — overwriting fields with incompatible types, mutating `readonly` fields, and copying hidden extra properties from open structural source types — while existing references to `target` keep type `T`.
-  - **Workaround**: Create a fresh object using object spread (`{ ...a, ...b }`, rule 28) or assign individual mutable fields explicitly.
-- **Verified by**: `tests/expect-error/builtin-json-stringify-object-assign.ts`
+- **Unsound standard-library functions (`SKJS_Unsound`)**:
+  - **Rule**: Unsound standard-library functions (currently `Object.assign`, `Object.create`, `Object.defineProperty`, `Object.freeze`, `Object.getPrototypeOf`, and `Object.setPrototypeOf`) remain declared in `import-stubs/@types/skjs/index.d.ts` with return type `SKJS_Unsound<Ret, Reason>` (a transparent alias `type SKJS_Unsound<T, _Reason extends string = ""> = T` in TypeScript). Non-calling uses — such as `typeof Object.assign`, storing a reference, or referencing the property — are allowed; rejection is deferred to the last moment:
+    - Calling an unsound signature (directly, via an alias, `.call`/`.apply`/`.bind`, or a union containing an unsound function) fails with `SKJS2085` explaining why it is unsound.
+    - Assigning or passing an unsound function where a sound function type is expected (e.g., `items.map(Object.getPrototypeOf)`) fails with a subtyping error so unsoundness cannot be laundered through a sound function type.
+    - When a function has both sound and unsound overloads, calls matching a sound overload succeed and calls matching an unsound overload report `SKJS2085`.
+  - **TypeScript difference**: `lib.es5` types these `Object.*` methods as callable without soundness checks (for example, `Object.assign<T extends object, U>(target: T, source: U): T & U` mutates `target` in place, overwriting fields with incompatible types, mutating `readonly` fields, and copying hidden extra properties from open structural source types while existing references to `target` keep type `T`).
+  - **Workaround**: For `Object.assign`, create a fresh object using object spread (`{ ...a, ...b }`, rule 28) or assign individual mutable fields explicitly.
+- **Verified by**: `tests/expect-error/builtin-json-stringify-object-assign.ts`, `tests/expect-error/skjs-unsound.ts`
 
 ## Coding Guidelines for SKJS
 

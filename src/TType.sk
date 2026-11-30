@@ -1962,6 +1962,7 @@ class TFun(
   cgNodes: CGNodes,
   assertPred: ?AssertPred = None(),
   typePred: ?TypePred = None(),
+  unsoundReason: ?String = None(),
 ) uses XXHashable, Orderable {
   fun toString(subst: mutable Subst, tenv: TEnv): String {
     prettyPrintTFun(subst, tenv, this)

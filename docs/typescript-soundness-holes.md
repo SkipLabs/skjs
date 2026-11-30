@@ -943,7 +943,7 @@ function boom(): number {
 }
 ```
 
-**Test:** [tests/expect-error/builtin-json-stringify-object-assign.ts](../tests/expect-error/builtin-json-stringify-object-assign.ts) · **SKJS:** rejects — `error: Property 'assign' does not exist on this type`; `Object.assign` is omitted as disallowed in [import-stubs/@types/skjs/index.d.ts](../import-stubs/@types/skjs/index.d.ts) alongside the neighbouring merge/reflection primitives (`Object.create`, `defineProperty`, `freeze`, `getPrototypeOf`, `setPrototypeOf`). In-place property copying cannot be typed soundly over open structural object types or `readonly` targets; use object spread (`{ ...a, ...b }`) to build a fresh object instead ([skjs-rules.md](../skjs-rules.md) rules 28 and 38)
+**Test:** [tests/expect-error/builtin-json-stringify-object-assign.ts](../tests/expect-error/builtin-json-stringify-object-assign.ts) · **SKJS:** rejects — `error[SKJS2085]: This function is marked unsound in SKJS: Object.assign mutates target in place (...)`; `Object.assign` is declared via `SKJS_Unsound` in [import-stubs/@types/skjs/index.d.ts](../import-stubs/@types/skjs/index.d.ts) alongside the neighbouring reflection/mutation primitives (`Object.create`, `defineProperty`, `freeze`, `getPrototypeOf`, `setPrototypeOf`), so non-calling uses (such as `typeof Object.assign`) work while calls and assignments to sound function types are rejected with an explicit soundness diagnostic. Use object spread (`{ ...a, ...b }`) to build a fresh object instead ([skjs-rules.md](../skjs-rules.md) rules 28 and 38)
 
 ### JSON.stringify is typed `string` but returns `undefined`
 

@@ -1560,6 +1560,31 @@ base class TEnv{
   // depending on body content here would incorrectly propagate body-only edits
   // to those callers under incremental checking. `params` is consulted only
   // inside the predicate branches, so the common return type costs nothing.
+  // Unwrap a top-level `SKJS_Unsound<Ret, Reason>` return-type marker.
+  // Returns `(innerRetType, Some(reason))` when marked, or `(rty, None())`
+  // otherwise. `SKJS_Unsound` is transparent to `tsc` (`type SKJS_Unsound<T,
+  // _Reason extends string = ""> = T`) and lets unsound stdlib functions remain
+  // declared while deferring rejection to call sites and assignments to sound
+  // function types.
+  static fun unwrapUnsoundReturnType(rty: Type): (Type, ?String) {
+    rty.value match {
+    | TAInst(
+      Name(_, "SKJS_Unsound"),
+      targs,
+    ) if (targs.size() == 1 || targs.size() == 2) ->
+      reason = if (targs.size() == 2) {
+        targs[1].value match {
+        | TAStringLiteral(s) -> s
+        | _ -> ""
+        }
+      } else {
+        ""
+      };
+      (targs[0], Some(reason))
+    | _ -> (rty, None())
+    }
+  }
+
   fun normalizeReturnType(
     tcenvb: mutable TCEnvBase,
     rty: Type,
@@ -3936,19 +3961,20 @@ base class TEnv{
         | None() -> if (isShapeMethod) ImplicitShape() else NoThis()
         }
       };
+      (innerRetType, unsoundReason) = static::unwrapUnsoundReturnType(retType);
       (normRetType, assertPred, typePred) = if (
         isDeclaredSignature ||
         allowAssertPred
       ) {
         this.normalizeReturnType(
           tcenvb,
-          retType,
+          innerRetType,
           params,
           isDeclaredSignature,
           isDeclaredSignature || allowAssertPred,
         )
       } else {
-        (this.normalize(tcenvb, retType), None(), None())
+        (this.normalize(tcenvb, innerRetType), None(), None())
       };
       tfun = TFun(
         funTParams,
@@ -3960,6 +3986,7 @@ base class TEnv{
         CGNodes::singleton(cgNode),
         assertPred,
         typePred,
+        unsoundReason,
       );
       if (isMethod) {
         TFuns::singleMethod(tfun, pos)

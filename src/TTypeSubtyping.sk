@@ -615,6 +615,7 @@ base class STErrorOnTFun(f1: TFun, f2: TFun) extends STError<TFun> {
   | STRecFunReturn(STErrorOnTType)
   | STRecFunAssertPred(?STErrorOnTType)
   | STRecFunTypePred(?STErrorOnTType)
+  | STRecFunUnsound(String)
 
   fun toError(
     subst: mutable Subst,
@@ -624,6 +625,13 @@ base class STErrorOnTFun(f1: TFun, f2: TFun) extends STError<TFun> {
     detail: STErrorDetail,
   ): List<(PosRange, String)> {
     (recMsg, msgs, contraHint) = this match {
+    | STRecFunUnsound(reason, _f1, _f2) ->
+      msg = if (reason == "") {
+        "This function is marked unsound in SKJS and cannot be assigned to a sound function type"
+      } else {
+        `This function is marked unsound in SKJS (${reason}) and cannot be assigned to a sound function type`
+      };
+      (None(), List[(pos1, msg)], None())
     | STRecFunTParam(None(), i, f1, _f2) ->
       iStr = if (f1.tparams.size() > 1) ` ${i + 1}` else "";
       (
@@ -2566,6 +2574,10 @@ extension class TFun {
     restElement: (TType, Variance) -> ?TType,
     shapeCarrier: ?TType = None(),
   ): STResult<TFun> {
+    (f1.unsoundReason, f2.unsoundReason) match {
+    | (Some(reason), None()) -> return STRecFunUnsound(reason, f1, f2)
+    | _ -> void
+    };
     if (f1.tparams.size() != f2.tparams.size()) {
       return STTypeParameterMismatch(f1, f2)
     };

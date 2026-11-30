@@ -435,6 +435,10 @@ extension class TFun {
     | (Some(tp1), Some(tp2)) if (tp1 == tp2) -> Some(tp1)
     | _ -> None()
     };
+    unsoundReason = f1.unsoundReason match {
+    | Some _ -> f1.unsoundReason
+    | None() -> f2.unsoundReason
+    };
     TFun(
       clauses.toArray(),
       thisParam,
@@ -445,6 +449,7 @@ extension class TFun {
       cgNodes,
       assertPred,
       typePred,
+      unsoundReason,
     )
   }
 }

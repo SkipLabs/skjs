@@ -1752,6 +1752,9 @@ extension class TypeChecker {
           f.spreadParam,
           f.retType,
           f.cgNodes,
+          None(),
+          None(),
+          f.unsoundReason,
         ),
       )
     } else if (fieldName == "apply") {
@@ -1786,6 +1789,9 @@ extension class TypeChecker {
             None(),
             f.retType,
             f.cgNodes,
+            None(),
+            None(),
+            f.unsoundReason,
           ),
         )
       }
@@ -5217,7 +5223,13 @@ extension class TypeChecker {
       expectedParamTypes,
     );
 
-    retType = retTypeAstOpt match {
+    (innerRetTypeAstOpt, unsoundReason) = retTypeAstOpt match {
+    | Some(ast) ->
+      (inner, reason) = TEnv::unwrapUnsoundReturnType(ast);
+      (Some(inner), reason)
+    | None() -> (None(), None())
+    };
+    retType = innerRetTypeAstOpt match {
     | None() ->
       body match {
       | CBExpr(e) ->
@@ -5357,6 +5369,9 @@ extension class TypeChecker {
             spreadParam,
             retType,
             CGNodes::singleton(callingContext),
+            None(),
+            None(),
+            unsoundReason,
           ),
           pos,
         ),
@@ -6925,7 +6940,11 @@ extension class TypeChecker {
         argumentCheck,
       );
       result match {
-      | Some(rty) -> return rty
+      | Some(rty) ->
+        sig.unsoundReason.each(reason ->
+          this.reportUnsoundCall(tcenv, pos, tfuns.pos, reason)
+        );
+        return rty
       | None() ->
         failureMsgs.push(
           (
@@ -7128,8 +7147,29 @@ extension class TypeChecker {
       tcenv.results.restorePublication(publication);
       tcenv.!callAssertPredicates = savedCallAssertPredicates;
       tcenv.!callPredicates = savedCallPredicates
+    } else {
+      tfun.unsoundReason.each(reason ->
+        this.reportUnsoundCall(tcenv, pos, fPos, reason)
+      )
     };
     result
+  }
+
+  private fun reportUnsoundCall(
+    tcenv: mutable TCEnv,
+    callPos: PosRange,
+    declPos: PosRange,
+    reason: String,
+  ): void {
+    msg = if (reason == "") {
+      "This function is marked unsound in SKJS and cannot be called"
+    } else {
+      `This function is marked unsound in SKJS: ${reason}`
+    };
+    tcenv.error(
+      Array[(callPos, msg), (declPos, "Declared unsound here")],
+      SKJSCode(2085),
+    )
   }
 
   // Run the last overload signature purely for its return type, discarding

@@ -314,19 +314,70 @@ declare class Object {
   // object types, whose never index cannot absorb writes).
   static values<T>(obj: { readonly [s: string]: T }): Array<T>;
   static entries<T>(obj: { readonly [s: string]: T }): Array<[string, T]>;
-  // static assign<T extends object, U>(target: T, source: U): T & U; // disallowed: unsound in-place mutation (overwrites target fields, ignores readonly, and copies hidden properties from open source types)
-  // static create<T>(prototype: T): T; // disallowed
-  // static defineProperty<T>(obj: T, prop: string, descriptor: object): T;
-  // static freeze<T>(obj: T): T;
+  // Unsound Object methods are kept declared via SKJS_Unsound so non-calling
+  // references (e.g. `typeof Object.create`) work while calls and assignments
+  // to sound function types are rejected with a clear explanation.
+  static assign<T extends object, U>(
+    target: T,
+    source: U,
+  ): SKJS_Unsound<
+    T & U,
+    "Object.assign mutates target in place (ignoring readonly, existing field types, and open-source excess properties)"
+  >;
+  static assign(
+    target: object,
+    ...sources: ReadonlyArray<unknown>
+  ): SKJS_Unsound<
+    unknown,
+    "Object.assign mutates target in place (ignoring readonly, existing field types, and open-source excess properties)"
+  >;
+  static create(
+    o: object | null,
+  ): SKJS_Unsound<
+    object,
+    "Object.create sets a dynamic prototype chain whose inherited properties are not tracked statically"
+  >;
+  static create(
+    o: object | null,
+    properties: object,
+  ): SKJS_Unsound<
+    object,
+    "Object.create sets a dynamic prototype chain whose inherited properties are not tracked statically"
+  >;
+  static defineProperty<T>(
+    o: T,
+    p: string | number | symbol,
+    attributes: object,
+  ): SKJS_Unsound<
+    T,
+    "Object.defineProperty dynamically defines or redefines properties without updating static types"
+  >;
+  static freeze<T>(
+    o: T,
+  ): SKJS_Unsound<
+    T,
+    "Object.freeze freezes an object at runtime without revoking existing mutable references to it"
+  >;
   static getOwnPropertyNames<T>(obj: T): Array<string>;
   static getOwnPropertyDescriptor<T>(obj: T, prop: string): object | undefined;
-  // static getPrototypeOf<T>(obj: T): T; // disallowed
+  static getPrototypeOf(
+    o: unknown,
+  ): SKJS_Unsound<
+    unknown,
+    "Object.getPrototypeOf returns a dynamic prototype whose type cannot be checked statically"
+  >;
   static isExtensible<T>(obj: T): boolean;
   static isFrozen<T>(obj: T): boolean;
   static isSealed<T>(obj: T): boolean;
   static preventExtensions<T>(obj: T): T;
   static seal<T>(obj: T): T;
-  // static setPrototypeOf<T, U>(obj: T, prototype: U): T; // disallowed
+  static setPrototypeOf<T>(
+    o: T,
+    proto: object | null,
+  ): SKJS_Unsound<
+    T,
+    "Object.setPrototypeOf mutates an object's prototype chain at runtime, invalidating existing static types"
+  >;
 
   // Instance methods
   toString(): string;
@@ -590,6 +641,12 @@ type NonNullable<T> = T & {};
 /* SKJS hacks */
 
 type SKJS_Ignorable<T> = T; // & { __SKJS_Ignorable: void };
+
+// Marks a function/method signature as unsound in SKJS while keeping it
+// declared for non-calling uses (e.g. `typeof`, storing a reference).
+// Transparent to `tsc`; SKJS rejects calling the signature or assigning it to
+// a sound function type.
+type SKJS_Unsound<T, _Reason extends string = ""> = T;
 
 /* from undici-types/fetch.d.ts */
 
