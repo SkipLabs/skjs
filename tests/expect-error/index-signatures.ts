@@ -1016,35 +1016,47 @@ function mixedDualReadonlyNumWriteInf(
 // Never number index on dual-indexed object: numeric string literals ("0",
 // "Infinity", "-Infinity", "NaN") are governed by `[k: number]: never` and
 // must NOT fall back to `stringIndex`!
-// BUG: Phase 2 of getWithIndexType currently falls back to stringIndex for
-// unresolved string literals, unsoundly accepting reads and writes below.
 function mixedDualNeverNumReadZero(obj: DualNeverNum): string | undefined {
+  // @skjs-expect-error Property '0' does not exist on this type
+  // @skjs-expect-error-line2 This key is provably absent: its covering index signature is never
   return obj["0"];
 }
 
 function mixedDualNeverNumReadInf(obj: DualNeverNum): string | undefined {
+  // @skjs-expect-error Property 'Infinity' does not exist on this type
+  // @skjs-expect-error-line2 This key is provably absent: its covering index signature is never
   return obj["Infinity"];
 }
 
 function mixedDualNeverNumReadDotInf(obj: DualNeverNum): string | undefined {
+  // @skjs-expect-error Property 'Infinity' does not exist on this type
+  // @skjs-expect-error-line2 This key is provably absent: its covering index signature is never
   return obj.Infinity;
 }
 
 function mixedDualNeverNumReadOptDotInf(
   obj: DualNeverNum | undefined,
 ): string | undefined {
+  // @skjs-expect-error Property 'Infinity' does not exist on this type
+  // @skjs-expect-error-line2 This key is provably absent: its covering index signature is never
   return obj?.Infinity;
 }
 
 function mixedDualNeverNumWriteZero(obj: DualNeverNum): void {
+  // @skjs-expect-error Property '0' does not exist on this type
+  // @skjs-expect-error-line2 This key is provably absent: its covering index signature is never
   obj["0"] = "hello";
 }
 
 function mixedDualNeverNumWriteInf(obj: DualNeverNum): void {
+  // @skjs-expect-error Property 'Infinity' does not exist on this type
+  // @skjs-expect-error-line2 This key is provably absent: its covering index signature is never
   obj["Infinity"] = "hello";
 }
 
 function mixedDualNeverNumWriteDotInf(obj: DualNeverNum): void {
+  // @skjs-expect-error Property 'Infinity' does not exist on this type
+  // @skjs-expect-error-line2 This key is provably absent: its covering index signature is never
   obj.Infinity = "hello";
 }
 
@@ -1052,6 +1064,8 @@ function mixedDualNeverNumMixedRead(
   obj: DualNeverNum,
   k: "0" | "foo",
 ): string | undefined {
+  // @skjs-expect-error Property '0' does not exist on this type
+  // @skjs-expect-error-line2 This key is provably absent: its covering index signature is never
   return obj[k];
 }
 
@@ -1059,10 +1073,14 @@ function mixedDualNeverNumMixedReadInf(
   obj: DualNeverNum,
   k: "Infinity" | "bar",
 ): string | undefined {
+  // @skjs-expect-error Property 'Infinity' does not exist on this type
+  // @skjs-expect-error-line2 This key is provably absent: its covering index signature is never
   return obj[k];
 }
 
 function mixedDualNeverNumMixedWrite(obj: DualNeverNum, k: "0" | "foo"): void {
+  // @skjs-expect-error Property '0' does not exist on this type
+  // @skjs-expect-error-line2 This key is provably absent: its covering index signature is never
   obj[k] = "hello";
 }
 
@@ -1070,11 +1088,14 @@ function mixedDualNeverNumMixedWriteInf(
   obj: DualNeverNum,
   k: "Infinity" | "bar",
 ): void {
+  // @skjs-expect-error Property 'Infinity' does not exist on this type
+  // @skjs-expect-error-line2 This key is provably absent: its covering index signature is never
   obj[k] = "hello";
 }
 
 function mixedDualNeverNumNumberLit(obj: DualNeverNum): void {
-  // @skjs-expect-error This index key is not assignable to the index signature: expected 'string', got 'number'
+  // @skjs-expect-error Property '0' does not exist on this type
+  // @skjs-expect-error-line2 This key is provably absent: its covering index signature is never
   const v = obj[0];
 }
 
@@ -1098,12 +1119,14 @@ function mixedDualNeverNumNamedZeroWrite(
 // Never string index on dual-indexed object: non-numeric literal "foo" is
 // provably absent via `[k: string]: never`.
 function mixedDualNeverStrReadFoo(obj: DualNeverStr): void {
-  // @skjs-expect-error This index key is not assignable to the index signature: expected 'number', got 'string'
+  // @skjs-expect-error Property 'foo' does not exist on this type
+  // @skjs-expect-error-line2 This key is provably absent: its covering index signature is never
   const v = obj["foo"];
 }
 
 function mixedDualNeverStrMixedRead(obj: DualNeverStr, k: "0" | "foo"): void {
-  // @skjs-expect-error This index key is not assignable to the index signature: expected 'number', got 'string'
+  // @skjs-expect-error Property 'foo' does not exist on this type
+  // @skjs-expect-error-line2 This key is provably absent: its covering index signature is never
   const v = obj[k];
 }
 
@@ -1178,10 +1201,8 @@ function mixedTupleInvalidRead(tup: [string, number], k: "0" | "foo"): void {
 }
 
 // Tuple out-of-bounds checks with string numeric literals and literal unions.
-// BUG: Tuple OOB check currently only inspects single numeric literals, so
-// string numeric literals and literal unions bypass it via ReadonlyArray's
-// number index.
 function mixedTupleOobStringLit(tup: [string, number]): void {
+  // @skjs-expect-error Tuple index is out of bounds
   const v = tup["5"];
 }
 
@@ -1189,17 +1210,21 @@ function mixedTupleOobStringUnion(
   tup: [string, number],
   k: "5" | "length",
 ): void {
+  // @skjs-expect-error Tuple index is out of bounds
   const v = tup[k];
 }
 
 function mixedTupleOobNegStringLit(tup: [string, number]): void {
+  // @skjs-expect-error Tuple index is out of bounds
   const v = tup["-1"];
 }
 
 function mixedTupleOobInfStringLit(tup: [string, number]): void {
+  // @skjs-expect-error Tuple index is out of bounds
   const v = tup["Infinity"];
 }
 
 function mixedTupleOobNumberUnion(tup: [string, number], k: 0 | 5): void {
+  // @skjs-expect-error Tuple index is out of bounds
   const v = tup[k];
 }
