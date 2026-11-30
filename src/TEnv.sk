@@ -2172,7 +2172,7 @@ base class TEnv{
         // method named "new", not a construct signature (matching tsc).
         // Instance side only; like object type literals, the signatures carry
         // no implicit `this`.
-        sigTarget = if (
+        if (
           isStatic is None() &&
           cls.kind is CKInterface() &&
           fd.optional is None()
@@ -2181,17 +2181,14 @@ base class TEnv{
           | FNEmpty(_) -> Some(ownCallSigBuckets[declIdx])
           | FNNormal(Name(_, "new")) -> Some(ownNewSigBuckets[declIdx])
           | _ -> None()
+          } match {
+          | Some(target) ->
+            sigCgNode = CGNode::create(Method(fd.name, className, false));
+            sigFuns = this.funDecl(tcenvb, None(), fd, sigCgNode);
+            for (tf in sigFuns.allFuns()) target.push(tf);
+            continue
+          | None() -> void
           }
-        } else {
-          None()
-        };
-        sigTarget match {
-        | Some(target) ->
-          sigCgNode = CGNode::create(Method(fd.name, className, false));
-          sigFuns = this.funDecl(tcenvb, None(), fd, sigCgNode);
-          for (tf in sigFuns.allFuns()) target.push(tf);
-          continue
-        | None() -> void
         };
         cgNode = CGNode::create(Method(fd.name, className, metIsStatic));
         // Populate the implicit `this` type (the enclosing class instance) for
