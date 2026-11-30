@@ -43,3 +43,34 @@ function andValueNumberFalsy(n: number, s: string): 0 | string {
   // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return n && s;
 }
+
+// Pinning tests for SkipLabs/skjs#1230 in `typescript` mode:
+// Constant-truthiness non-boolean left operands (currently silent; will warn
+// in the fix commit) and non-boolean `boolean | undefined` conversions (must
+// stay silent).
+function constantTruthyObjOr(
+  o: { a: number },
+  fallback: { a: number },
+): { a: number } {
+  return o || fallback;
+}
+
+function constantFalsyNullAnd(n: null, fallback: number): null | number {
+  return n && fallback;
+}
+
+function constantEmptyStrOr(s: "", fallback: string): string {
+  return s || fallback;
+}
+
+function nullableBoolOrFalse(maybeBool: boolean | undefined): boolean {
+  // Must stay silent: converts `undefined` to `false`.
+  return maybeBool || false;
+}
+
+function nullableBoolAndTrue(
+  maybeBool: boolean | undefined,
+): undefined | boolean {
+  // Must stay silent: preserves `undefined` while collapsing truthy to `true`.
+  return maybeBool && true;
+}
