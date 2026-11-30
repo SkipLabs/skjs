@@ -92,6 +92,41 @@ expect_not_contains() {
   fi
 }
 
+# Sub-flag CLI change against persistent cache: `--allow-var` accepts
+# function-body `var` that default mode rejects with `no-var`.
+cat > "$TMPDIR/var.ts" <<'EOF'
+function g(): void {
+  var x = 1;
+  x = 2;
+}
+EOF
+
+CACHE_VAR="$TMPDIR/cache-var"
+VAR_MSG="Unexpected 'var'; use 'let' or 'const' instead"
+
+run_check_var() {
+  {
+    "$SKJS" check --keep-going --import-stubs "$STUBS" "$@" \
+      "$TMPDIR/var.ts" >/dev/null
+  } 2>&1 || true
+}
+
+out=$(run_check_var --init "$CACHE_VAR")
+expect_contains "initDefaultRejectsVar" "$VAR_MSG" "$out"
+
+out=$(run_check_var --data "$CACHE_VAR" --allow-var)
+if [ -z "$out" ]; then
+  echo "$OK ConfigChange dataRunAllowVarAcceptsVar"
+  successes=$((successes + 1))
+else
+  echo "$FAIL ConfigChange dataRunAllowVarAcceptsVar"
+  echo "  expected no diagnostics, got:"
+  echo "    ${out//$'\n'/$'\n'    }"
+  failures=$((failures + 1))
+fi
+
+out=$(run_check_var --data "$CACHE_VAR")
+expect_contains "dataRunRestoredRejectsVar" "$VAR_MSG" "$out"
 # Test exemptConstantRechecks flag across --data cache runs.
 cat > "$TMPDIR/const_recheck.ts" <<'EOF'
 const B = "b";

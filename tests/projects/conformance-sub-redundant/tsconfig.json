@@ -4,6 +4,7 @@
     "strict": true,
     "target": "ES2020",
     "conformance": true,
+    // @skjs-expect-error Option 'allowVar' is redundant when 'conformance' is true.
     "allowVar": true
   },
   "include": ["src/**/*.ts"]

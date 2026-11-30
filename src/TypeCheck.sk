@@ -58,21 +58,28 @@ class TypeChecker{
   // following a non-falling-through statement report TS7027. Read in
   // `blockStatements` (TypeCheckExpr.sk).
   allowUnreachableCode: Bool = false,
-  // Conformance mode (CLI `--conformance` / tsconfig `conformance`): relax
-  // SKJS-specific restrictions so TypeScript files check verbatim — `var`
-  // (read in `Bind`, TypeCheckStmt.sk, and in top-level `Var` resolution,
-  // TypeCheckExpr.sk) and top-level `let`/`var` (TypeCheckDef.sk). See
-  // TsCompilerOptions.conformance; SkipLabs/skjs#841 tracks real `var`
-  // semantics.
-  conformance: Bool = false,
+  // Conformance sub-options (CLI `--allow-*` / tsconfig `allow*`, all enabled
+  // by default under the umbrella `conformance` flag — see
+  // TsCompilerOptions.conformance):
+  //   - allowVar: allow function-body `var` declarations (TypeCheckStmt.sk)
+  //   - allowToplevelLetVar: allow top-level `let`/`var` (TypeCheckDef.sk,
+  //     TypeCheckExpr.sk)
+  //   - allowToplevelNonVoid: allow non-void top-level expression statements
+  //     (TypeCheckDef.sk)
+  //   - allowDefiniteAssignmentAssertion: allow class-field `foo!: T`
+  //     (TypeCheckClass.sk)
+  allowVar: Bool = false,
+  allowToplevelLetVar: Bool = false,
+  allowToplevelNonVoid: Bool = false,
+  allowDefiniteAssignmentAssertion: Bool = false,
   // Exempt narrowed-discriminant re-checks against hoisted literal-initialized
   // constants and enum members from SKJS2074 (CLI `--exempt-constant-rechecks`
   // / tsconfig `exemptConstantRechecks`). Off by default.
   exemptConstantRechecks: Bool = false,
-  // Positions of top-level let/var initializers currently being resolved in
-  // conformance mode (toplevelVarInitType, TypeCheckExpr.sk); guards circular
-  // initializers (`var a = b; var b = a;`) — re-entry yields top instead of
-  // looping forever.
+  // Positions of top-level let/var initializers currently being resolved when
+  // allowToplevelLetVar is on (toplevelVarInitType, TypeCheckExpr.sk); guards
+  // circular initializers (`var a = b; var b = a;`) — re-entry yields top
+  // instead of looping forever.
   resolvingToplevelVarInits: SortedSet<PosRange> = SortedSet[],
 } extends TEnv {
   // Apply the run's tracked config (see Config.sk). Persisted-dir closures
@@ -84,7 +91,10 @@ class TypeChecker{
       truthiness => config.compilerOptions.truthiness,
       noFallthroughCasesInSwitch => config.compilerOptions.noFallthroughCasesInSwitch,
       allowUnreachableCode => config.compilerOptions.allowUnreachableCode,
-      conformance => config.compilerOptions.conformance,
+      allowVar => config.compilerOptions.effectiveAllowVar(),
+      allowToplevelLetVar => config.compilerOptions.effectiveAllowToplevelLetVar(),
+      allowToplevelNonVoid => config.compilerOptions.effectiveAllowToplevelNonVoid(),
+      allowDefiniteAssignmentAssertion => config.compilerOptions.effectiveAllowDefiniteAssignmentAssertion(),
       exemptConstantRechecks => config.compilerOptions.exemptConstantRechecks,
       verbose => config.verbose,
     }

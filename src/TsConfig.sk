@@ -288,13 +288,18 @@ class TsCompilerOptions{
   // SKJS defaults it to false (reports TS7027 errors), where tsc leaves it
   // undefined (warnings); setting it to true suppresses TS7027.
   allowUnreachableCode: Bool = false,
-  // SKJS-specific conformance mode (CLI `--conformance`, tsconfig
-  // `"conformance": true`): relax SKJS-specific restrictions so TypeScript
-  // files can be checked verbatim, as the TypeScript conformance suite
-  // requires — `var` declarations (checked like `let`: hoisting and
-  // function scoping are not modeled, SkipLabs/skjs#841) and top-level
-  // `let`/`var`. Off by default.
+  // SKJS-specific conformance umbrella (CLI `--conformance`, tsconfig
+  // `"conformance": true`): sets the default for all conformance sub-options
+  // (`allowVar`, `allowToplevelLetVar`, `allowToplevelNonVoid`,
+  // `allowDefiniteAssignmentAssertion`) so TypeScript files can be checked
+  // verbatim, as the TypeScript conformance suite requires. Individual
+  // sub-options override the umbrella when explicitly set (like `strict` and
+  // its sub-options). Off by default.
   conformance: Bool = false,
+  allowVar: ?Bool = None(),
+  allowToplevelLetVar: ?Bool = None(),
+  allowToplevelNonVoid: ?Bool = None(),
+  allowDefiniteAssignmentAssertion: ?Bool = None(),
   // SKJS-specific option, not a tsc one: keep the user-written spelling of
   // number/bigint literals (e.g. `0xf`) for diagnostics instead of printing
   // the canonical value (rule 30, e.g. `15`). Off by default.
@@ -305,6 +310,22 @@ class TsCompilerOptions{
   // always-true comparison warning (SKJS2074). Off by default: without it,
   // only syntactic inline literals are exempt.
   exemptConstantRechecks: Bool = false,
+} {
+  fun effectiveAllowVar(): Bool {
+    this.allowVar.default(this.conformance)
+  }
+
+  fun effectiveAllowToplevelLetVar(): Bool {
+    this.allowToplevelLetVar.default(this.conformance)
+  }
+
+  fun effectiveAllowToplevelNonVoid(): Bool {
+    this.allowToplevelNonVoid.default(this.conformance)
+  }
+
+  fun effectiveAllowDefiniteAssignmentAssertion(): Bool {
+    this.allowDefiniteAssignmentAssertion.default(this.conformance)
+  }
 }
 
 class TsConfigDiag{line: Int, message: String, isWarning: Bool}
@@ -739,9 +760,26 @@ fun loadTsConfig(fs: Fs, path: String): (TsConfig, Array<TsConfigDiag>) {
       .maybeGetBool("allowImportingTsExtensions")
       .default(false);
 
-    // SKJS-specific option, not a tsc one: conformance mode (see
-    // TsCompilerOptions.conformance).
+    // SKJS-specific options, not tsc ones: conformance umbrella and its
+    // sub-options (see TsCompilerOptions.conformance).
     conformance = co.maybeGetBool("conformance").default(false);
+    for (name in conformanceSubOptions) {
+      if (conformance && co.maybeGetBool(name) == Some(true)) {
+        diags.push(
+          TsConfigDiag{
+            line => findKeyLine(rawContents, name),
+            message => `Option '${name}' is redundant when 'conformance' is true.`,
+            isWarning => true,
+          },
+        )
+      }
+    };
+    allowVar = co.maybeGetBool("allowVar");
+    allowToplevelLetVar = co.maybeGetBool("allowToplevelLetVar");
+    allowToplevelNonVoid = co.maybeGetBool("allowToplevelNonVoid");
+    allowDefiniteAssignmentAssertion = co.maybeGetBool(
+      "allowDefiniteAssignmentAssertion",
+    );
 
     // SKJS-specific option, not a tsc one: user-written literal spelling in
     // diagnostics (see TsCompilerOptions.userLiteralSpelling).
@@ -840,6 +878,10 @@ fun loadTsConfig(fs: Fs, path: String): (TsConfig, Array<TsConfigDiag>) {
       noFallthroughCasesInSwitch,
       allowUnreachableCode,
       conformance,
+      allowVar,
+      allowToplevelLetVar,
+      allowToplevelNonVoid,
+      allowDefiniteAssignmentAssertion,
       userLiteralSpelling,
       exemptConstantRechecks,
     }
@@ -926,6 +968,13 @@ const strictSubOptions: Array<String> = Array[
   "noImplicitThis",
   "alwaysStrict",
   "useUnknownInCatchVariables",
+];
+
+const conformanceSubOptions: Array<String> = Array[
+  "allowVar",
+  "allowToplevelLetVar",
+  "allowToplevelNonVoid",
+  "allowDefiniteAssignmentAssertion",
 ];
 
 const restrictedOptions: Array<String> = Array[

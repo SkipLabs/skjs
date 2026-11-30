@@ -3388,7 +3388,7 @@ extension class TypeChecker {
             // returned by a value-position (typeOnly=false) lookup.
             | EnumMemberDef _ -> void
             | FDVar(kind, name, type, value) ->
-              if (!(kind is VDKConst _) && !this.conformance) {
+              if (!(kind is VDKConst _) && !this.allowToplevelLetVar) {
                 tcenv.error(
                   Array[
                     (
@@ -3401,9 +3401,9 @@ extension class TypeChecker {
               };
               break type match {
               | None() ->
-                if (this.conformance && !(kind is VDKConst _)) {
-                  // Conformance mode: a top-level let/var reference reads at its
-                  // (widened) initializer's type.
+                if (this.allowToplevelLetVar && !(kind is VDKConst _)) {
+                  // `allowToplevelLetVar`: a top-level let/var reference reads
+                  // at its (widened) initializer's type.
                   value match {
                   | Some(init) -> this.toplevelVarInitType(tcenv, init)
                   | None() -> this.newTVar(tcenv, pos, FromUntypedVar(pos))
@@ -6346,8 +6346,8 @@ extension class TypeChecker {
     e1.value match {
     | Var(n) ->
       ty2 = this.expr(tcenv, e2, mostPrecise);
-      if (this.conformance && tcenv.scope.maybeGet(n) is None _) {
-        // Conformance mode: assignment to a top-level let/var — top-level
+      if (this.allowToplevelLetVar && tcenv.scope.maybeGet(n) is None _) {
+        // `allowToplevelLetVar`: assignment to a top-level let/var — top-level
         // names are not scope locals, so check the write against the
         // binding's type instead of going through writeVar.
         this.assignToplevelVar(tcenv, pos, n, e2, ty2)

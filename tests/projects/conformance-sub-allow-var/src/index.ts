@@ -6,7 +6,6 @@ function getNum(): number {
 }
 
 function f(): void {
-  // @skjs-expect-error Unexpected 'var'; use 'let' or 'const' instead
   var x = 1;
   x = 2;
 }

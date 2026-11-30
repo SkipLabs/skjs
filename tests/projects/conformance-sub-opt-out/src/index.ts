@@ -6,6 +6,7 @@ function getNum(): number {
 }
 
 function f(): void {
+  // @skjs-expect-error Unexpected 'var'; use 'let' or 'const' instead
   var x = 1;
   x = 2;
 }
@@ -16,6 +17,7 @@ function readTop(): number {
   return topVar;
 }
 
+// @skjs-expect-error This expression was expected to be of type 'void'
 getNum();
 
 class C {

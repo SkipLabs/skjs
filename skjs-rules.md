@@ -48,12 +48,14 @@ In tests, warnings are asserted with `// @skjs-expect-warning`; see [docs/testin
 
 ## Conformance Mode
 
-SKJS-specific option — CLI `--conformance`, tsconfig `"conformance": true` — off by default. It relaxes SKJS-specific restrictions so that TypeScript files can be checked **verbatim, without modifications**, the way the TypeScript conformance suite (`tests/ts-conformance/`) requires:
+SKJS-specific umbrella option — CLI `--conformance`, tsconfig `"conformance": true` — off by default. Like TypeScript's `strict`, setting `"conformance": true` sets the default for all four conformance sub-options to `true`, while any sub-option can be opted into individually (without `"conformance": true`) or explicitly opted out of with `false` when `"conformance": true` is set (explicitly setting a sub-option to `true` alongside `"conformance": true` emits a redundancy warning). Together they relax SKJS-specific restrictions so TypeScript files can be checked **verbatim, without modifications**, the way the TypeScript conformance suite (`tests/ts-conformance/`) requires:
 
-- `var` declarations are accepted instead of rejected with the `no-var` error (`Unexpected 'var'; use 'let' or 'const' instead`). Inside a function body a `var` is checked **like `let`**: block-scoped and mutable. Hoisting and function scoping are not modeled (tracked in SkipLabs/skjs#841), so code that relies on them is still rejected.
-- Top-level `let`/`var` are accepted instead of "toplevel let/var is not supported by SKJS". A top-level `var`/`let` reference reads at its annotation, else its widened initializer type, and top-level assignment to it is checked against that type (a top-level `const` stays read-only, TS2588). Top-level bindings do not narrow on write. Top-level expression statements of any type are also accepted (default mode requires them to be `void`).
+- **`allowVar`** (CLI `--allow-var`): `var` declarations are accepted instead of rejected with the `no-var` error (`Unexpected 'var'; use 'let' or 'const' instead`). Inside a function body a `var` is checked **like `let`**: block-scoped and mutable. Hoisting and function scoping are not modeled (tracked in SkipLabs/skjs#841), so code that relies on them is still rejected.
+- **`allowToplevelLetVar`** (CLI `--allow-toplevel-let-var`): Top-level `let`/`var` are accepted instead of "toplevel let/var is not supported by SKJS". A top-level `var`/`let` reference reads at its annotation, else its widened initializer type, and top-level assignment to it is checked against that type (a top-level `const` stays read-only, TS2588). Top-level bindings do not narrow on write.
+- **`allowToplevelNonVoid`** (CLI `--allow-toplevel-non-void`): Top-level expression statements of any type are accepted (default mode requires them to be `void`).
+- **`allowDefiniteAssignmentAssertion`** (CLI `--allow-definite-assignment-assertion`): Definite assignment assertions (`foo!: T`) on class fields are accepted and treat the field as definitely assigned (default mode rejects them).
 
-Conformance mode deliberately trades some of SKJS's stricter guarantees for tsc compatibility; the default mode remains strict.
+Conformance mode and its sub-options deliberately trade some of SKJS's stricter guarantees for tsc compatibility; the default mode remains strict.
 
 ## Key Rules & Restrictions
 
