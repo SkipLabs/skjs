@@ -956,7 +956,7 @@ function boom(): number {
 }
 ```
 
-**Test:** [tests/expect-error/builtin-json-stringify-object-assign.ts](../tests/expect-error/builtin-json-stringify-object-assign.ts) · **SKJS:** rejects — `error: Type of value is not assignable to the variable's type annotation` (`Type 'undefined'` / `is not assignable to type 'string'`); the stub in [import-stubs/@types/skjs/index.d.ts](../import-stubs/@types/skjs/index.d.ts) declares `stringify(value: unknown, replacer?: ((key: string, value: unknown) => unknown) | ReadonlyArray<string | number> | null, space?: string | number): string | undefined` ([skjs-rules.md](../skjs-rules.md) rule 38)
+**Test:** [tests/expect-error/builtin-json-stringify-object-assign.ts](../tests/expect-error/builtin-json-stringify-object-assign.ts), [tests/expect-error/json-stringify-safe-overload.ts](../tests/expect-error/json-stringify-safe-overload.ts) · **SKJS:** rejects — `error: Type of value is not assignable to the variable's type annotation` (`Type 'undefined'` / `is not assignable to type 'string'`); the stub in [import-stubs/@types/skjs/index.d.ts](../import-stubs/@types/skjs/index.d.ts) provides a safe-domain overload returning `string` for `string | number | boolean | null | { toJSON(key: string): string | number | boolean | null }` (with no function replacer) and falls back to `stringify(value: unknown, replacer?: ((key: string, value: unknown) => unknown) | ReadonlyArray<string | number> | null, space?: string | number): string | undefined` for all other inputs ([skjs-rules.md](../skjs-rules.md) rule 38)
 
 ### A promise resolved with a thenable is typed Promise<Promise<T>>, a type nothing inhabits
 

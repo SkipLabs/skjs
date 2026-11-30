@@ -513,6 +513,16 @@ declare class Date {
 declare const JSON: {
   parse<T>(text: string): T;
   stringify(
+    value:
+      | string
+      | number
+      | boolean
+      | null
+      | { toJSON(key: string): string | number | boolean | null },
+    replacer?: ReadonlyArray<string | number> | null,
+    space?: string | number,
+  ): string;
+  stringify(
     value: unknown,
     replacer?:
       | ((key: string, value: unknown) => unknown)
