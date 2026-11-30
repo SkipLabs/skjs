@@ -196,3 +196,117 @@ function fullReadonlyWithSink<T extends readonly string[]>(
   // If T = string[], mutator could call .push() on the rest array.
   mutator(args);
 }
+
+///////////////////////////////////////////////////////////////////////////////
+// Additional pins: explicit readonly, arrows/methods/constructors, caller
+// spreads, function subtyping & unions, and generic mutable constraints
+///////////////////////////////////////////////////////////////////////////////
+
+type RONumbers = readonly number[];
+type ROPair = readonly [string, number];
+type Pair = [string, number];
+type NestedNumbers = Numbers;
+type ArrayOrTuple = number[] | [string, number];
+
+// Explicit readonly rest params must always reject mutation
+function explicitReadonlyArrayMutation(...nums: readonly number[]): void {
+  // @skjs-expect-error This index key is not assignable to the index signature: expected 'number', got 'string'
+  nums.push(1);
+}
+
+function explicitReadonlyTupleMutation(
+  ...args: readonly [string, number]
+): void {
+  // @skjs-expect-error Type is not assignable to the assignment target's type
+  args[0] = "x";
+}
+
+function explicitReadonlyAliasMutation(...nums: RONumbers): void {
+  // @skjs-expect-error This index key is not assignable to the index signature: expected 'number', got 'string'
+  nums.push(1);
+}
+
+function explicitReadonlyTupleAliasMutation(...args: ROPair): void {
+  // @skjs-expect-error Type is not assignable to the assignment target's type
+  args[0] = "x";
+}
+
+// Arrow function, class method, and constructor with mutable rest params
+// (currently rejected on main because processParams converts Array->ReadonlyArray)
+function testArrowRestMutate(): void {
+  const arrowRestMutate = (...nums: number[]): Array<number> => {
+    // @skjs-expect-error This index key is not assignable to the index signature: expected 'number', got 'string'
+    nums.push(1);
+    return nums;
+  };
+}
+
+function testArrowReadonlyRest(): void {
+  const arrowReadonlyRest = (...nums: readonly number[]): void => {
+    // @skjs-expect-error This index key is not assignable to the index signature: expected 'number', got 'string'
+    nums.push(1);
+  };
+}
+
+class RestCtorContainer {
+  constructor(...nums: number[]) {
+    // @skjs-expect-error This index key is not assignable to the index signature: expected 'number', got 'string'
+    nums.push(1);
+  }
+}
+
+class RestMethodContainer {
+  mutateRest(...nums: number[]): Array<number> {
+    // @skjs-expect-error This index key is not assignable to the index signature: expected 'number', got 'string'
+    nums.push(1);
+    return nums;
+  }
+}
+
+class RestReadonlyMethodContainer {
+  readonlyRest(...nums: readonly number[]): void {
+    // @skjs-expect-error This index key is not assignable to the index signature: expected 'number', got 'string'
+    nums.push(1);
+  }
+}
+
+// Caller spreads with readonly arrays/tuples and contravariant subtyping
+function takeMutableNums(...nums: number[]): void {}
+function takeReadonlyNums(...nums: readonly number[]): void {}
+function takeMutablePair(...args: Pair): void {}
+function takeWideNums(...nums: (string | number)[]): void {}
+function takeWidePair(...args: [string | number, boolean]): void {}
+
+function testCallersAndSubtyping(
+  roNums: readonly number[],
+  roPair: readonly [string, number],
+): void {
+  takeMutableNums(...roNums);
+  takeMutablePair(...roPair);
+
+  const f1: (...args: readonly number[]) => void = takeMutableNums;
+  const f2: (...args: number[]) => void = takeReadonlyNums;
+  const f3: (...args: string[]) => void = takeWideNums;
+  const f4: (a: string, b: true) => void = takeWidePair;
+  const f5: (...args: readonly [string, true]) => void = takeWidePair;
+  const f6: (...args: readonly number[]) => void = (
+    ...nums: number[]
+  ): void => {};
+  const f7: (...args: string[]) => void = (
+    ...nums: (string | number)[]
+  ): void => {};
+}
+
+// Generic bare-TVar rest parameter with mutable tuple, nested alias, or union
+// constraint: currently NOT rejected by checkRestParamReadonly on main.
+function genericMutableTupleConstraint<T extends [string, number]>(
+  ...args: T
+): void {}
+
+function genericNestedAliasConstraint<T extends NestedNumbers>(
+  ...args: T
+): void {}
+
+function genericUnionMutableConstraint<T extends ArrayOrTuple>(
+  ...args: T
+): void {}
