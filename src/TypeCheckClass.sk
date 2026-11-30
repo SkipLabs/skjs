@@ -629,6 +629,89 @@ extension class TypeChecker {
         }
       }
     };
+    // Enforce tsc TS2391 / TS2390 contiguity for non-ambient class method
+    // and constructor overload groups: every body-less overload signature must
+    // be immediately followed by another overload signature or the
+    // implementation of the same member (same name and staticness), with no
+    // intervening fields or other methods. Interfaces and ambient classes are
+    // exempt. Trailing signatures after an implementation are handled below.
+    if (!classIsAmbient) {
+      for (decl in decls) {
+        fields = this.getClassFields(tcenvl.context, decl);
+        memberKey = (field: ClassField) -> {
+          field match {
+          | fd @ ClassFieldMethod _ ->
+            fd.name match {
+            | FNNormal(n) ->
+              Some(
+                (
+                  if (n.value == "constructor") {
+                    "constructor"
+                  } else if (fd.isStatic()) {
+                    `static:${n.value}`
+                  } else {
+                    n.value
+                  },
+                  fd,
+                ),
+              )
+            | _ -> None()
+            }
+          | _ -> None()
+          }
+        };
+        for (i in Range(0, fields.size())) {
+          memberKey(fields[i]) match {
+          | Some((key, fd)) if (!fd.hasBody) ->
+            nextIsSame = if (i + 1 < fields.size()) {
+              memberKey(fields[i + 1]) match {
+              | Some((nextKey, _)) -> nextKey == key
+              | None() -> false
+              }
+            } else {
+              false
+            };
+            if (!nextIsSame) {
+              implAfter = false;
+              for (j in Range(i + 1, fields.size())) {
+                memberKey(fields[j]) match {
+                | Some(
+                  (laterKey, laterFd),
+                ) if (laterKey == key && laterFd.hasBody) ->
+                  !implAfter = true;
+                  break void
+                | _ -> void
+                }
+              };
+              if (implAfter) {
+                if (key == "constructor") {
+                  tcenvl.error(
+                    Array[
+                      (
+                        fd.name.getPos(),
+                        "Constructor implementation is missing",
+                      ),
+                    ],
+                    TSCode(2390),
+                  )
+                } else {
+                  tcenvl.error(
+                    Array[
+                      (
+                        fd.name.getPos(),
+                        "Function implementation is missing or not immediately following the declaration",
+                      ),
+                    ],
+                    TSCode(2391),
+                  )
+                }
+              }
+            }
+          | _ -> void
+          }
+        }
+      }
+    };
     groups.each((_, members) -> {
       bodies = members.filter(fd -> fd.hasBody);
       if (bodies.size() > 1) {
@@ -737,8 +820,8 @@ extension class TypeChecker {
     });
     // Constructor overload group: same rules as methods, on the `new`
     // signatures. TS2392 (duplicate implementation) is reported in class_'s
-    // preamble; TS2391 (missing / not-last implementation) comes from
-    // constructor() per declaration.
+    // preamble; missing implementation on a body-less group comes from
+    // constructor() per declaration; a non-last implementation is checked here.
     ctors = mutable Vector[];
     for (decl in decls) {
       for (f in this.getClassFields(tcenvl.context, decl)) {
@@ -756,6 +839,22 @@ extension class TypeChecker {
     ctorArr = ctors.toArray();
     ctorBodies = ctorArr.filter(fd -> fd.hasBody);
     ctorSigs = ctorArr.filter(fd -> !fd.hasBody);
+    if (
+      !classIsAmbient &&
+      ctorBodies.size() == 1 &&
+      !ctorArr[ctorArr.size() - 1].hasBody
+    ) {
+      // tsc TS2390 / TS2391: the constructor implementation must come last.
+      tcenvl.error(
+        Array[
+          (
+            ctorArr[ctorArr.size() - 1].name.getPos(),
+            "Constructor implementation is missing",
+          ),
+        ],
+        TSCode(2390),
+      )
+    };
     if (!classIsAmbient && ctorBodies.size() == 1 && !ctorSigs.isEmpty()) {
       implFd = ctorBodies[0];
       implTFuns = this.makeConstructor(tcenvl, c.name, c.tparams, implFd);
