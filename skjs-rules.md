@@ -26,6 +26,7 @@ Diagnostics currently reported as warnings:
 
 - **Redundant nullish / destructuring ops**: redundant optional chaining (`Useless '?.'`), redundant non-null assertions (`This operator is useless` when never null/undefined), redundant destructuring defaults (`Default is useless …` / `Element is always undefined`). *(Note: `!` on an operand that is **always** null/undefined stays an **error** — otherwise `x!` would become `never` and satisfy any type unsoundly.)*
 - **Redundant boolean negation**: `This constant expression could have been simplified` on `!true` / `!false`.
+- **Redundant logical `&&` / `||` (`no-unnecessary-condition`)**: `This '&&'/'||' is unnecessary; …` when the left operand is always truthy or always falsy (unless `checkCondition` already reported an error on it), or when the left operand is purely `boolean` and the right operand is always `'true'` or `'false'` (e.g. `b && true`, `b || false`, `b && false`, `b || true`, `true && x`, `false || x`). Non-boolean value conversions (`maybeBool || false`, `obj && true`, `s || "default"`), `never` operands, and logical assignments (`&&=`, `||=`) stay silent.
 - **Confusing `void` (`no-confusing-void-expression`)**: `An expression of type 'void' cannot be used here` in `??` / `!` / `===` / `typeof` (runtime-sound and tsc-permissive).
 - **Non-thenable `await` (`await-thenable`)**: `'await' can only be applied to a Promise` (`await` passes non-thenables through unchanged at runtime, as tsc types it).
 - **`switch` lint checks**:

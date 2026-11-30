@@ -44,22 +44,24 @@ function andValueNumberFalsy(n: number, s: string): 0 | string {
   return n && s;
 }
 
-// Pinning tests for SkipLabs/skjs#1230 in `typescript` mode:
-// Constant-truthiness non-boolean left operands (currently silent; will warn
-// in the fix commit) and non-boolean `boolean | undefined` conversions (must
-// stay silent).
+// Tests for SkipLabs/skjs#1230 in `typescript` mode:
+// Constant-truthiness non-boolean left operands emit a warning, while
+// non-boolean `boolean | undefined` conversions stay silent.
 function constantTruthyObjOr(
   o: { a: number },
   fallback: { a: number },
 ): { a: number } {
+  // @skjs-expect-warning This '||' is unnecessary; the left operand is always truthy, so the right operand is never evaluated
   return o || fallback;
 }
 
 function constantFalsyNullAnd(n: null, fallback: number): null | number {
+  // @skjs-expect-warning This '&&' is unnecessary; the left operand is always falsy, so the right operand is never evaluated
   return n && fallback;
 }
 
 function constantEmptyStrOr(s: "", fallback: string): string {
+  // @skjs-expect-warning This '||' is unnecessary; the left operand is always falsy, so the right operand is always evaluated
   return s || fallback;
 }
 

@@ -8,6 +8,7 @@ type N = { a: number };
 // `x === null || true`: the whole condition is tautologically true,
 // so no narrowing should apply — x remains N | null.
 function testOrTrueNoRefinement(x: N | null): void {
+  // @skjs-expect-warning This '||' is unnecessary; the right operand is always 'true', so the result is always 'true'
   if (x === null || true) {
     // x is still N | null
     // @skjs-expect-error Property access is not allowed on this type
@@ -17,6 +18,7 @@ function testOrTrueNoRefinement(x: N | null): void {
 
 // `x === null && true`: both operands must be true, so x narrows to null.
 function testAndTrueRefines(x: N | null): void {
+  // @skjs-expect-warning This '&&' is unnecessary; the right operand is always 'true', so this evaluates to the left operand
   if (x === null && true) {
     const y: null = x;
   }

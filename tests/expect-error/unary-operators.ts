@@ -77,6 +77,7 @@ function literalMixedPlus(x: "a" | bigint): void {
 // Test unary operators in expressions
 const expr1: number = -(10 + 5);
 const expr2: number = ~(8 - 3);
+// @skjs-expect-warning This '&&' is unnecessary; the left operand is always truthy, so the right operand is always evaluated
 const expr3: boolean = !(true && false);
 
 // Test unary operators with type inference
