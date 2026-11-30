@@ -19,7 +19,8 @@ function testShadowKeyVar(v: { [key: string]: number }): void {
   for (const k in v) {
     {
       const k = "missing";
-      // PIN: shadowed `k` is not the loop key; currently accepted unsoundly
+      // Shadowed `k` is not the loop key
+      // @skjs-expect-error The non-null assertion operator '!' is not allowed
       const val: number = v[k]!;
     }
   }
@@ -29,7 +30,8 @@ function testShadowIterableVar(v: { [key: string]: number }): void {
   for (const k in v) {
     {
       const v: { [key: string]: number } = {};
-      // PIN: shadowed `v` is a different object; currently accepted unsoundly
+      // Shadowed `v` is a different object
+      // @skjs-expect-error The non-null assertion operator '!' is not allowed
       const val: number = v[k]!;
     }
   }
@@ -41,14 +43,15 @@ function testShadowDottedIterableRoot(obj: {
   for (const k in obj.field) {
     {
       const obj: { field: { [key: string]: number } } = { field: {} };
-      // PIN: shadowed `obj` is a different object; currently accepted unsoundly
+      // Shadowed `obj` is a different object
+      // @skjs-expect-error The non-null assertion operator '!' is not allowed
       const val: number = obj.field[k]!;
     }
   }
 }
 
 ///////////////////////////////////////////////////////////////////////////////
-// 2. Closures / arrow functions / function expressions inside for..in
+// 2. Closures / arrow functions inside for..in
 ///////////////////////////////////////////////////////////////////////////////
 
 function testClosureExprBodyEscapes(v: {
@@ -56,7 +59,8 @@ function testClosureExprBodyEscapes(v: {
 }): () => number {
   let saved: () => number = () => 0;
   for (const k in v) {
-    // PIN: closure may run later after `v` is mutated; currently accepted unsoundly
+    // Closure may run later after `v` is mutated
+    // @skjs-expect-error The non-null assertion operator '!' is not allowed
     const fn = (): number => v[k]!;
     saved = fn;
   }
@@ -69,7 +73,8 @@ function testClosureBlockBodyEscapes(v: {
   let saved: () => number = () => 0;
   for (const k in v) {
     const fn = (): number => {
-      // PIN: closure may run later after `v` is mutated; currently accepted unsoundly
+      // Closure may run later after `v` is mutated
+      // @skjs-expect-error The non-null assertion operator '!' is not allowed
       return v[k]!;
     };
     saved = fn;
@@ -84,8 +89,7 @@ function testUncalledClosureDoesNotTaintOuter(v: {
     const _helper = (): void => {
       someFunc();
     };
-    // PIN: uncalled closure body currently leaks markForInImpure to outer for..in
-    // @skjs-expect-error The non-null assertion operator '!' is not allowed here
+    // Safe: uncalled closure body does not taint the enclosing for..in loop
     const val: number = v[k]!;
   }
 }
@@ -100,7 +104,8 @@ async function testAwaitBeforeBang(
 ): Promise<void> {
   for (const k in v) {
     await p;
-    // PIN: `await` suspends execution and allows concurrent mutation; currently accepted unsoundly
+    // `await` suspends execution and allows concurrent mutation
+    // @skjs-expect-error The non-null assertion operator '!' is not allowed here
     const val: number = v[k]!;
   }
 }
@@ -122,7 +127,8 @@ function testForOfBeforeBang(
     for (const _x of xs) {
       // iterator protocol runs arbitrary code
     }
-    // PIN: `for..of` invokes iterator hooks; currently accepted unsoundly
+    // `for..of` invokes iterator hooks
+    // @skjs-expect-error The non-null assertion operator '!' is not allowed here
     const val: number = v[k]!;
   }
 }
@@ -136,7 +142,8 @@ function testInnerForWithCallBeforeBangOnNextIter(v: {
 }): void {
   for (const k in v) {
     for (let i = 0; i < 2; i++) {
-      // PIN: on i=1, `someFunc()` from i=0 already ran; currently accepted unsoundly
+      // On i=1, `someFunc()` from i=0 already ran
+      // @skjs-expect-error The non-null assertion operator '!' is not allowed here
       const val: number = v[k]!;
       someFunc();
     }
@@ -149,7 +156,8 @@ function testInnerWhileWithCallBeforeBangOnNextIter(v: {
   for (const k in v) {
     let done = false;
     while (!done) {
-      // PIN: on iter 2, `someFunc()` from iter 1 already ran; currently accepted unsoundly
+      // On iter 2, `someFunc()` from iter 1 already ran
+      // @skjs-expect-error The non-null assertion operator '!' is not allowed here
       const val: number = v[k]!;
       someFunc();
       done = true;
@@ -178,7 +186,8 @@ function testReassignIterableAfterBang(
   other: { [key: string]: number },
 ): void {
   for (const k in v) {
-    // PIN: on iter 2, `v` points to `other` while `k` is from original `v`; currently accepted unsoundly
+    // On iter 2, `v` points to `other` while `k` is from original `v`
+    // @skjs-expect-error The non-null assertion operator '!' is not allowed here
     const val: number = v[k]!;
     v = other;
   }
@@ -193,7 +202,8 @@ function testCapturedIterableReboundByCallAfterBang(
     v = other;
   };
   for (const k in v) {
-    // PIN: on iter 2, `swap()` rebound `v` to `other`; currently accepted unsoundly
+    // On iter 2, `swap()` rebound `v` to `other`
+    // @skjs-expect-error The non-null assertion operator '!' is not allowed here
     const val: number = v[k]!;
     swap();
   }
@@ -204,7 +214,8 @@ function testDotIterableFieldReassignedAfterBang(
   other: { [key: string]: number },
 ): void {
   for (const k in obj.field) {
-    // PIN: on iter 2, `obj.field` points to `other`; currently accepted unsoundly
+    // On iter 2, `obj.field` points to `other`
+    // @skjs-expect-error The non-null assertion operator '!' is not allowed here
     const val: number = obj.field[k]!;
     obj.field = other;
   }
@@ -214,7 +225,8 @@ function testDotIterableCallAfterBang(obj: {
   field: { [key: string]: number };
 }): void {
   for (const k in obj.field) {
-    // PIN: on iter 2, `someFunc()` may have replaced `obj.field`; currently accepted unsoundly
+    // On iter 2, `someFunc()` may have replaced `obj.field`
+    // @skjs-expect-error The non-null assertion operator '!' is not allowed here
     const val: number = obj.field[k]!;
     someFunc();
   }
@@ -225,7 +237,8 @@ function testDotIterableRootReassignedAfterBang(
   otherObj: { field: { [key: string]: number } },
 ): void {
   for (const k in obj.field) {
-    // PIN: on iter 2, `obj` points to `otherObj`; currently accepted unsoundly
+    // On iter 2, `obj` points to `otherObj`
+    // @skjs-expect-error The non-null assertion operator '!' is not allowed here
     const val: number = obj.field[k]!;
     obj = otherObj;
   }

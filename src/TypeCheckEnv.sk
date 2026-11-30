@@ -88,17 +88,23 @@ mutable class TCEnvLight{} extends TCEnvBase {}
 // is a dotted path (e.g. `for (k in v)` or `for (k in a.b)`).
 private class ForInContext{
   keyVar: String, // "k" in for(k in v)
+  keyBindingPos: ?PosRange, // lexical binding identity of `k`
   iterableKey: List<String>, // path segments for iterable (e.g. List["a", "b", "c"])
-  impureCall: ?PosRange = None(), // position of first call/new that broke purity
+  iterableRootPos: ?PosRange, // lexical binding identity of iterable root (`v` or `a`)
+  impureCall: ?PosRange = None(), // position of first side effect that broke purity
+  iterableRebound: Bool = false, // true when `impureCall` can replace the iterable across iterations
   outer: ?ForInContext = None(), // enclosing for-in context (stack)
 } {
-  // Convert an expression to a path key for iterable matching.
+  // Convert an expression to its root Name and path key for iterable matching.
   // Supports simple variables and dotted paths (e.g. `v`, `a.b.c`).
-  static fun exprToKey(e: Expr, suffix: List<String> = List[]): ?List<String> {
+  static fun exprToKeyWithRoot(
+    e: Expr,
+    suffix: List<String> = List[],
+  ): ?(Name, List<String>) {
     e.value match {
-    | Var(name) -> Some(List.Cons(name.value, suffix))
+    | Var(name) -> Some((name, List.Cons(name.value, suffix)))
     | Dot(NormalDot(), inner, field) ->
-      static::exprToKey(inner, List.Cons(field.value, suffix))
+      static::exprToKeyWithRoot(inner, List.Cons(field.value, suffix))
     | _ -> None()
     }
   }
@@ -720,13 +726,37 @@ mutable class TCEnv private {
     this.forInContext
   }
 
-  mutable fun enterForIn(keyVar: String, iterableKey: List<String>): void {
+  mutable fun withForIn<T>(
+    keyVar: String,
+    keyBindingPos: ?PosRange,
+    iterableKey: List<String>,
+    iterableRootPos: ?PosRange,
+    initialImpure: ?PosRange,
+    f: () -> T,
+  ): T {
     this.!forInContext = Some(
-      ForInContext{keyVar, iterableKey, outer => this.forInContext},
-    )
+      ForInContext{
+        keyVar,
+        keyBindingPos,
+        iterableKey,
+        iterableRootPos,
+        impureCall => initialImpure,
+        iterableRebound => initialImpure.isSome(),
+        outer => this.forInContext,
+      },
+    );
+    try {
+      res = f();
+      this.popForIn();
+      res
+    } catch {
+    | exn ->
+      this.popForIn();
+      throw exn
+    }
   }
 
-  mutable fun exitForIn(): void {
+  private mutable fun popForIn(): void {
     this.forInContext match {
     | None() -> internal_error("Exiting empty for-in context")
     | Some(

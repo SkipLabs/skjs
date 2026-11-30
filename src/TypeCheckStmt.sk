@@ -256,6 +256,11 @@ extension class TypeChecker {
         };
         tcenv.forgetLoopObjectRefinements(this, loopScope, fieldInvalidation)
       };
+      // An inner `for` loop with calls or writes runs those effects on its
+      // back-edge before subsequent iterations of its body.
+      writes.firstEffectPos().each(effectPos ->
+        tcenv.markForInImpure(effectPos)
+      );
       tcenv.!scope = loopScope;
       preHeader = loopScope.copyRefs();
       this.checkBool(tcenv, cond);
@@ -369,24 +374,6 @@ extension class TypeChecker {
         )
       );
 
-      // Enter for-in context for safe v[k]! detection
-      enteredForIn =
-        kind is ForIn() &&
-        initStmt.value match {
-        | Bind(_, bindings) if (bindings.size() == 1) ->
-          bindings[0].pat.value match {
-          | PVar(keyVar) ->
-            ForInContext::exprToKey(iterable) match {
-            | Some(iterableKey) ->
-              tcenv.enterForIn(keyVar.value, iterableKey);
-              true
-            | None() -> false
-            }
-          | _ -> false
-          }
-        | _ -> false
-        };
-
       firstLocalSkolem = tcenv.subst.skolemCheckpoint();
       loopScope = tcenv.mcreateSubScope{isLoop => true};
       tcenv.!scope = loopScope;
@@ -409,9 +396,80 @@ extension class TypeChecker {
         };
         tcenv.forgetLoopObjectRefinements(this, loopScope, fieldInvalidation)
       };
-      ((loopBody, bodyTerm), catcher) = tcenv.withJumpCatcher(true, () ->
-        this.block(tcenv, block)
-      );
+      // `for..of` invokes `[Symbol.iterator]` and `.next()` before/between
+      // iterations; an inner `for..in` with calls or writes can likewise
+      // mutate an enclosing `for..in` collection before its next iteration.
+      if (kind is ForOf()) {
+        tcenv.markForInImpure(st.pos)
+      } else {
+        writes.firstEffectPos().each(effectPos ->
+          tcenv.markForInImpure(effectPos)
+        )
+      };
+      // Compute for-in context for safe `v[k]!` detection, checking whether
+      // the loop body can rebind or replace the iterable across iterations
+      // (JS evaluates the iterable once, so rebinding it makes subsequent
+      // keys belong to the old object).
+      forInEntry = if (kind is ForIn()) {
+        initStmt.value match {
+        | Bind(_, bindings) if (bindings.size() == 1) ->
+          bindings[0].pat.value match {
+          | PVar(keyVar) ->
+            ForInContext::exprToKeyWithRoot(iterable).map(rootAndKey -> {
+              (rootName, iterableKey) = rootAndKey;
+              initialImpure = writes.namePos.maybeGet(rootName.value) match {
+              | Some(writePos) -> Some(writePos)
+              | None() ->
+                if (
+                  writes.hasCallEffects &&
+                  this.canForInRootBeReassignedByCall(
+                    tcenv,
+                    scopeCopy,
+                    rootName,
+                  )
+                ) {
+                  writes.callEffectPos
+                } else if (
+                  iterableKey.size() > 1 &&
+                  (writes.hasCallEffects || writes.unknown)
+                ) {
+                  writes.callEffectPos match {
+                  | Some _ -> writes.callEffectPos
+                  | None() -> writes.unknownPos
+                  }
+                } else {
+                  None()
+                }
+              };
+              (
+                keyVar.value,
+                initScope.bindingPos(keyVar),
+                iterableKey,
+                scopeCopy.bindingPos(rootName),
+                initialImpure,
+              )
+            })
+          | _ -> None()
+          }
+        | _ -> None()
+        }
+      } else {
+        None()
+      };
+      ((loopBody, bodyTerm), catcher) = forInEntry match {
+      | Some(
+        (keyVar, keyBindingPos, iterableKey, iterableRootPos, initialImpure),
+      ) ->
+        tcenv.withForIn(
+          keyVar,
+          keyBindingPos,
+          iterableKey,
+          iterableRootPos,
+          initialImpure,
+          () -> tcenv.withJumpCatcher(true, () -> this.block(tcenv, block)),
+        )
+      | None() -> tcenv.withJumpCatcher(true, () -> this.block(tcenv, block))
+      };
       tcenv.popScopeReplace(loopBody);
       for (snap in catcher.continues) {
         loopScope.uniteSnapshot(tcenv.subst, this, snap)
@@ -429,7 +487,6 @@ extension class TypeChecker {
       // Exhaustion and IteratorClose happen after the last body observation,
       // including an early break. Do not export that observation past the loop.
       if (kind is ForOf()) tcenv.invalidateCallEffects(this, Some(st.pos));
-      if (enteredForIn) tcenv.exitForIn();
       StmtTermination::expr(iterable).thenk(() ->
         CondTermination::any.loop_(() -> bodyTerm)
       )
@@ -458,6 +515,11 @@ extension class TypeChecker {
         };
         tcenv.forgetLoopObjectRefinements(this, loopScope, fieldInvalidation)
       };
+      // An inner `while` loop with calls or writes runs those effects on its
+      // back-edge before subsequent iterations of its body.
+      writes.firstEffectPos().each(effectPos ->
+        tcenv.markForInImpure(effectPos)
+      );
       tcenv.!scope = loopScope;
       preHeader = loopScope.copyRefs();
       this.checkBool(tcenv, cond);
@@ -1253,6 +1315,21 @@ extension class TypeChecker {
         exits.push(breakScope)
       };
       tcenv.mergeScopes(this, exits.toArray(), false)
+    }
+  }
+
+  // Whether `rootName` (the root identifier of a `for..in` iterable) could be
+  // rebound by a call inside the loop body.
+  private fun canForInRootBeReassignedByCall(
+    tcenv: mutable TCEnv,
+    scope: readonly Scope,
+    rootName: Name,
+  ): Bool {
+    scope.isLocalMutableAndWritten(rootName) match {
+    | Some(res) -> res
+    | None() ->
+      defs = this.defMap.getAll(tcenv, rootName, false, false);
+      defs.isEmpty() || defs.any(def -> !(def is FDVar(VDKConst(), _, _, _)))
     }
   }
 }
