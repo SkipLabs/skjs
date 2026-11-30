@@ -65,7 +65,12 @@ mutable class CallSubtypePlan private {
         .map(o -> (o.source, o.target))
         .collect(Array);
       tcenv.subst.proveSubtypes(tenv, operands) match {
-      | SubtypesProved() -> true
+      | SubtypesProved() ->
+        for (o in this.obligations) {
+          pos = o.messages.maybeGet(0).map(m -> m.i0).default(o.source.pos);
+          tenv.checkMisusedPromiseReturn(tcenv, pos, o.source, o.target)
+        };
+        true
       | SubtypesUnproved(index, why) ->
         obligation = this.obligations[index];
         tcenv.subtypingError(

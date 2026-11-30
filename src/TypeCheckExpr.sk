@@ -1528,6 +1528,7 @@ extension class TypeChecker {
         } else {
           TType::isSub(tcenv.subst, this, aliasType, annot) match {
           | STOk() ->
+            this.checkMisusedPromiseReturn(tcenv, e.pos, aliasType, annot);
             if (viewSrcTracked && !annotObjBranches.isEmpty()) {
               e.value match {
               | Var(local) -> tcenv.recordLocalObjectView(local, annot)

@@ -1,7 +1,5 @@
 // #1229: Warn when a Promise/thenable-returning function is provided where a
 // pure `void` return is expected (`@typescript-eslint/no-misused-promises`).
-// Pinned before the fix: currently all of these are accepted silently with no
-// warning.
 
 type MyThenable = {
   then(onfulfilled: (value: number) => void): void;
@@ -33,17 +31,26 @@ async function asyncDecl(): Promise<number> {
 
 // 1. Variable initializers and assignments
 function misusedVariableAndAssignment(b: boolean, thenable: MyThenable): void {
+  // @skjs-expect-warning Promise-returning function provided where a 'void' return was expected
   const f1: () => void = async () => 42;
+  // @skjs-expect-warning Promise-returning function provided where a 'void' return was expected
   const f2: () => void = async () => {};
+  // @skjs-expect-warning Promise-returning function provided where a 'void' return was expected
   const f3: () => void = () => Promise.resolve(1);
+  // @skjs-expect-warning Promise-returning function provided where a 'void' return was expected
   const f4: () => void = asyncDecl;
   let f5: () => void = () => {};
+  // @skjs-expect-warning Promise-returning function provided where a 'void' return was expected
   f5 = async () => 1;
+  // @skjs-expect-warning Promise-returning function provided where a 'void' return was expected
   const f6: () => void = () => (b ? Promise.resolve(1) : 1);
+  // @skjs-expect-warning Promise-returning function provided where a 'void' return was expected
   const f7: () => void = () => thenable;
+  // @skjs-expect-warning Promise-returning function provided where a 'void' return was expected
   const f8: (() => void) | undefined = async () => 1;
   const asyncFn = async () => 1;
   const syncFn = () => 2;
+  // @skjs-expect-warning Promise-returning function provided where a 'void' return was expected
   const f9: () => void = b ? asyncFn : syncFn;
   f1();
   f2();
@@ -61,36 +68,50 @@ function misusedVariableAndAssignment(b: boolean, thenable: MyThenable): void {
 function misusedFromConstrained<T extends Promise<number>>(
   get: () => T,
 ): () => void {
+  // @skjs-expect-warning Promise-returning function provided where a 'void' return was expected
   return get;
 }
 
 // 2. Call arguments and parameter defaults
 function misusedCallArguments(items: number[]): void {
+  // @skjs-expect-warning Promise-returning function provided where a 'void' return was expected
   runSync(async () => 42);
+  // @skjs-expect-warning Promise-returning function provided where a 'void' return was expected
   runSync(async () => {});
+  // @skjs-expect-warning Promise-returning function provided where a 'void' return was expected
   items.forEach(async (x) => {
     void (await Promise.resolve(x));
   });
+  // @skjs-expect-warning Promise-returning function provided where a 'void' return was expected
   runGeneric<void>(async () => 42);
+  // @skjs-expect-warning Promise-returning function provided where a 'void' return was expected
   runOptional(async () => 42);
 }
 
+// @skjs-expect-warning Promise-returning function provided where a 'void' return was expected
 function misusedDefaultParam(cb: () => void = async () => 42): void {
   void cb();
 }
 
 // 3. Return statement
 function misusedReturn(): () => void {
+  // @skjs-expect-warning Promise-returning function provided where a 'void' return was expected
   return async () => 42;
 }
 
 // 4. Object properties, records, arrays, tuples
 function misusedContainers(): void {
+  // @skjs-expect-warning Promise-returning function provided where a 'void' return was expected
   const cfg: { onClick: () => void } = { onClick: async () => 42 };
+  // @skjs-expect-warning Promise-returning function provided where a 'void' return was expected
   const rec: Record<string, () => void> = { save: async () => 42 };
+  // @skjs-expect-warning Promise-returning function provided where a 'void' return was expected
   const arr: (() => void)[] = [async () => 42];
+  // @skjs-expect-warning Promise-returning function provided where a 'void' return was expected
   const roArr: readonly (() => void)[] = [async () => 42];
+  // @skjs-expect-warning Promise-returning function provided where a 'void' return was expected
   const tup: [() => void, number] = [async () => 42, 1];
+  // @skjs-expect-warning Promise-returning function provided where a 'void' return was expected
   arr.push(async () => 42);
   cfg.onClick();
   const save = rec["save"];
@@ -113,6 +134,7 @@ interface SyncRunner {
   run(): void;
 }
 
+// @skjs-expect-warning Promise-returning function provided where a 'void' return was expected
 class AsyncImplRunner implements SyncRunner {
   async run(): Promise<void> {
     await Promise.resolve(undefined);
@@ -123,6 +145,7 @@ class BaseSyncRunner {
   run(): void {}
 }
 
+// @skjs-expect-warning Promise-returning function provided where a 'void' return was expected
 class AsyncSubRunner extends BaseSyncRunner {
   async run(): Promise<void> {
     await Promise.resolve(undefined);
