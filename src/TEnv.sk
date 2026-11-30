@@ -5800,22 +5800,35 @@ base class TEnv{
           ty.expandToClauses(scratch, readEnv, Covariant()),
           pos,
           name -> readEnv.newObject(scratch, name, Array[]),
+          t ->
+            t.isBottom() ||
+              (t.expandToVectors(scratch, readEnv, Some(Covariant())) match {
+              | Some((insts, clauses)) -> insts.isEmpty() && clauses.isEmpty()
+              | None() -> false
+              })
+          ,
         )
       ,
     )
   }
 
   // Exact `keyof` over expanded clauses.
-  // `keyof` is contravariant:
+  // `keyof` is contravariant on width subtyping, unions, and `never`/`unknown`:
   //   - `keyof unknown` = `never`
   //   - `keyof never`   = `string | number | symbol`
   //   - `keyof (A | B)` = `(keyof A) & (keyof B)`
-  // For an object branch with a non-bottom string index, JS coerces numeric
-  // keys to strings so the index contributes both `string` and `number`.
+  // Note: `keyof` is NOT purely contravariant over index signatures /
+  // `Closed<T>` (`Closed<{ a: number }> <: { readonly [k: string]: unknown }`,
+  // yet `"a" <: string | number`), so callers must never assume
+  // `T <: U ==> keyof U <: keyof T` in general.
+  // For an object branch with a non-bottom user-declared string index, JS
+  // coerces numeric keys to strings so the index contributes both `string` and
+  // `number`.
   fun keyOfFromClauses(
     clauses: Clauses,
     pos: PosRange,
     boxedClass: Name -> TObject,
+    isBottomType: TType -> Bool = t -> t.isBottom(),
   ): TType {
     this.checkAbstractProjection(clauses, pos, "keyof");
     // `keyof unknown` is `never`: an unknown value guarantees no keys.
@@ -5906,7 +5919,7 @@ base class TEnv{
             isDeclaredKeyIndex = (idx: TField) ->
               !idx.isSynthetic() &&
                 !idx.isSpreadExcessIndex() &&
-                !idx.get.isBottom();
+                !isBottomType(idx.get);
             fields.stringIndex.each(idx ->
               if (isDeclaredKeyIndex(idx)) {
                 !allStrings = true;
