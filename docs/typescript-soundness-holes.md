@@ -495,6 +495,23 @@ function badDual(
 
 **Test:** [tests/expect-error/index-signatures.ts](../tests/expect-error/index-signatures.ts) · **SKJS:** rejects — `error: Type is not assignable to the assignment target's type`. SKJS intersects the index setter with every reachable declared-field setter and (for a non-literal `string` key) every branch's `number` index setter; a `readonly` field or `readonly`/`never` number index contributes a `never` setter, making the write unsatisfiable ([skjs-rules.md](../skjs-rules.md) rule 28)
 
+### Non-literal index access bypasses `private` member visibility
+
+On a class that declares both an index signature and a `private` field or method, `tsc` rejects `c.secret` and `c["secret"]` (TS2341), yet silently accepts `c[k]` and `c[k] = v` for any non-literal `k: string` (and likewise `c[n]` for a `private` numeric property or `c[s]` for a `private` unique-symbol property). Because `k` can hold `"secret"` at runtime, external callers (and subclasses) can read and overwrite private state without a cast or error.
+
+```ts
+class PrivateBox {
+  [k: string]: number;
+  private secret: number = 42;
+}
+function leak(c: PrivateBox, k: string): number {
+  c[k] = 0; // tsc: OK — overwrites `c.secret` when k === "secret"
+  return c[k]; // tsc: OK — reads `c.secret` when k === "secret"
+}
+```
+
+**Test:** [tests/expect-error/private-fields.ts](../tests/expect-error/private-fields.ts) · **SKJS:** rejects — `error: Property 'secret' is private and only accessible within class 'PrivateBox'` (TS2341). Non-literal bracket reads and writes run `checkFieldAccess` on every reachable declared field or method for the key kind; same-class access and disjoint key kinds (e.g. `c[n]` when the only `private` field is non-numeric) stay allowed ([skjs-rules.md](../skjs-rules.md) rule 28)
+
 ### Writes through a union-typed receiver use the union, not the intersection, of the arms' setters
 
 For an assignment target whose receiver is a union, tsc computes a single property/index type as the *union* of the per-arm types and checks the assigned value against it — the same type it uses for reads. Exactly one arm describes the runtime value, so if `x` is the `{ [k: number]: string }` arm the write stores `42` in a slot every reader of that type is promised holds a `string`, and a later `x[0].toUpperCase()` crashes. A sound write must satisfy the *intersection* of the arms' setters. Not array-specific: the named-property form `function f(x: { a: number } | { a: string }) { x.a = 42; }` is accepted too.

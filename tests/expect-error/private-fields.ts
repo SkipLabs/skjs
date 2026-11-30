@@ -205,3 +205,221 @@ class WithPrivateSymbolMethod {
     return this[symKey]();
   }
 }
+
+// ============================================================================
+// Dynamic (non-literal) bracket access through an index signature on a class
+// with private fields or methods (#420)
+// ============================================================================
+
+class PrivateStringIndex {
+  [k: string]: number;
+  private secret: number = 42;
+
+  // Static methods do not add instance properties, so this class's instance
+  // only has `[k: string]: number` and `private secret: number`.
+  static readOther(c: PrivateStringIndex, k: string): number | undefined {
+    return c[k];
+  }
+
+  static writeOther(c: PrivateStringIndex, k: string): void {
+    c[k] = 2;
+  }
+}
+
+class PrivateStringIndexSelf {
+  [k: string]: unknown;
+  private secret: number = 42;
+
+  inSameRead(k: string): unknown {
+    return this[k];
+  }
+}
+
+// Non-literal string read/write checks checkFieldAccess for reachable private
+// fields on PrivateStringIndex.
+function dynamicStringReadPrivate(
+  c: PrivateStringIndex,
+  k: string,
+): number | undefined {
+  // @skjs-expect-error Property 'secret' is private and only accessible within class 'PrivateStringIndex'
+  return c[k];
+}
+
+function dynamicStringWritePrivate(c: PrivateStringIndex, k: string): void {
+  // @skjs-expect-error Property 'secret' is private and only accessible within class 'PrivateStringIndex'
+  c[k] = 999;
+}
+
+function forInReadPrivate(c: PrivateStringIndex): number {
+  let acc = 0;
+  for (const k in c) {
+    // @skjs-expect-error Property 'secret' is private and only accessible within class 'PrivateStringIndex'
+    const v = c[k]!;
+    acc += v;
+  }
+  return acc;
+}
+
+class PrivateStringIndexSub extends PrivateStringIndex {
+  static readParentDynamic(
+    c: PrivateStringIndexSub,
+    k: string,
+  ): number | undefined {
+    // @skjs-expect-error Property 'secret' is private and only accessible within class 'PrivateStringIndex'
+    return c[k];
+  }
+}
+
+class PrivateStringIndexSubWrite extends PrivateStringIndex {
+  static writeParentDynamic(c: PrivateStringIndexSubWrite, k: string): void {
+    // @skjs-expect-error Property 'secret' is private and only accessible within class 'PrivateStringIndex'
+    c[k] = 3;
+  }
+}
+
+// Non-numeric private field cannot be hit by a number key — safe and allowed.
+function dynamicNumberReadNonNumericPrivate(
+  c: PrivateStringIndex,
+  n: number,
+): number | undefined {
+  return c[n];
+}
+
+function dynamicNumberWriteNonNumericPrivate(
+  c: PrivateStringIndex,
+  n: number,
+): void {
+  c[n] = 10;
+}
+
+class PrivateNumberIndex {
+  [k: number]: number;
+  private 0: number = 7;
+
+  inSameRead(n: number): number | undefined {
+    return this[n];
+  }
+
+  inSameWrite(n: number): void {
+    this[n] = 8;
+  }
+}
+
+function dynamicNumberReadPrivate(
+  c: PrivateNumberIndex,
+  n: number,
+): number | undefined {
+  // @skjs-expect-error Property '0' is private and only accessible within class 'PrivateNumberIndex'
+  return c[n];
+}
+
+function dynamicNumberWritePrivate(c: PrivateNumberIndex, n: number): void {
+  // @skjs-expect-error Property '0' is private and only accessible within class 'PrivateNumberIndex'
+  c[n] = 9;
+}
+
+class PrivateNonFiniteNumberIndex {
+  [k: number]: number;
+  private Infinity: number = 1;
+}
+
+function dynamicNumberReadNonFinitePrivate(
+  c: PrivateNonFiniteNumberIndex,
+  n: number,
+): number | undefined {
+  // @skjs-expect-error Property 'Infinity' is private and only accessible within class 'PrivateNonFiniteNumberIndex'
+  return c[n];
+}
+
+class PrivateMethodWithIndex {
+  [k: string]: unknown;
+  private helper(): number {
+    return 1;
+  }
+
+  inSameRead(k: string): unknown {
+    return this[k];
+  }
+}
+
+function dynamicStringReadPrivateMethod(
+  c: PrivateMethodWithIndex,
+  k: string,
+): unknown {
+  // @skjs-expect-error Property 'helper' is private and only accessible within class 'PrivateMethodWithIndex'
+  return c[k];
+}
+
+const privIdxSym: unique symbol = Symbol("privIdxSym");
+class PrivateSymbolIndex {
+  [k: symbol]: unknown;
+  private [privIdxSym](): number {
+    return 5;
+  }
+
+  inSameRead(s: symbol): unknown {
+    return this[s];
+  }
+}
+
+function dynamicSymbolReadPrivate(c: PrivateSymbolIndex, s: symbol): unknown {
+  // @skjs-expect-error Property '[typeof privIdxSym]' is private and only accessible within class 'PrivateSymbolIndex'
+  return c[s];
+}
+
+// A private string field cannot be hit by a general symbol key — safe and allowed.
+class PrivateStringFieldWithSymbolIndex {
+  [k: symbol]: number;
+  private secret: number = 1;
+}
+
+function dynamicSymbolReadWithOnlyStringPrivate(
+  c: PrivateStringFieldWithSymbolIndex,
+  s: symbol,
+): number | undefined {
+  return c[s];
+}
+
+// Union and intersection containing a class with a private field and index.
+function dynamicStringReadUnionWithPrivate(
+  c: PrivateStringIndex | { [k: string]: number },
+  k: string,
+): number | undefined {
+  // @skjs-expect-error Property 'secret' is private and only accessible within class 'PrivateStringIndex'
+  return c[k];
+}
+
+function dynamicStringWriteUnionWithPrivate(
+  c: PrivateStringIndex | { [k: string]: number },
+  k: string,
+): void {
+  // @skjs-expect-error Property 'secret' is private and only accessible within class 'PrivateStringIndex'
+  c[k] = 12;
+}
+
+function dynamicStringReadIntersectionWithPrivate(
+  c: PrivateStringIndex & { [k: string]: number },
+  k: string,
+): number | undefined {
+  // @skjs-expect-error Property 'secret' is private and only accessible within class 'PrivateStringIndex'
+  return c[k];
+}
+
+class PrivateStringIndexA {
+  [k: string]: number;
+  private secret: number = 1;
+}
+
+class PrivateStringIndexB {
+  [k: string]: number;
+  private secret: number = 2;
+}
+
+function dynamicStringReadUnionTwoPrivates(
+  c: PrivateStringIndexA | PrivateStringIndexB,
+  k: string,
+): number | undefined {
+  // @skjs-expect-error Property 'secret' is private and only accessible within class 'PrivateStringIndexA'
+  // @skjs-expect-error Property 'secret' is private and only accessible within class 'PrivateStringIndexB'
+  return c[k];
+}
