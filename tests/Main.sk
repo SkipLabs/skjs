@@ -490,6 +490,35 @@ fun shard<T>(items: Sequence<T>, shardIdx: Int, numShards: Int): Array<T> {
     .collect(Array)
 }
 
+fun fileGroupKey(path: String): String {
+  base = Path.basename(path);
+  dot = base.splitFirst(".").i0;
+  dot.splitFirst("-").i0
+}
+
+fun shardByGroup(
+  items: Sequence<String>,
+  shardIdx: Int,
+  numShards: Int,
+): Array<String> {
+  groupIdx = mutable Map<String, Int>[];
+  result = mutable Vector<String>[];
+  for (item in items) {
+    key = fileGroupKey(item);
+    idx = groupIdx.maybeGet(key) match {
+    | Some(i) -> i
+    | None() ->
+      i = groupIdx.size();
+      groupIdx.set(key, i);
+      i
+    };
+    if (idx % numShards == shardIdx) {
+      result.push(item)
+    }
+  };
+  result.toArray()
+}
+
 fun testDirectory(
   dirName: String,
   validateResult: Validator = validateExpectErrorComments,
@@ -506,7 +535,8 @@ fun testDirectory(
     }
   );
   srcFiles = shardOpt match {
-  | Some((shardIdx, numShards)) -> shard(allSrcFiles, shardIdx, numShards)
+  | Some((shardIdx, numShards)) ->
+    shardByGroup(allSrcFiles, shardIdx, numShards)
   | None() -> allSrcFiles
   };
   importStubs = Array["./import-stubs"];
