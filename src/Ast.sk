@@ -483,19 +483,22 @@ extension class Expr(pos: PosRange, value: Expr_) extends Def_ {
   }
 
   // Whether this expression syntactically evaluates to a freshly allocated
-  // object/function identity that cannot alias any previously existing value
-  // (object literal, array literal, closure / async closure, regexp literal, or
-  // `new` expression — looked through transparent type wrappers `as`,
+  // object/function identity that cannot alias any value reachable before or
+  // after its evaluation (object literal, array literal, closure / async
+  // closure, regexp literal — looked through transparent type wrappers `as`,
   // `as const`, `satisfies`, and conditional expressions where both branches
-  // allocate fresh objects).
+  // allocate fresh objects). `new` is excluded here because a constructor can
+  // publish `this` during evaluation (`new C(box) === box.c` is `true`) or
+  // inherit an ambient constructor that returns an existing instance;
+  // `TypeChecker::isFreshAllocation` handles `new` on the RHS only for
+  // fully-known classes.
   fun isFreshObject(): Bool {
     this.value match {
     | Object _
     | EArray _
     | Closure _
     | Async(Expr(_, Closure _))
-    | Regexp _
-    | New _ ->
+    | Regexp _ ->
       true
     | As(inner, _)
     | AsConst(inner)
@@ -512,6 +515,7 @@ extension class Expr(pos: PosRange, value: Expr_) extends Def_ {
     | Await _
     | Dot _
     | Get _
+    | New _
     | Unop _
     | PostOp _
     | Binop _

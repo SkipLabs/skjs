@@ -2709,22 +2709,29 @@ extension class TypeChecker {
     }
   }
 
-  // Whether `e` is a fresh-allocation expression whose identity cannot alias
-  // any other value. Syntactically handles literals, closures, wrappers, and
-  // conditionals via `Expr.isFreshObject()`, and filters `New` to concrete
-  // non-ambient classes (whose constructors in SKJS cannot return a
-  // pre-existing object; ambient/`declare`/`.d.ts` classes or `new ctor()`
-  // could return a cached instance).
-  private fun isFreshAllocation(tcenv: mutable TCEnv, e: Expr): Bool {
+  // Whether `e` evaluates to a fresh-allocation identity that cannot equal the
+  // other operand of `===`/`!==`. Pure syntactic allocations (object/array/
+  // regexp literals, closures) cannot expose their own reference during
+  // evaluation, so they are fresh on either side. `new C(...)` is only fresh
+  // when `allowNew` is true (i.e. on the RHS, after the LHS has already
+  // evaluated) and `C` is a fully-known non-ambient class (via
+  // `isFullyKnownClass`): on the LHS, `C`'s constructor runs before the RHS
+  // and can store `this` into a location read by the RHS (`new C(box) ===
+  // box.c` evaluates to `true`); and an ambient class or a class extending an
+  // ambient base can return a pre-existing instance from `constructor`/`super`.
+  private fun isFreshAllocation(
+    tcenv: mutable TCEnv,
+    e: Expr,
+    allowNew: Bool,
+  ): Bool {
     e.value match {
-    | New(Expr(_, Var(className)), _, _) ->
+    | New(Expr(_, Var(className)), _, _) if (allowNew) ->
       if (tcenv.scope.maybeGet(className) is Some _) {
         false
       } else {
         this.defMap.getAll(tcenv, className).any(def ->
           def match {
-          | Class{kind => CKClass(), isAmbient => false, name} ->
-            !name.pos.fileName.toString().endsWith(".d.ts")
+          | c @ Class _ -> this.isFullyKnownClass(tcenv, c)
           | _ -> false
           }
         )
@@ -2733,10 +2740,10 @@ extension class TypeChecker {
     | As(inner, _)
     | AsConst(inner)
     | Satisfies(inner, _) ->
-      this.isFreshAllocation(tcenv, inner)
+      this.isFreshAllocation(tcenv, inner, allowNew)
     | EIf(_, thenE, elseE) ->
-      this.isFreshAllocation(tcenv, thenE) &&
-        this.isFreshAllocation(tcenv, elseE)
+      this.isFreshAllocation(tcenv, thenE, allowNew) &&
+        this.isFreshAllocation(tcenv, elseE, allowNew)
     | _ -> e.isFreshObject()
     }
   }
@@ -2788,14 +2795,14 @@ extension class TypeChecker {
     ) {
       return void
     };
-    // A freshly allocated object/array/closure/non-ambient `new` expression
-    // produces a unique identity that nothing else can alias, so `===` is
-    // always false and `!==` is always true regardless of the other operand's
-    // type (including `unknown`, unconstrained generics, or matching object
-    // types).
+    // A freshly allocated object/array/closure/regexp (on either side) or a
+    // fully-known `new C(...)` on the RHS produces a unique identity that the
+    // other operand cannot hold, so `===` is always false and `!==` is always
+    // true regardless of the other operand's type (including `unknown`,
+    // unconstrained generics, or matching object types).
     if (
-      this.isFreshAllocation(tcenv, e1) ||
-      this.isFreshAllocation(tcenv, e2)
+      this.isFreshAllocation(tcenv, e1, false) ||
+      this.isFreshAllocation(tcenv, e2, true)
     ) {
       alwaysResult = op_ match {
       | BOStrictEquality() -> "false"

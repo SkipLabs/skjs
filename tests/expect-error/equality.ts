@@ -509,7 +509,9 @@ function freshNewInstance(f: FreshBox, b: FreshCtor): boolean {
   const r1 = f === new FreshBox();
   // @skjs-expect-warning This comparison is always false because a newly created object is never equal to any other value
   const r2 = b === new FreshCtor(1);
-  // @skjs-expect-warning This comparison is always true because a newly created object is never equal to any other value
+  // LHS `new FreshBox() !== f` stays silent: `new` on the LHS runs the
+  // constructor before `f` is read, so in general `new C() === x` can be true
+  // when `C`'s constructor publishes `this`.
   const r3 = new FreshBox() !== f;
   // @skjs-expect-warning This comparison is always false because a newly created object is never equal to any other value
   const r4 = new FreshBox() === new FreshBox();
@@ -575,6 +577,56 @@ function freshVsVoid(v: void): boolean {
 declare class AmbientFreshBox {
   x: number;
   constructor();
+}
+
+class ConcreteSubOfAmbient extends AmbientFreshBox {
+  y: number = 2;
+  constructor() {
+    super();
+  }
+}
+
+class EscapingCtor {
+  x: number = 1;
+  constructor(box: { c: EscapingCtor | null }) {
+    box.c = this;
+  }
+}
+
+class CallbackEscapingCtor {
+  x: number = 1;
+  constructor(register: (self: CallbackEscapingCtor) => void) {
+    register(this);
+  }
+}
+
+// LHS `new C(...)` stays silent because evaluating the LHS runs `C`'s
+// constructor before the RHS is read, so `C` can publish `this` into a
+// location read by the RHS (making `new EscapingCtor(box) === box.c` evaluate
+// to `true` at runtime). A concrete subclass of an ambient class also stays
+// silent because `super()` can return an existing instance.
+function freshNewOnLhsCanEscape(box: { c: EscapingCtor | null }): boolean {
+  const a = new EscapingCtor(box) === box.c;
+  const b = new EscapingCtor(box) !== box.c;
+  let saved: CallbackEscapingCtor | null = null;
+  const reg = (self: CallbackEscapingCtor): void => {
+    saved = self;
+  };
+  const c = new CallbackEscapingCtor(reg) === saved;
+  return a && b && c;
+}
+
+function freshNewOnRhsEvaluatesLhsFirst(box: {
+  c: EscapingCtor | null;
+}): boolean {
+  // Evaluating the LHS (`box.c`) completes before `new EscapingCtor(box)`
+  // allocates the new instance, so the old `box.c` cannot equal the new `this`.
+  // @skjs-expect-warning This comparison is always false because a newly created object is never equal to any other value
+  return box.c === new EscapingCtor(box);
+}
+
+function freshNewSubclassOfAmbient(subAmb: ConcreteSubOfAmbient): boolean {
+  return subAmb === new ConcreteSubOfAmbient();
 }
 
 function notFreshNoWarning(
