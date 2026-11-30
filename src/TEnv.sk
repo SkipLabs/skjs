@@ -3682,46 +3682,64 @@ base class TEnv{
       tcenvb,
       pos,
       context ->
-        TEnv::indexKeyKindsFrom(
-          pos,
-          context.concreteTypes(keyType, Covariant()),
-        ),
+        TEnv::indexKeyKindsFrom(pos, context.expandVectors(keyType, None())),
       (scratch, readEnv) ->
         TEnv::indexKeyKindsFrom(
           pos,
-          keyType.getSTypes(scratch, readEnv, Covariant()),
+          keyType.expandToVectors(scratch, readEnv, None()),
         )
       ,
     )
   }
 
-  static fun indexKeyKindsFrom(pos: PosRange, types: ?STypes): IndexKeyKinds {
+  static fun indexKeyKindsFrom(
+    pos: PosRange,
+    expanded: ?(mutable Vector<TInst>, mutable Vector<Clause>),
+  ): IndexKeyKinds {
     hasString = false;
     hasNumber = false;
     hasSymbol = false;
-    valid = types match {
-    | Some(stypes) ->
-      stypes.all(stype ->
-        stype match {
-        | TPrimString(None(), _) ->
-          !hasString = true;
-          true
-        | TPrimValue(TNum(), None(), _) ->
-          !hasNumber = true;
-          true
-        | TPrimValue(TSymbol(), None(), _) ->
-          !hasSymbol = true;
-          true
-        | _ -> false
-        }
-      )
+    hasAbstract = false;
+    valid = expanded match {
     | None() -> false
+    | Some((insts, clauses)) ->
+      ok = insts.isEmpty();
+      for (clause in clauses) {
+        if (!clause.vars.isEmpty()) {
+          !hasAbstract = true;
+          !ok = false
+        };
+        clause.stypes match {
+        | None() -> !ok = false
+        | Some(stypes) ->
+          for (stype in stypes) {
+            stype match {
+            | TPrimString(None(), _) -> !hasString = true
+            | TPrimValue(TNum(), None(), _) -> !hasNumber = true
+            | TPrimValue(TSymbol(), None(), _) -> !hasSymbol = true
+            | _ -> !ok = false
+            }
+          }
+        }
+      };
+      ok
     };
     if (valid) {
       IndexKeyKinds::create{hasString, hasNumber, hasSymbol} match {
       | Some(res) -> return res
       | None() -> void
       }
+    };
+    if (hasAbstract) {
+      fatalError(
+        Array[
+          (
+            pos,
+            "An index signature parameter type cannot be a literal type or generic type. Consider using a mapped object type instead.",
+          ),
+        ],
+        TSCode(1337),
+      )
     };
     fatalError(
       Array[
@@ -4245,6 +4263,7 @@ base class TEnv{
     fieldsMap = mutable Map[];
     symbolFields = mutable Map[];
     indexes = mutable Vector[];
+    ownIndexKinds = mutable Set<String>[];
     call: ?TFuns = None();
     new: ?TFuns = None();
     // Same-name method-syntax members of an object type literal accumulate
@@ -4563,6 +4582,22 @@ base class TEnv{
         | FNColon(indexName, indexType) ->
           keyType = this.normalize(tcenvb, indexType);
           keyKinds = this.resolveIndexKeyKinds(tcenvb, indexName.pos, keyType);
+          // tsc TS2374: repeating an index signature of a key kind already
+          // declared in the same object type literal is an error, even when
+          // value types agree or modifiers differ.
+          for (kindName in static::indexKindNames(keyKinds)) {
+            if (!ownIndexKinds.maybeInsert(kindName)) {
+              tcenvb.error(
+                Array[
+                  (
+                    indexName.pos,
+                    `Duplicate index signature for type '${kindName}'.`,
+                  ),
+                ],
+                TSCode(2374),
+              )
+            }
+          };
           valueType = this.normalize(tcenvb, fieldTy);
           indexes.push(
             (

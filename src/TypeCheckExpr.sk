@@ -2016,26 +2016,39 @@ extension class TypeChecker {
     accessKind: AccessKind,
     receiverNotes: Array<(PosRange, String)> = Array[],
   ): TType {
-    idxSType = idxType
-      .getSTypes(tcenv.subst, this, Covariant())
-      .flatMap(stypes ~> stypes.singleElt()) match {
-    | Some(ty @ TPrimString(_, _))
-    | Some(ty @ TPrimValue(TNum(), _, _))
-    | Some(ty @ TPrimValue(TSymbol(), _, _)) ->
-      ty
+    idxSTypes = idxType.getSTypes(tcenv.subst, this, Covariant()) match {
+    | Some(stypes) if (!stypes.isEmpty()) ->
+      res = mutable Vector<TPrim>[];
+      for (ty in stypes.values()) {
+        ty match {
+        | p @ TPrimString(_, _)
+        | p @ TPrimValue(TNum(), _, _)
+        | p @ TPrimValue(TSymbol(), _, _) ->
+          res.push(p)
+        | _ ->
+          fatalError(
+            Array[(idxPos, "This type cannot be used as an index")],
+            TSCode(2538),
+          )
+        }
+      };
+      res.toArray()
     | _ ->
       fatalError(
         Array[(idxPos, "This type cannot be used as an index")],
         TSCode(2538),
       )
     };
-    objType2 = ArrayLitTyping::refineForArrayUse(
-      tcenv,
-      this,
-      objType,
-      idxSType,
-    );
-    stypes = if (objType2.isBottom() && tcenv.inOverloadTrial) {
+    objType2 = objType;
+    for (idxSType in idxSTypes) {
+      !objType2 = ArrayLitTyping::refineForArrayUse(
+        tcenv,
+        this,
+        objType2,
+        idxSType,
+      )
+    };
+    baseStypes = if (objType2.isBottom() && tcenv.inOverloadTrial) {
       // Inside an overload trial, member access on a `never` receiver (a
       // parameter narrowed to never in a branch unreachable through this
       // overload) yields never without an error. Outside a trial the error
@@ -2043,7 +2056,7 @@ extension class TypeChecker {
       return TType::bottom(pos)
     } else {
       objType2.getSTypes(tcenv.subst, this, Covariant()) match {
-      | Some(stypes) if (!stypes.isEmpty()) -> Vector::mcreateFromItems(stypes)
+      | Some(stypes) if (!stypes.isEmpty()) -> stypes
       | _ ->
         fatalError(
           Array[
@@ -2071,6 +2084,72 @@ extension class TypeChecker {
       result = init(pos);
       (ty -> !result = add(tcenv.subst, this, result, ty), () -> result)
     };
+
+    for (idxSType in idxSTypes) {
+      (useless, alwaysUndef) = this.getWithSingleIndexSType(
+        tcenv,
+        pos,
+        objType,
+        idxType,
+        idxPos,
+        idxSType,
+        baseStypes,
+        isOptionalChaining,
+        isLValue,
+        receiverNotes,
+        addResultCase,
+      );
+      !optionalChainingIsUseless = optionalChainingIsUseless && useless;
+      !optionalChainingIsAlwaysUndefined =
+        optionalChainingIsAlwaysUndefined &&
+        alwaysUndef
+    };
+    if (optionalChainingIsUseless) {
+      tcenv.warning(
+        Array[
+          (
+            pos,
+            "This '?.' is unnecessary; the value is never nullish, so use '.' instead",
+          ),
+          (
+            objType.pos,
+            `${this.ppType(tcenv, objType)} is never null nor undefined`,
+          ),
+        ],
+        ESLintCode("@typescript-eslint/no-unnecessary-condition"),
+      )
+    };
+    if (optionalChainingIsAlwaysUndefined) {
+      tcenv.warning(
+        Array[
+          (pos, "The result of this optional chain is always 'undefined'"),
+          (
+            objType.pos,
+            `${this.ppType(tcenv, objType)} is always null or undefined`,
+          ),
+        ],
+        ESLintCode("@typescript-eslint/no-unnecessary-condition"),
+      )
+    };
+    getResult()
+  }
+
+  private fun getWithSingleIndexSType(
+    tcenv: mutable TCEnv,
+    pos: PosRange,
+    _objType: TType,
+    idxType: TType,
+    idxPos: PosRange,
+    idxSType: TPrim,
+    baseStypes: STypes,
+    isOptionalChaining: Bool,
+    isLValue: Bool,
+    receiverNotes: Array<(PosRange, String)>,
+    addResultCase: TType -> void,
+  ): (Bool, Bool) {
+    optionalChainingIsUseless = isOptionalChaining;
+    optionalChainingIsAlwaysUndefined = isOptionalChaining;
+    stypes = Vector::mcreateFromItems(baseStypes);
 
     while (!stypes.isEmpty()) {
       stype = stypes.pop();
@@ -2411,34 +2490,7 @@ extension class TypeChecker {
         optionalChainingIsAlwaysUndefined &&
         optionalChainingIsAlwaysUndefinedForThisSType;
     };
-    if (optionalChainingIsUseless) {
-      tcenv.warning(
-        Array[
-          (
-            pos,
-            "This '?.' is unnecessary; the value is never nullish, so use '.' instead",
-          ),
-          (
-            objType.pos,
-            `${this.ppType(tcenv, objType)} is never null nor undefined`,
-          ),
-        ],
-        ESLintCode("@typescript-eslint/no-unnecessary-condition"),
-      )
-    };
-    if (optionalChainingIsAlwaysUndefined) {
-      tcenv.warning(
-        Array[
-          (pos, "The result of this optional chain is always 'undefined'"),
-          (
-            objType.pos,
-            `${this.ppType(tcenv, objType)} is always null or undefined`,
-          ),
-        ],
-        ESLintCode("@typescript-eslint/no-unnecessary-condition"),
-      )
-    };
-    getResult()
+    (optionalChainingIsUseless, optionalChainingIsAlwaysUndefined)
   }
 
   fun exprWithoutNullish(
