@@ -4723,10 +4723,10 @@ extension class TypeChecker {
       | POExcl() ->
         // Check whether this is a safe `for (const k in v) { ... v[k]! ... }`
         // access before side effects. Inside such a loop, `k` is guaranteed to
-        // be a present key of `v`, so `v[k]!` soundly omits ONLY the synthetic
-        // absence `undefined` added by index / optional-field lookup — never
-        // `null`, an explicit `undefined` in the index or any reachable field,
-        // or `unknown`.
+        // be a present key of `v`, so `v[k]!` is permitted only when the value
+        // at a present key cannot itself be `null`, `undefined`, or `unknown`.
+        // If it can, report that `!` may drop `null`/`undefined` and continue
+        // with the non-nullish type to avoid cascading errors.
         forInMatch = tcenv.getForInContext().flatMap(ctx -> {
           subExpr.value match {
           | Get(
@@ -4776,8 +4776,37 @@ extension class TypeChecker {
             );
             tcenv.!exprEffectEpochs[subExpr.pos] = tcenv.effectEpoch;
             tcenv.!exprTypes[(subExpr.pos, mostPrecise, false)] = presentType;
+            hasVoid = false;
+            hasNull = false;
+            hasUndefined = false;
+            presentWithoutNullish = presentType.mapSTypes(
+              tcenv.subst,
+              this,
+              Some(Covariant()),
+              stypesOpt ->
+                stypesOpt match {
+                | None() -> stypesOpt
+                | Some(stypes) ->
+                  Some(
+                    stypes.filterSTypes(stype -> {
+                      stype match {
+                      | TPrimUnit(TNull(), _) ->
+                        !hasNull = true;
+                        return false
+                      | TPrimUnit(TUndefined(), _) ->
+                        !hasUndefined = true;
+                        return false
+                      | TPrimUnit(TVoid(), _) -> !hasVoid = true
+                      | _ -> void
+                      };
+                      true
+                    }),
+                  )
+                }
+              ,
+            );
             // Preserve the void hygiene warning if the present value contains `void`.
-            if (this.nonTopContainsVoid(tcenv, presentType)) {
+            if (hasVoid) {
               tcenv.warning(
                 Array[
                   (pos, "An expression of type 'void' cannot be used here"),
@@ -4792,13 +4821,63 @@ extension class TypeChecker {
                 ESLintCode("@typescript-eslint/no-confusing-void-expression"),
               )
             };
-            // Preserve the stable alias contract produced by `propertyReadType`.
+            isTop = presentWithoutNullish.isTop();
+            dropsNull = hasNull || isTop;
+            dropsUndefined = hasUndefined || isTop;
+            resultType = if (dropsNull || dropsUndefined) {
+              dropped = (dropsNull, dropsUndefined) match {
+              | (true, true) -> "'null' or 'undefined'"
+              | (true, false) -> "'null'"
+              | (false, true) -> "'undefined'"
+              | (false, false) -> invariant_violation("unreachable")
+              };
+              tcenv.error(
+                Array[
+                  (
+                    pos,
+                    `The non-null assertion operator '!' is not allowed here because it may drop ${dropped}`,
+                  ),
+                  (
+                    subExpr.pos,
+                    `Even when the key is present, this expression has type ${this.ppType(
+                      tcenv,
+                      presentType,
+                    )}`,
+                  ),
+                ],
+                ESLintCode("@typescript-eslint/no-non-null-assertion"),
+              );
+              if (isTop) {
+                TType::single(TObject::createEmpty(pos))
+              } else {
+                presentWithoutNullish
+              }
+            } else {
+              // Keep `presentType` unexpanded when nothing was dropped so type
+              // aliases remain intact in downstream diagnostics.
+              presentType
+            };
+            // Preserve the stable alias contract produced by `propertyReadType`,
+            // applying the same nullish removal when `!` stripped null/undefined.
             tcenv.stableExprTypes
               .maybeGet((subExpr.pos, presentType))
               .each(stableTy ->
-                tcenv.!stableExprTypes[(pos, presentType)] = stableTy
+                tcenv.!stableExprTypes[(pos, resultType)] = if (isTop) {
+                  resultType
+                } else if (dropsNull || dropsUndefined) {
+                  stableTy.mapSTypes(
+                    tcenv.subst,
+                    this,
+                    Some(Covariant()),
+                    stypes ->
+                      stypes.map(ss -> ss.filterSTypes(st -> !st.isNullish()))
+                    ,
+                  )
+                } else {
+                  stableTy
+                }
               );
-            presentType
+            resultType
           | _ -> invariant_violation("forInMatch matched non-Get expression")
           }
         | _ ->

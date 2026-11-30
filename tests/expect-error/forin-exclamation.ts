@@ -242,35 +242,38 @@ function testForInTypeParamSafe<T>(v: { [k: string]: T }): void {
   }
 }
 
-function testForInUnknownSafe(v: { [k: string]: unknown }): void {
+function testForInUnknownDropsBoth(v: { [k: string]: unknown }): void {
   for (const k in v) {
+    // @skjs-expect-error The non-null assertion operator '!' is not allowed here because it may drop 'null' or 'undefined'
     const val: unknown = v[k]!;
   }
 }
 
-function testForInNullableAcceptedAtNullableType(v: {
+function testForInNullableRejectedEvenAtNullableType(v: {
   [k: string]: number | null;
 }): void {
   for (const k in v) {
+    // @skjs-expect-error The non-null assertion operator '!' is not allowed here because it may drop 'null'
     const val: number | null = v[k]!;
   }
 }
 
-function testForInUndefinedAcceptedAtUndefinedType(v: {
+function testForInUndefinedRejectedEvenAtUndefinedType(v: {
   [k: string]: number | undefined;
 }): void {
   for (const k in v) {
+    // @skjs-expect-error The non-null assertion operator '!' is not allowed here because it may drop 'undefined'
     const val: number | undefined = v[k]!;
   }
 }
 
-// Unsound narrowing cases (must be rejected: v[k]! preserves explicit null,
-// explicit undefined, and unknown from indexes, named fields, and dual indexes)
+// Unsound narrowing cases: v[k]! reports that it may drop null / undefined /
+// both and continues with the non-nullish type to avoid cascading errors.
 function testForInIndexNullableUnsound(v: {
   [k: string]: number | null;
 }): void {
   for (const k in v) {
-    // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+    // @skjs-expect-error The non-null assertion operator '!' is not allowed here because it may drop 'null'
     const val: number = v[k]!;
   }
 }
@@ -279,14 +282,52 @@ function testForInIndexUndefinedUnsound(v: {
   [k: string]: number | undefined;
 }): void {
   for (const k in v) {
-    // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+    // @skjs-expect-error The non-null assertion operator '!' is not allowed here because it may drop 'undefined'
     const val: number = v[k]!;
+  }
+}
+
+function testForInIndexNullAndUndefinedUnsound(v: {
+  [k: string]: number | null | undefined;
+}): void {
+  for (const k in v) {
+    // @skjs-expect-error The non-null assertion operator '!' is not allowed here because it may drop 'null' or 'undefined'
+    const val: number = v[k]!;
+  }
+}
+
+function testForInIndexNullableNoCascadingError(v: {
+  [k: string]: number | null;
+}): void {
+  for (const k in v) {
+    // @skjs-expect-error The non-null assertion operator '!' is not allowed here because it may drop 'null'
+    const val = v[k]!;
+    // Continues as `number`, so downstream uses do not produce cascading errors
+    const s: string = val.toFixed();
+  }
+}
+
+function testForInIndexNullableRealTypeMismatchStillCaught(v: {
+  [k: string]: number | null;
+}): void {
+  for (const k in v) {
+    // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+    // @skjs-expect-error The non-null assertion operator '!' is not allowed here because it may drop 'null'
+    const val: string = v[k]!;
   }
 }
 
 function testForInIndexUnknownNotObject(v: { [k: string]: unknown }): void {
   for (const k in v) {
-    // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+    // @skjs-expect-error The non-null assertion operator '!' is not allowed here because it may drop 'null' or 'undefined'
+    const val: {} = v[k]!;
+  }
+}
+
+type UnknownAlias = unknown;
+function testForInIndexUnknownAlias(v: { [k: string]: UnknownAlias }): void {
+  for (const k in v) {
+    // @skjs-expect-error The non-null assertion operator '!' is not allowed here because it may drop 'null' or 'undefined'
     const val: {} = v[k]!;
   }
 }
@@ -296,7 +337,7 @@ function testForInNamedFieldNullUnsound(v: {
   [k: string]: number;
 }): void {
   for (const k in v) {
-    // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+    // @skjs-expect-error The non-null assertion operator '!' is not allowed here because it may drop 'null'
     const val: number = v[k]!;
   }
 }
@@ -306,7 +347,7 @@ function testForInNamedFieldUndefinedUnsound(v: {
   [k: string]: number;
 }): void {
   for (const k in v) {
-    // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+    // @skjs-expect-error The non-null assertion operator '!' is not allowed here because it may drop 'undefined'
     const val: number = v[k]!;
   }
 }
@@ -316,7 +357,7 @@ function testForInOptionalFieldExplicitUndefinedUnsound(v: {
   [k: string]: number;
 }): void {
   for (const k in v) {
-    // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+    // @skjs-expect-error The non-null assertion operator '!' is not allowed here because it may drop 'undefined'
     const val: number = v[k]!;
   }
 }
@@ -326,7 +367,7 @@ function testForInDualIndexNullUnsound(v: {
   [k: number]: string | null;
 }): void {
   for (const k in v) {
-    // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+    // @skjs-expect-error The non-null assertion operator '!' is not allowed here because it may drop 'null'
     const val: number | string = v[k]!;
   }
 }
@@ -336,7 +377,7 @@ function testForInDualIndexUndefinedUnsound(v: {
   [k: number]: string | undefined;
 }): void {
   for (const k in v) {
-    // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+    // @skjs-expect-error The non-null assertion operator '!' is not allowed here because it may drop 'undefined'
     const val: number | string = v[k]!;
   }
 }
@@ -345,7 +386,7 @@ function testForInTypeParamNullableUnsound<T>(v: {
   [k: string]: T | null;
 }): void {
   for (const k in v) {
-    // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+    // @skjs-expect-error The non-null assertion operator '!' is not allowed here because it may drop 'null'
     const val: T = v[k]!;
   }
 }
@@ -354,8 +395,17 @@ function testForInTypeParamUndefinedUnsound<T>(v: {
   [k: string]: T | undefined;
 }): void {
   for (const k in v) {
-    // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+    // @skjs-expect-error The non-null assertion operator '!' is not allowed here because it may drop 'undefined'
     const val: T = v[k]!;
+  }
+}
+
+function testForInConstrainedTypeParamNullableUnsound<
+  T extends number | null,
+>(v: { [k: string]: T }): void {
+  for (const k in v) {
+    // @skjs-expect-error The non-null assertion operator '!' is not allowed here because it may drop 'null'
+    const val: number = v[k]!;
   }
 }
 
@@ -363,26 +413,37 @@ function testForInUnionObjectNullableUnsound(
   v: { [k: string]: number } | { [k: string]: string | null },
 ): void {
   for (const k in v) {
-    // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+    // @skjs-expect-error The non-null assertion operator '!' is not allowed here because it may drop 'null'
     const val: number | string = v[k]!;
   }
 }
 
 function testForInAlwaysNullIndex(v: { [k: string]: null }): void {
   for (const k in v) {
+    // @skjs-expect-error The non-null assertion operator '!' is not allowed here because it may drop 'null'
     const val: null = v[k]!;
   }
 }
 
 function testForInAlwaysUndefinedIndex(v: { [k: string]: undefined }): void {
   for (const k in v) {
+    // @skjs-expect-error The non-null assertion operator '!' is not allowed here because it may drop 'undefined'
     const val: undefined = v[k]!;
+  }
+}
+
+function testForInAlwaysNullOrUndefinedIndex(v: {
+  [k: string]: null | undefined;
+}): void {
+  for (const k in v) {
+    // @skjs-expect-error The non-null assertion operator '!' is not allowed here because it may drop 'null' or 'undefined'
+    const val: number = v[k]!;
   }
 }
 
 function testForInAlwaysNullNotArbitraryType(v: { [k: string]: null }): void {
   for (const k in v) {
-    // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+    // @skjs-expect-error The non-null assertion operator '!' is not allowed here because it may drop 'null'
     const val: number = v[k]!;
   }
 }
