@@ -37,9 +37,26 @@ extension class TypeChecker {
       (epos, etype, trailing) = eOpt match {
       | None() -> (pos, TType::single(TPrimUnit(TVoid(), pos)), Array[])
       | Some(e) ->
+        forInTarget = (e.value, tcenv.getForInContext(), this.retType) match {
+        | (
+          PostOp(POExcl(), _),
+          Some(ForInContext{impureCall => None()}),
+          Some(rt),
+        ) if (rt.getSingleVar().isNone()) ->
+          if (this.isAsync) {
+            rt.maybeAwaited(tcenv.subst, this, rt.pos).map(awaited ->
+              (e.pos, awaited)
+            )
+          } else {
+            Some((e.pos, rt))
+          }
+        | _ -> None()
+        };
         (
           e.pos,
-          this.returnExprType(tcenv, e),
+          tcenv.withForInExclTarget(forInTarget, () ->
+            this.returnExprType(tcenv, e)
+          ),
           this.exprInvalidationNotes(tcenv, e),
         )
       };
