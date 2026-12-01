@@ -165,7 +165,7 @@ mutable class SharedTypeCaches{
   // (TType::compare compares precomputed hashes), so the hash is the type's
   // identity here too. Memoizing the scan keeps it O(1) per distinct type
   // instead of re-traversing shared structure on every cache store.
-  varFreeHashes: mutable Set<Int> = mutable Set[],
+  varFreeHashes: mutable Set<XXHash> = mutable Set[],
 } {
   static fun mcreate(): mutable this {
     mutable static{}
@@ -173,7 +173,7 @@ mutable class SharedTypeCaches{
 
   // Whether ty is free of inference variables, memoized per type identity.
   mutable fun isVarFree(ty: TType): Bool {
-    h = ty.xxhash().value;
+    h = ty.xxhash();
     if (this.varFreeHashes.contains(h)) return true;
     if (typeContainsTVar(ty)) return false;
     this.varFreeHashes.insert(h);

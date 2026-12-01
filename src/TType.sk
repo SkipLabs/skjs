@@ -74,7 +74,7 @@ class TType private {
   }
 
   fun hash(): Int {
-    this.h.value
+    this.h.hash()
   }
 
   fun xxhash(): XXHash {
@@ -4076,7 +4076,7 @@ base class TVarID private final (
     false
 
   fun xxhash(): XXHash {
-    XXHash(this.value)
+    this.value.xxhash()
   }
 }
 
@@ -4741,10 +4741,10 @@ class Clauses private (
 // and construct signatures), all covered below. Types are persistent DAGs
 // with heavy sharing, so the scan carries visited sets: without them a
 // highly shared type would be re-traversed exponentially.
-mutable class TVarScan{seen: mutable Set<Int> = mutable Set[]} {
+mutable class TVarScan{seen: mutable Set<XXHash> = mutable Set[]} {
   // Returns true if this node was not visited before (callers then scan it).
   mutable fun mark<T: XXHashable>(node: T): Bool {
-    this.seen.maybeInsert(node.xxhash().value)
+    this.seen.maybeInsert(node.xxhash())
   }
 
   mutable fun scanType(ty: TType): Bool {
