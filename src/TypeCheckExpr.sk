@@ -37,7 +37,7 @@ extension base class .SortedMap uses XXHashable[K: XXHashable, V: XXHashable] {
             XXHash64.xxHash64(h, k.xxhash().value),
             v.xxhash().value,
           ),
-        -1,
+        UInt64::max,
       ),
     )
   }
@@ -3560,12 +3560,12 @@ extension class TypeChecker {
           // the cap. If the deduplicated distributed union would still exceed
           // the cap, stop distributing THIS spread and degrade (below).
           newStates = mutable Vector[];
-          seenByHash = mutable Map<Int, mutable Vector<ObjectSpreadState>>[];
+          seenByHash = mutable Map<XXHash, mutable Vector<ObjectSpreadState>>[];
           overflow = false;
           // Dedup a candidate branch and push it; returns true if that pushed
           // the deduplicated worklist past the branch cap.
           pushState = candidate -> {
-            bucket = seenByHash.getOrAdd(candidate.xxhash().value, () ->
+            bucket = seenByHash.getOrAdd(candidate.xxhash(), () ->
               mutable Vector[]
             );
             if (bucket.all(seen -> !seen.dedupEquals(candidate))) {

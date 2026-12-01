@@ -81,7 +81,7 @@ class CGNode private (
     this.precomputed_hash
   }
   fun hash(): Int {
-    this.xxhash().value
+    this.xxhash().hash()
   }
   fun toString(): String {
     `CGNode[${this.id}]`
@@ -114,7 +114,7 @@ class CGNodes(nodes: SortedSet<CGNode>) uses XXHashable, Orderable {
     XXHash(
       this.nodes.iterator().foldl(
         (seed, node) -> XXHash64.xxHash64(seed, node.xxhash().value),
-        -1,
+        UInt64::max,
       ),
     )
   }

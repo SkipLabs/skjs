@@ -14,7 +14,7 @@ value class Pos(value: Int) uses Hashable, XXHashable, Orderable {
   // Intentionally collide all Pos hashes so that ASTs can compare as equal
   // if they only differ in Pos values
   fun xxhash(): XXHash {
-    XXHash(3691082372) // first 8 bytes of sha256("Pos")
+    XXHash(UInt64::fromInt(3691082372)) // first 8 bytes of sha256("Pos")
   }
 }
 
@@ -59,7 +59,7 @@ value class PosRange private (
   // Intentionally collide all PosRange hashes so that ASTs can compare as
   // equal if they only differ in PosRange values
   fun xxhash(): XXHash {
-    XXHash(1232240476) // first 8 bytes of sha256("PosRange")
+    XXHash(UInt64::fromInt(1232240476)) // first 8 bytes of sha256("PosRange")
   }
 
   fun getStart(symbols: Map<SymbolicPos, Int>): Pos {
