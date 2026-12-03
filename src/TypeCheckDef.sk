@@ -329,7 +329,7 @@ extension class TypeChecker {
         context => tcenvl.context,
         results => TCResultsAcc::mcreate{errorHandling => EHKeepGoing()},
       };
-      this.defMap.getAll(probe, enName, false, true).any(def ->
+      this.defMap.getAll(probe, enName){typeQuery => true}.any(def ->
         def match {
         | en @ Enum _ ->
           this.enumMembers(probe, en).any(m ->
@@ -492,7 +492,7 @@ extension class TypeChecker {
     | FNNormal(n) -> n
     };
     groupVec = mutable Vector[];
-    for (d in this.defMap.getAll(tcenvl, name, false, true)) {
+    for (d in this.defMap.getAll(tcenvl, name){typeQuery => true}) {
       d match {
       | f @ TopLevelFunDef _ -> groupVec.push(f)
       | _ -> void

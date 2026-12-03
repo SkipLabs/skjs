@@ -4398,7 +4398,7 @@ extension class TypeChecker {
       tcenv.markLocalObjectUsed(local);
       tcenv.scope.maybeGet(local) match {
       | None() ->
-        defs = this.defMap.getAll(tcenv, local, false, typeQuery);
+        defs = this.defMap.getAll(tcenv, local){typeQuery};
         // Same-named top-level function declarations form one overload group:
         // type the name as a callable with the whole signature set.
         this.funDefsType(tcenv, defs, local.pos) match {
@@ -7269,9 +7269,7 @@ extension class TypeChecker {
             tcenv,
             annotatedTypeAst,
             params,
-            false,
-            true,
-          );
+          ){allowAssertPred => true};
           rawAssertPredOpt.each(pred -> {
             pred.subject match {
             | ASThis() ->
@@ -7916,7 +7914,7 @@ extension class TypeChecker {
     e2: Expr,
     ty2: TType,
   ): void {
-    for (def in this.defMap.getAll(tcenv, n, false, false)) {
+    for (def in this.defMap.getAll(tcenv, n)) {
       def match {
       | FDVar(kind, declName, type, value, isAmbient) ->
         target = type match {
@@ -10222,7 +10220,7 @@ extension class TypeChecker {
           context => tcenv.context,
           results => TCResultsAcc::mcreate{errorHandling => EHKeepGoing()},
         };
-        this.defMap.getAll(probe, name, true).maybeGet(0) match {
+        this.defMap.getAll(probe, name){typeOnly => true}.maybeGet(0) match {
         | Some(TypeDef{bodyRef, tdefParams}) if (!tdefParams.isEmpty()) ->
           identity = TypeDefinitionIdentity(
             bodyRef.fileName,
