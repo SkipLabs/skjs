@@ -3264,7 +3264,7 @@ base class SType private (
   }
 
   fun toString(subst: mutable Subst, tenv: TEnv): String {
-    prettyPrintSType(subst, tenv, this, false)
+    prettyPrintSType(subst, tenv, this)
   }
 
   // `null` or `undefined` — the values an optional chain (`?.`) short-circuits on.
