@@ -865,13 +865,11 @@ extension class TypeChecker {
         tcenv.localObjects![local.pos] = LOCanGrow(None())
       };
       if (tcenv.pendingBindings.contains(local.pos)) {
-        tcenv.scope.initializeReservedBinding(
-          local,
-          type,
+        tcenv.scope.initializeReservedBinding(local, type){
           hasDeclaredContract,
           isInitialized,
           isLiteralConst,
-        );
+        };
         tcenv.!pendingBindings = tcenv.pendingBindings.remove(local.pos)
       } else {
         tcenv.scope.bind(
