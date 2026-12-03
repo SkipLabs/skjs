@@ -228,7 +228,7 @@ extension class Parser {
       | Some(x) -> x
       };
       numTok.kind match {
-      | TKNumber() -> TANumLiteral(this.getNumber(numTok, true))
+      | TKNumber() -> TANumLiteral(this.getNumber(numTok){negative => true})
       | TKBigInt() -> TABigIntLiteral(this.getBigInt(numTok).negated())
       | _ ->
         this.error(
