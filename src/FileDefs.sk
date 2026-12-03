@@ -798,9 +798,8 @@ mutable class FileDefsState private {
       | Module(name, defsOpt) ->
         this.newDef(false, Namespace(name, defsOpt.default(Array[])))
 
-      | d @ Declarable _
-      | Declare(d) ->
-        this.newDef(false, d)
+      | d @ Declarable _ -> this.newDef(false, d)
+      | Declare(d) -> this.newDef(false, d)
 
       | Export(d)
       | ExportDeclare(d) ->
