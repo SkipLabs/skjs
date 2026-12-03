@@ -1658,7 +1658,9 @@ extension class TypeChecker {
       // Defaults can mutate the retained source object before later reads.
       branches = this.bindingObjectBranches(tcenv, type, pos);
       stableBranches = stableType
-        .map(ty -> this.bindingObjectBranches(tcenv, ty, pos, false))
+        .map(ty ->
+          this.bindingObjectBranches(tcenv, ty, pos){requireObject => false}
+        )
         .default(branches);
       sawDefault = false;
       for (field in objectFields) {
@@ -1852,8 +1854,7 @@ extension class TypeChecker {
     tcenv: mutable TCEnv,
     type: TType,
     pos: PosRange,
-    requireObject: Bool = true,
-  ): Array<TFields> {
+  ){requireObject: Bool = true}: Array<TFields> {
     branches = mutable Vector<TFields>[];
     type.getSTypes(tcenv.subst, this, Covariant()) match {
     | None() ->
