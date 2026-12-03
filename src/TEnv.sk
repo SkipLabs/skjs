@@ -705,6 +705,18 @@ base class TEnv{
     }
   }
 
+  fun isBuiltinClass(
+    context: mutable SKStore.Context,
+    name: Name,
+    builtinName: String,
+  ): Bool {
+    probe = mutable TCEnvLight{
+      context,
+      results => TCResultsAcc::mcreate{errorHandling => EHKeepGoing()},
+    };
+    this.defMap.isBuiltinClass(probe, name, builtinName)
+  }
+
   fun getClassFields(
     context: mutable SKStore.Context,
     c: Class,

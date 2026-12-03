@@ -246,3 +246,205 @@ async function testAsyncVoid(): Promise<void> {}
 
 // @ts-expect-error Not all code paths return a value, and the return type does not include 'undefined'
 async function testAsyncMissingReturn(): Promise<number> {}
+
+// --- Async return type global Promise<T> identity checks (TS1064) ---
+
+type MyPromiseAlias<T> = Promise<T>;
+type NestedPromiseAlias<T> = MyPromiseAlias<T>;
+type MaybeNumPromise = Promise<number> | null;
+type EmptyLitAlias = {};
+type BothTypes<A, B> = A & B;
+interface EmptyIface {}
+interface SubPromise<T> extends Promise<T> {}
+type PromiseHolder = { readonly p: Promise<number> };
+
+// Valid global Promise<T> spellings through aliases, indexed access, identity
+// unions/intersections, and NonNullable / `& {}`.
+async function testAsyncRetAlias(): MyPromiseAlias<number> {
+  return 1;
+}
+
+async function testAsyncRetNestedAlias(): NestedPromiseAlias<number> {
+  return 1;
+}
+
+async function testAsyncRetIndexed(): PromiseHolder["p"] {
+  return 1;
+}
+
+async function testAsyncRetOrNever(): Promise<number> | never {
+  return 1;
+}
+
+async function testAsyncRetAndUnknown(): Promise<number> & unknown {
+  return 1;
+}
+
+async function testAsyncRetAndSame(): Promise<number> & Promise<number> {
+  return 1;
+}
+
+async function testAsyncRetOrSame(): Promise<1> | Promise<1> {
+  return 1;
+}
+
+async function testAsyncRetNonNullable(): NonNullable<
+  Promise<number> | null | undefined
+> {
+  return 1;
+}
+
+async function testAsyncRetNonNullableAlias(): NonNullable<MyPromiseAlias<number> | null> {
+  return 1;
+}
+
+async function testAsyncRetNonNullableMaybeAlias(): NonNullable<MaybeNumPromise> {
+  return 1;
+}
+
+async function testAsyncRetNonNullableGeneric<T>(
+  x: T,
+): NonNullable<Promise<T> | undefined> {
+  return x;
+}
+
+async function testAsyncRetInterEmpty(): Promise<number> & {} {
+  return 1;
+}
+
+async function testAsyncRetInterEmptyRev(): {} & Promise<number> {
+  return 1;
+}
+
+async function testAsyncRetInterEmptyAlias(): Promise<number> & EmptyLitAlias {
+  return 1;
+}
+
+async function testAsyncRetBothEmpty(): BothTypes<Promise<number>, {}> {
+  return 1;
+}
+
+// Non-global Promise return types must be rejected with TS1064.
+// @ts-expect-error The return type of an async function must be the global Promise<T> type
+async function testAsyncRetSubPromise(): SubPromise<number> {
+  return 1;
+}
+
+// @ts-expect-error The return type of an async function must be the global Promise<T> type
+async function testAsyncRetUnionPromises(): Promise<number> | Promise<string> {
+  return 1;
+}
+
+// @ts-expect-error The return type of an async function must be the global Promise<T> type
+async function testAsyncRetUnionAlias():
+  | Promise<number>
+  | MyPromiseAlias<number> {
+  return 1;
+}
+
+// @ts-expect-error The return type of an async function must be the global Promise<T> type
+async function testAsyncRetInterAlias(): Promise<number> &
+  MyPromiseAlias<number> {
+  return 1;
+}
+
+// @ts-expect-error The return type of an async function must be the global Promise<T> type
+async function testAsyncRetInterTag(): Promise<number> & {
+  readonly tag?: 1;
+} {
+  return 1;
+}
+
+// @ts-expect-error The return type of an async function must be the global Promise<T> type
+async function testAsyncRetInterEmptyIface(): Promise<number> & EmptyIface {
+  return 1;
+}
+
+// @ts-expect-error The return type of an async function must be the global Promise<T> type
+async function testAsyncRetNever(): never {
+  throw new Error("never");
+}
+
+// @ts-expect-error The return type of an async function must be the global Promise<T> type
+async function testAsyncRetNonNullableTParam<
+  T extends Promise<number> | null,
+>(): NonNullable<T> {
+  throw new Error("stub");
+}
+
+// Type parameters (even bounded by Promise<T>) and intersections with type
+// parameters are not the global Promise<T> type.
+// @ts-expect-error The return type of an async function must be the global Promise<T> type
+async function testAsyncRetTParam<T extends Promise<number>>(): T {
+  return 1;
+}
+
+// @ts-expect-error The return type of an async function must be the global Promise<T> type
+async function testAsyncRetInterTParam<T>(): Promise<number> & T {
+  return 1;
+}
+
+class AsyncMethodReturnChecks {
+  async okAlias(): MyPromiseAlias<number> {
+    return 1;
+  }
+
+  // @ts-expect-error The return type of an async function must be the global Promise<T> type
+  async badTParam<T extends Promise<number>>(): T {
+    return 1;
+  }
+}
+
+function testAsyncObjectMethodChecks(): void {
+  const obj = {
+    async okAlias(): MyPromiseAlias<number> {
+      return 1;
+    },
+    // @ts-expect-error The return type of an async function must be the global Promise<T> type
+    async badTParam<T extends Promise<number>>(): T {
+      return 1;
+    },
+  };
+}
+
+// Annotated async arrow functions must also satisfy TS1064.
+function testAsyncArrowReturnValid(): void {
+  const ok1 = async (): Promise<number> => 1;
+  const ok2 = async (): Promise<number> => {
+    return 1;
+  };
+  const ok3 = async (): NonNullable<Promise<number> | null> => 1;
+}
+
+function testAsyncArrowReturnPromiseLikeExpr(): void {
+  // @ts-expect-error The return type of an async function must be the global Promise<T> type
+  const bad = async (): PromiseLike<number> => 1;
+}
+
+function testAsyncArrowReturnPromiseLikeBlock(): void {
+  // @ts-expect-error The return type of an async function must be the global Promise<T> type
+  const bad = async (): PromiseLike<number> => {
+    return 1;
+  };
+}
+
+function testAsyncArrowReturnInterTagBlock(): void {
+  // @ts-expect-error The return type of an async function must be the global Promise<T> type
+  const bad = async (): Promise<number> & { readonly tag: 1 } => {
+    return 1;
+  };
+}
+
+function testAsyncArrowReturnNumberBlock(): void {
+  // @ts-expect-error The return type of an async function must be the global Promise<T> type
+  const bad = async (): number => {
+    return 1;
+  };
+}
+
+function testAsyncArrowReturnUnionBlock(): void {
+  // @ts-expect-error The return type of an async function must be the global Promise<T> type
+  const bad = async (): Promise<number> | Promise<string> => {
+    return 1;
+  };
+}

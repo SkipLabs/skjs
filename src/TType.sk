@@ -1229,6 +1229,12 @@ class TObject private (
     TObject::createSingleBranch(TFields::empty(), None(), pos)
   }
 
+  fun isEmptyAnonObject(): Bool {
+    this.unexpandedType.isNone() &&
+      this.branches.size() == 1 &&
+      this.branches.first() == TFields::empty()
+  }
+
   static fun createCallWithPos(tFuns: TFuns, pos: PosRange): TObject {
     TObject::createSingleBranch(
       TFields::create{call => CPresent(tFuns)},
@@ -4607,6 +4613,10 @@ class Clauses private (
 
   fun isEmpty(): Bool {
     this.clauses.isEmpty()
+  }
+
+  fun singleElt(): ?Clause {
+    this.clauses.singleElt()
   }
 
   fun isTop(): Bool {

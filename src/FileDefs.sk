@@ -27,6 +27,7 @@ base class IDefMap {
   fun getType(mutable TCEnvBase, Name): TypeOnlyDef;
   fun getBuiltinValue(mutable TCEnvBase, String): ?FileDef;
   fun isBuiltinValue(mutable TCEnvBase, Name): Bool;
+  fun isBuiltinClass(mutable TCEnvBase, Name, String): Bool;
   fun getAll(
     mutable TCEnvBase,
     Name,
@@ -116,6 +117,21 @@ class DefMap(
       .flatMap(def -> def.getPos())
       .map(pos -> pos.fileName == this.builtinsFileName)
       .default(false)
+  }
+
+  fun isBuiltinClass(
+    tcenvb: mutable TCEnvBase,
+    name: Name,
+    builtinName: String,
+  ): Bool {
+    defs = this.getAll(tcenvb, name, true);
+    defs.size() == 1 &&
+      (defs[0] match {
+      | Class{name => clsName} ->
+        clsName.value == builtinName &&
+          clsName.pos.fileName == this.builtinsFileName
+      | _ -> false
+      })
   }
 
   fun getNamingErrors(

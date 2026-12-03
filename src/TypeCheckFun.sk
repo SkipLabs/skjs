@@ -873,49 +873,7 @@ extension class TypeChecker {
       !this.isAsync = true;
       this.retType match {
       | None() -> void
-      | Some(retType) ->
-        // tsc's TS1064 requires the annotation to resolve to the global
-        // Promise type itself; a merely well-shaped structural thenable is
-        // rejected, so check the nominal identity before the subtype check.
-        // FIXME: this is best-effort, not guaranteed: unexpandedType is a
-        // printing hint that unions/intersections and some transformations
-        // drop, and a user-defined type named "Promise" also satisfies it.
-        isGlobalPromise = retType
-          .getSTypes(tcenv.subst, this, Covariant())
-          .flatMap(stypes ~> stypes.singleElt()) match {
-        | Some(TObject(_, Some(TSInst(Name(_, "Promise"), _)), _)) -> true
-        | _ -> false
-        };
-        if (!isGlobalPromise) {
-          tcenv.error(
-            Array[
-              (
-                asyncPos,
-                "The return type of an async function must be the global Promise<T> type",
-              ),
-              (retType.pos, `This is ${this.ppType(tcenv, retType)}`),
-            ],
-            TSCode(1064),
-          )
-        } else {
-          // tsc's TS1062: the declared payload must not reference itself
-          // through its own then callback.
-          retType.maybeAwaited(tcenv.subst, this, retType.pos) match {
-          | Some _ -> void
-          | None() -> this.errorSelfReferentialThenable(tcenv, retType.pos)
-          };
-          tvar = tcenv.subst.gen(asyncPos);
-          tcenv.subst.setOrigin(tvar, FromAsyncReturn(asyncPos));
-          type = TType::var(tvar);
-          this.checkSubType(
-            tcenv,
-            asyncPos,
-            "The return type of an async function must be the global Promise<T> type",
-            retType,
-            TType::promise(asyncPos, type),
-            TSCode(1064),
-          )
-        }
+      | Some(retType) -> this.checkAsyncReturnType(tcenv, asyncPos, retType)
       }
     };
     fdPos = fd.name.getPos();
@@ -1000,6 +958,68 @@ extension class TypeChecker {
         checkBody()
       }
     };
+  }
+
+  // True iff `retType` resolves directly (through type aliases, deferred
+  // intersections, or bound inference variables) to a single instantiation of
+  // the global builtin `Promise<T>` class from `builtinsFileName`.
+  // Rejects non-global declarations named `Promise`, unions/intersections that
+  // do not collapse to `Promise<T>`, and abstract type parameters (even those
+  // bounded by `Promise<T>`).
+  private fun isGlobalPromise(tcenv: mutable TCEnv, retType: TType): Bool {
+    cur = retType;
+    seen = SortedSet[];
+    steps = 0;
+    loop {
+      if (!cur.clauses.isEmpty() || cur.insts.size() != 1) return false;
+      if (steps >= 32) return false;
+      !steps = steps + 1;
+      inst = cur.insts.first();
+      if (seen.contains(inst)) return false;
+      !seen = seen.set(inst);
+      inst match {
+      | TSInst(name, targs) ->
+        if (this.defMap.isBuiltinClass(tcenv, name, "Promise")) {
+          return true
+        } else if (this.maybeGetTypeDef(tcenv.subst.context, name).isSome()) {
+          !cur = this.expandNamed(tcenv.subst, name, targs)
+        } else {
+          return false
+        }
+      | tInter @ TInter _ -> !cur = tInter.expand(tcenv.subst, this)
+      | tvar @ TVar _ -> !cur = tcenv.subst.get(this, tvar, Covariant())
+      | _ -> return false
+      }
+    }
+  }
+
+  fun checkAsyncReturnType(
+    tcenv: mutable TCEnv,
+    asyncPos: PosRange,
+    retType: TType,
+  ): void {
+    // tsc's TS1064 requires the annotation to resolve to the global Promise<T>
+    // declaration itself; structural thenables, unions/intersections, type
+    // parameters, and user-defined declarations named "Promise" are rejected.
+    if (!this.isGlobalPromise(tcenv, retType)) {
+      tcenv.error(
+        Array[
+          (
+            asyncPos,
+            "The return type of an async function must be the global Promise<T> type",
+          ),
+          (retType.pos, `This is ${this.ppType(tcenv, retType)}`),
+        ],
+        TSCode(1064),
+      )
+    } else {
+      // tsc's TS1062: the declared payload must not reference itself through
+      // its own then callback.
+      retType.maybeAwaited(tcenv.subst, this, retType.pos) match {
+      | Some _ -> void
+      | None() -> this.errorSelfReferentialThenable(tcenv, retType.pos)
+      }
+    }
   }
 }
 

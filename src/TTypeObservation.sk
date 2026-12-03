@@ -1093,6 +1093,21 @@ mutable class TypeReadContext private {
     tenv = this.tenv with {seenInter => this.tenv.seenInter.set(pair)};
     this.scratch.introduceTypeQueryAssumption(TQIntersection(left, right));
     context = this with {tenv};
+    TType::tryInterGlobalPromiseWithEmptyAnonObject(
+      left,
+      right,
+      name ->
+        context.tenv.isBuiltinClass(context.scratch.context, name, "Promise"),
+      name ->
+        context.tenv.maybeGetTypeDef(context.scratch.context, name).isSome(),
+      (name, targs) -> context.expandNamed(name, targs),
+      tInter ->
+        context.expandInstance(tInter, Some(Covariant()), None()).fromSome()
+      ,
+    ) match {
+    | Some(result) -> return result
+    | None() -> void
+    };
     a = context.expandClauses(left, Covariant());
     b = context.expandClauses(right, Covariant());
     (a.primKind(), b.getObject()) match {
