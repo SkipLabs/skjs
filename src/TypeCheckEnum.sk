@@ -411,7 +411,9 @@ extension base class TEnv {
       context => tcenvb.context,
       results => TCResultsAcc::mcreate{errorHandling => EHKeepGoing()},
     };
-    this.defMap.getAll(probe, base, true).find(d -> d is Enum _) match {
+    this.defMap.getAll(probe, base){typeOnly => true}.find(d ->
+      d is Enum _
+    ) match {
     | Some(other @ Enum _) ->
       otherPos = other.name.pos;
       enPos = en.name.pos;
@@ -695,7 +697,7 @@ extension class TypeChecker {
         }
       );
       keyOpt.each(key -> {
-        for (def in this.defMap.getAll(tcenv, name, false, false)) {
+        for (def in this.defMap.getAll(tcenv, name)) {
           def match {
           | en @ Enum _ ->
             matching = mutable Vector[];

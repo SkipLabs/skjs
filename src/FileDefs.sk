@@ -27,12 +27,10 @@ base class IDefMap {
   fun getType(mutable TCEnvBase, Name): TypeOnlyDef;
   fun getBuiltinValue(mutable TCEnvBase, String): ?FileDef;
   fun isBuiltinValue(mutable TCEnvBase, Name): Bool;
-  fun getAll(
-    mutable TCEnvBase,
-    Name,
+  fun getAll(mutable TCEnvBase, Name){
     typeOnly: Bool = false,
     typeQuery: Bool = false,
-  ): Array<FileDefElt>;
+  }: Array<FileDefElt>;
   fun getNamingErrors(
     _context: mutable S.Context,
     _fileName: FPath,
@@ -129,7 +127,7 @@ class DefMap(
   }
 
   fun getType(tcenvb: mutable TCEnvBase, path: Name): TypeOnlyDef {
-    for (def in this.getAll(tcenvb, path, true)) {
+    for (def in this.getAll(tcenvb, path){typeOnly => true}) {
       def match {
       | d @ TypeOnlyDef _ -> return d
       | _ ->
@@ -139,12 +137,10 @@ class DefMap(
     fatalError(Array[(path.pos, `Cannot find type '${path}'`)], TSCode(2304))
   }
 
-  fun getAll(
-    tcenvb: mutable TCEnvBase,
-    path: Name,
+  fun getAll(tcenvb: mutable TCEnvBase, path: Name){
     typeOnly: Bool = false,
     typeQuery: Bool = false,
-  ): Array<FileDefElt> {
+  }: Array<FileDefElt> {
     tupleKind(path.value) match {
     | Some(kind) -> return Array[synthesizeTupleClass(path, kind)]
     | None() -> void

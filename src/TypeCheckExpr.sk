@@ -3323,7 +3323,7 @@ extension class TypeChecker {
       tcenv.markLocalObjectUsed(local);
       tcenv.scope.maybeGet(local) match {
       | None() ->
-        defs = this.defMap.getAll(tcenv, local, false, typeQuery);
+        defs = this.defMap.getAll(tcenv, local){typeQuery};
         // Same-named top-level function declarations form one overload group:
         // type the name as a callable with the whole signature set.
         this.funDefsType(tcenv, defs, local.pos) match {
@@ -6353,7 +6353,7 @@ extension class TypeChecker {
     e2: Expr,
     ty2: TType,
   ): void {
-    for (def in this.defMap.getAll(tcenv, n, false, false)) {
+    for (def in this.defMap.getAll(tcenv, n)) {
       def match {
       | FDVar(kind, _, type, value) ->
         target = type match {
