@@ -203,10 +203,13 @@ function testTypeAliasTupleSpread(): void {
 // ------------------------------------------------------------
 // 9) Generic tuple constraint in function subtyping
 // ------------------------------------------------------------
-declare const identity: <U extends [string, number]>(a: string, b: number) => U;
+declare const identity: <U extends readonly [string, number]>(
+  a: string,
+  b: number,
+) => U;
 
 function testGenericTupleConstraint(): void {
-  const tgt: <T extends [string, number]>(...args: T) => T = identity;
+  const tgt: <T extends readonly [string, number]>(...args: T) => T = identity;
 }
 
 // ------------------------------------------------------------

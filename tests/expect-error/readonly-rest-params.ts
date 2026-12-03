@@ -1,29 +1,34 @@
-// Tests that rest parameters are implicitly readonly.
-// ...x: T[] is treated as ...x: readonly T[] (ReadonlyArray<T>).
+// Tests for rest-parameter mutability inside function bodies, readonly
+// signatures, and generic bare-TVar rest constraints.
+//
+// In JavaScript, `...rest` always allocates a fresh Array at call time (never
+// aliasing a caller's array/tuple), so concrete rest parameters keep their
+// annotated mutability inside the function body (mutable unless explicitly
+// annotated `readonly`), while external function signatures treat rest
+// parameters covariantly/readonly and generic `<T extends ...>(...args: T)`
+// constraints must still be readonly.
 
 ///////////////////////////////////////////////////////////////////////////////
-// Rest param is ReadonlyArray, not Array
+// Concrete array rest param is mutable Array inside the body unless readonly
 ///////////////////////////////////////////////////////////////////////////////
 
 function acceptsRO(...nums: number[]): ReadonlyArray<number> {
   return nums;
 }
 
-function rejectsArray(...nums: number[]): void {
-  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+function acceptsArray(...nums: number[]): void {
   const arr: Array<number> = nums;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
-// Element read works, mutation does not
+// Element read and mutation work on mutable rest params
 ///////////////////////////////////////////////////////////////////////////////
 
 function readElement(...items: string[]): string | undefined {
   return items[0];
 }
 
-function noMutation(...items: string[]): void {
-  // @skjs-expect-error This index key is not assignable to the index signature: expected 'number', got 'string'
+function allowsMutation(...items: string[]): void {
   items.push("x");
 }
 
@@ -36,7 +41,7 @@ function explicitReadonly(...x: readonly number[]): ReadonlyArray<number> {
 }
 
 ///////////////////////////////////////////////////////////////////////////////
-// Function type annotations: rest params in function types are also readonly
+// Function type annotations: rest params in function types stay covariant
 ///////////////////////////////////////////////////////////////////////////////
 
 type RestFn = (...args: number[]) => void;
@@ -56,23 +61,22 @@ function testSubtyping(): void {
 
 ///////////////////////////////////////////////////////////////////////////////
 // Tuple rest params
-// Tuples are already non-assignable to mutable Array, but index mutation
-// is not yet rejected (requires readonly tuple support).
+// Mutable tuple rest params allow index mutation inside the body (fresh array
+// at call time), while remaining non-assignable to mutable Array<U>.
 ///////////////////////////////////////////////////////////////////////////////
 
-// FIXME: tuple rest should reject index mutation, but readonly tuples aren't supported yet
 function tupleMutation(...args: [string, number]): void {
   args[0] = "x";
 }
 
-// Tuple rest is already not assignable to mutable Array
+// Tuple rest is still not assignable to mutable Array
 function tupleToArray(...args: [string, number]): void {
   // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const arr: Array<string | number> = args;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
-// Generic rest type variable is readonly inside the body
+// Generic rest type variable with ReadonlyArray constraint stays readonly
 ///////////////////////////////////////////////////////////////////////////////
 
 function genericRestMutation<T extends ReadonlyArray<number>>(
@@ -83,46 +87,33 @@ function genericRestMutation<T extends ReadonlyArray<number>>(
 }
 
 ///////////////////////////////////////////////////////////////////////////////
-// Type alias: rest param with type alias for array is also readonly
+// Type alias: rest param with mutable alias keeps its annotated mutability
 ///////////////////////////////////////////////////////////////////////////////
 
 type Numbers = number[];
 
-// FIXME: type alias rest should also be treated as readonly, but
-// arrayToReadonlyArray only matches literal Array<T>, not aliases.
-// Compare with acceptsRO/rejectsArray above which use `number[]` directly.
-
-// This works because nums stays as Array<number> (not converted to readonly),
-// and Array<number> is assignable to ReadonlyArray<number>.
 function aliasRest(...nums: Numbers): ReadonlyArray<number> {
-  // FIXME: This mutation should be rejected but isn't,
-  // because nums is still mutable Array<number>.
   nums.push(42);
   return nums;
 }
 
-// FIXME: This should error (like rejectsArray above) but doesn't,
-// because the type alias prevents the Array→ReadonlyArray conversion.
-function aliasRestRejectsArray(...nums: Numbers): void {
+function aliasRestAcceptsArray(...nums: Numbers): void {
   const arr: Array<number> = nums;
 }
 
-// Non-alias version correctly rejects the same assignment.
-function nonAliasRestRejectsArray(...nums: number[]): void {
-  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+function nonAliasRestAcceptsArray(...nums: number[]): void {
   const arr: Array<number> = nums;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
-// Shared type parameter: T used for both rest param and mutable sink.
-// Without readonly rest, the sink could mutate the rest array unsoundly.
+// Shared type parameter: concrete `...items: T[]` allocates a fresh T[] per
+// call, so passing it to a mutable sink or assigning to Array<T> is sound.
 ///////////////////////////////////////////////////////////////////////////////
 
 function passThroughToSink<T>(
   sink: (items: Array<T>) => void,
   ...items: T[]
 ): void {
-  // @skjs-expect-error Argument is not assignable to the parameter's type
   sink(items);
 }
 
@@ -134,7 +125,6 @@ function passThroughToSinkRO<T>(
 }
 
 function assignRestToMutable<T>(target: Array<T>, ...source: T[]): void {
-  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const copy: Array<T> = source;
 }
 
@@ -147,14 +137,13 @@ function assignRestToReadonly<T>(
 
 ///////////////////////////////////////////////////////////////////////////////
 // Full-array type parameter with mutable constraint:
-// <T extends SomeType[]>(...rest: T) is rejected because mutable Array
-// constraints are unsound for rest parameters.
+// <T extends SomeType[]>(...rest: T) is rejected because variadic call-site
+// inference infers `readonly` tuples and mutable Array constraints break
+// tuple arity invariants if satisfied by tuples.
 ///////////////////////////////////////////////////////////////////////////////
 
 // @skjs-expect-error A rest parameter's constraint must use ReadonlyArray (or 'readonly T[]'), since rest parameters are readonly
 function fullMutableConstraint<T extends string[]>(...args: T): void {
-  // If this were allowed, T = string[] means args is mutable,
-  // and a mutator could .push() on the rest array.
   const mutRef: T = args;
 }
 
@@ -163,36 +152,139 @@ function fullMutableWithSink<T extends string[]>(
   // @skjs-expect-error A rest parameter's constraint must use ReadonlyArray (or 'readonly T[]'), since rest parameters are readonly
   ...args: T
 ): void {
-  // If this were allowed, mutator could mutate the rest array.
   mutator(args);
 }
 
 // @skjs-expect-error A rest parameter's constraint must use ReadonlyArray (or 'readonly T[]'), since rest parameters are readonly
 function fullMutableReturn<T extends number[]>(...args: T): T {
-  // If this were allowed, caller gets a mutable handle to the rest array.
   return args;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
 // Full-array type parameter with readonly constraint:
-// <T extends readonly SomeType[]>(...rest: T) is allowed, but args has type T
-// which could still be a mutable subtype — needs Readonly<T>.
+// <T extends readonly SomeType[]>(...rest: T) is allowed.
 ///////////////////////////////////////////////////////////////////////////////
 
-// FIXME: args has type T which could be a mutable array type.
-// Ideally args should be Readonly<T>, but Readonly<> isn't supported yet.
 function fullReadonlyConstraint<T extends readonly string[]>(...args: T): void {
-  // T could be string[] (mutable subtype of readonly string[]).
-  // Currently args has type T, so this passes even though it shouldn't.
-  const mutRef: T = args;
+  const ref: T = args;
 }
 
-// FIXME: same soundness hole with a sink
 function fullReadonlyWithSink<T extends readonly string[]>(
-  mutator: (arr: T) => void,
+  sink: (arr: T) => void,
   ...args: T
 ): void {
-  // This passes because args: T and mutator expects T.
-  // If T = string[], mutator could call .push() on the rest array.
-  mutator(args);
+  sink(args);
 }
+
+///////////////////////////////////////////////////////////////////////////////
+// Explicit readonly, arrows/methods/constructors, caller spreads, function
+// subtyping, and generic mutable constraints
+///////////////////////////////////////////////////////////////////////////////
+
+type RONumbers = readonly number[];
+type ROPair = readonly [string, number];
+type Pair = [string, number];
+type NestedNumbers = Numbers;
+type ArrayOrTuple = number[] | [string, number];
+
+// Explicit readonly rest params must always reject mutation
+function explicitReadonlyArrayMutation(...nums: readonly number[]): void {
+  // @skjs-expect-error This index key is not assignable to the index signature: expected 'number', got 'string'
+  nums.push(1);
+}
+
+function explicitReadonlyTupleMutation(
+  ...args: readonly [string, number]
+): void {
+  // @skjs-expect-error Type is not assignable to the assignment target's type
+  args[0] = "x";
+}
+
+function explicitReadonlyAliasMutation(...nums: RONumbers): void {
+  // @skjs-expect-error This index key is not assignable to the index signature: expected 'number', got 'string'
+  nums.push(1);
+}
+
+function explicitReadonlyTupleAliasMutation(...args: ROPair): void {
+  // @skjs-expect-error Type is not assignable to the assignment target's type
+  args[0] = "x";
+}
+
+// Arrow function, class method, and constructor with mutable rest params
+function testArrowRestMutate(): void {
+  const arrowRestMutate = (...nums: number[]): Array<number> => {
+    nums.push(1);
+    return nums;
+  };
+}
+
+function testArrowReadonlyRest(): void {
+  const arrowReadonlyRest = (...nums: readonly number[]): void => {
+    // @skjs-expect-error This index key is not assignable to the index signature: expected 'number', got 'string'
+    nums.push(1);
+  };
+}
+
+class RestCtorContainer {
+  constructor(...nums: number[]) {
+    nums.push(1);
+  }
+}
+
+class RestMethodContainer {
+  mutateRest(...nums: number[]): Array<number> {
+    nums.push(1);
+    return nums;
+  }
+}
+
+class RestReadonlyMethodContainer {
+  readonlyRest(...nums: readonly number[]): void {
+    // @skjs-expect-error This index key is not assignable to the index signature: expected 'number', got 'string'
+    nums.push(1);
+  }
+}
+
+// Caller spreads with readonly arrays/tuples and contravariant subtyping
+function takeMutableNums(...nums: number[]): void {}
+function takeReadonlyNums(...nums: readonly number[]): void {}
+function takeMutablePair(...args: Pair): void {}
+function takeWideNums(...nums: (string | number)[]): void {}
+function takeWidePair(...args: [string | number, boolean]): void {}
+
+function testCallersAndSubtyping(
+  roNums: readonly number[],
+  roPair: readonly [string, number],
+): void {
+  takeMutableNums(...roNums);
+  takeMutablePair(...roPair);
+
+  const f1: (...args: readonly number[]) => void = takeMutableNums;
+  const f2: (...args: number[]) => void = takeReadonlyNums;
+  const f3: (...args: string[]) => void = takeWideNums;
+  const f4: (a: string, b: true) => void = takeWidePair;
+  const f5: (...args: readonly [string, true]) => void = takeWidePair;
+  const f6: (...args: readonly number[]) => void = (
+    ...nums: number[]
+  ): void => {};
+  const f7: (...args: string[]) => void = (
+    ...nums: (string | number)[]
+  ): void => {};
+}
+
+// Generic bare-TVar rest parameter with mutable tuple, nested alias, or union
+// constraint: rejected by checkRestParamReadonly.
+function genericMutableTupleConstraint<T extends [string, number]>(
+  // @skjs-expect-error A rest parameter's constraint must use ReadonlyArray (or 'readonly T[]'), since rest parameters are readonly
+  ...args: T
+): void {}
+
+function genericNestedAliasConstraint<T extends NestedNumbers>(
+  // @skjs-expect-error A rest parameter's constraint must use ReadonlyArray (or 'readonly T[]'), since rest parameters are readonly
+  ...args: T
+): void {}
+
+function genericUnionMutableConstraint<T extends ArrayOrTuple>(
+  // @skjs-expect-error A rest parameter's constraint must use ReadonlyArray (or 'readonly T[]'), since rest parameters are readonly
+  ...args: T
+): void {}

@@ -5901,7 +5901,9 @@ extension class TypeChecker {
     for (i => param in params) {
       paramType = paramTypes[i];
       if (param.isRest is Some _) {
-        !spreadParam = Some(paramType)
+        !spreadParam = Some(
+          TType::restParamToReadonly(tcenv.subst, this, paramType),
+        )
       } else {
         // An omittable parameter (`?` marker or a default) can be absent at
         // the call site, so its type includes undefined — matching how

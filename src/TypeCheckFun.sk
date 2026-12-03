@@ -594,10 +594,13 @@ extension class TypeChecker {
     })
   }
 
-  // Compute the effective types of a function parameters by applying the
-  // isRest (arrayToReadonlyArray), optional (unionUndefined), and default
-  // (checkSubType) modifiers in order. Reports an error if the parameter
-  // is both optional and has a default.
+  // Compute the effective types of a function's parameters by applying the
+  // isRest (checkRestParamArrayType), optional (unionUndefined), and default
+  // (checkSubType) modifiers in order. Rest parameters keep their annotated
+  // mutability inside the function body because JavaScript allocates a fresh
+  // Array for `...rest` on every call; external signatures normalize
+  // `spreadParam` via `TType::restParamToReadonly`. Reports an error if the
+  // parameter is both optional and has a default.
   // expectedParamTypes supplies a contextual type per positional parameter
   // (from the expected function type at a call site — see call()). It is used
   // ONLY for a parameter that has no explicit annotation, in place of the
@@ -693,15 +696,9 @@ extension class TypeChecker {
         | _ -> this.normalize(tcenv.subst, param.requiredType())
         }
       };
-      param.isRest.each(restPos -> {
-        VariadicTyping::checkRestParamArrayType(
-          tcenv,
-          this,
-          restPos,
-          paramType,
-        );
-        !paramType = TType::arrayToReadonlyArray(paramType)
-      });
+      param.isRest.each(restPos ->
+        VariadicTyping::checkRestParamArrayType(tcenv, this, restPos, paramType)
+      );
       if (i > 0 && !param.isOmittable() && params[i - 1].isOmittable()) {
         tcenv.error(
           Array[

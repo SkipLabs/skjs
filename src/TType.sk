@@ -184,14 +184,158 @@ class TType private {
     )
   }
 
-  // Convert Array<T> to ReadonlyArray<T>. Used for rest parameters.
-  static fun arrayToReadonlyArray(ty: TType): TType {
-    if (!ty.clauses.isEmpty()) return ty;
-    ty.insts.getUnique() match {
-    | Some(TSInst(Name(pos, "Array"), targs)) ->
-      TType::inst(Name(pos, "ReadonlyArray"), targs)
-    | _ -> ty
-    }
+  // Convert mutable array/tuple types in a rest parameter signature to their
+  // readonly equivalents (`Array<T>` -> `ReadonlyArray<T>`, `SKJS_TupleN<...>`
+  // -> `SKJS_ReadonlyTupleN<...>`, unwrapping type aliases, unions,
+  // intersections, and already-materialized array-branded object branches).
+  // Used for external function signatures (`TFun.spreadParam`) so rest
+  // parameters remain covariant across subtyping and readonly spreads, and by
+  // `VariadicTyping::checkRestParamReadonly` for generic rest constraints.
+  // Function-body bindings keep their annotated mutability since JavaScript
+  // allocates a fresh Array for `...rest` on every call.
+  static fun restParamToReadonly(
+    tcenvb: mutable TCEnvBase,
+    tenv: TEnv,
+    ty: TType,
+  ): TType {
+    TType::restParamToReadonlyWithSeen(
+      tcenvb,
+      tenv,
+      ty,
+      SortedSet<TypeDefinitionIdentity>[],
+    ).i0
+  }
+
+  // Returns (convertedType, changed). `changed` is true iff any mutable
+  // array/tuple component was converted, so unrelated aliases or already
+  // readonly types stay intact as unexpanded instances.
+  static fun restParamToReadonlyWithSeen(
+    tcenvb: mutable TCEnvBase,
+    tenv: TEnv,
+    ty: TType,
+    seen: SortedSet<TypeDefinitionIdentity>,
+  ): (TType, Bool) {
+    changed = false;
+    acc = TType::bottom(ty.pos);
+
+    for (inst in ty.insts) {
+      (nextTy, instChanged) = inst match {
+      | TSInst(Name(pos, "Array"), targs) ->
+        (TType::inst(Name(pos, "ReadonlyArray"), targs), true)
+      | TSInst(name, targs) ->
+        tupleKind(name.value) match {
+        | Some(TupleKind{isReadonly => false, arity}) ->
+          (
+            TType::inst(Name(name.pos, `${readonlyTupleName}${arity}`), targs),
+            true,
+          )
+        | _ ->
+          tenv.maybeGetTypeDef(tcenvb.context, name) match {
+          | Some(ta) ->
+            if (tenv.isCircularTypeDef(tcenvb.context, ta)) {
+              (TType::inst(name, targs), false)
+            } else {
+              identity = tenv.typeDefinitionIdentity(tcenvb, name);
+              if (seen.contains(identity)) {
+                (TType::inst(name, targs), false)
+              } else {
+                expanded = tenv.materializeReadContext<TType>(
+                  tcenvb,
+                  name.pos,
+                  context -> context.instantiate(name, targs),
+                  (scratch, readEnv) ->
+                    readEnv.instantiate(scratch, scratch, name, targs)
+                  ,
+                );
+                (converted, innerChanged) = TType::restParamToReadonlyWithSeen(
+                  tcenvb,
+                  tenv,
+                  expanded,
+                  seen.set(identity),
+                );
+                if (innerChanged) {
+                  (converted.withPos(name.pos), true)
+                } else {
+                  (TType::inst(name, targs), false)
+                }
+              }
+            }
+          | None() -> (TType::inst(name, targs), false)
+          }
+        }
+      | TInter(tys) ->
+        memberChanged = false;
+        convertedMembers = tys
+          .values()
+          .map(member -> {
+            (conv, c) = TType::restParamToReadonlyWithSeen(
+              tcenvb,
+              tenv,
+              member,
+              seen,
+            );
+            if (c) !memberChanged = true;
+            conv
+          })
+          .collect(Array);
+        if (!memberChanged) {
+          (TType::create(ty.pos, TInsts::single(inst), Clauses::empty()), false)
+        } else {
+          res = convertedMembers[0];
+          for (i in Range(1, convertedMembers.size())) {
+            !res = TType::unexpandedInter(res, convertedMembers[i])
+          };
+          (res.withPos(ty.pos), true)
+        }
+      | TClosed(closedPos, inner) ->
+        (convertedInner, innerChanged) = TType::restParamToReadonlyWithSeen(
+          tcenvb,
+          tenv,
+          inner,
+          seen,
+        );
+        if (innerChanged) {
+          (TType::closed(closedPos, convertedInner), true)
+        } else {
+          (TType::closed(closedPos, inner), false)
+        }
+      | _ ->
+        (TType::create(ty.pos, TInsts::single(inst), Clauses::empty()), false)
+      };
+      if (instChanged) !changed = true;
+      !acc = TType::unionStructural(acc, nextTy)
+    };
+
+    if (!ty.clauses.isEmpty()) {
+      clausesChanged = false;
+      newClauses = ty.clauses.filterMap(clause -> {
+        // Leave clauses that carry abstract type parameters (`T`) untouched:
+        // a rest parameter typed as `<T extends ...>(...args: T)` is handled
+        // separately by `VariadicTyping::checkRestParamReadonly` (which
+        // checks `T`'s constraint) and must keep `T` intact rather than
+        // dropping `T` or mutating its bound.
+        if (!clause.vars.isEmpty()) return Some(clause);
+        clause.mapSTypes(stypesOpt ->
+          stypesOpt.map(stypes ->
+            stypes.mapSTypes(stype ->
+              stype match {
+              | obj @ TObject _ ->
+                obj.map(fields -> {
+                  (roFields, fChanged) = fields.asReadonlyArrayBranch();
+                  if (fChanged) !clausesChanged = true;
+                  roFields
+                })
+              | prim -> prim
+              }
+            )
+          )
+        )
+      });
+      if (clausesChanged) !changed = true;
+      !acc = TType::unionStructural(acc, TType::ofClauses(ty.pos, newClauses))
+    };
+
+    if (!changed) (ty, false) else (acc.withPos(ty.pos), true)
   }
 
   // Delayed array literal instance.
@@ -3418,6 +3562,55 @@ class TFields protected {
 
   fun filterMapFields(f: TField -> ?TField): TFields {
     this with {fields => this.fields.filterMap(f)}
+  }
+
+  // Make an already-materialized array-branded object branch (e.g. from an
+  // eagerly-evaluated intersection like `number[] & { readonly tag?: string }`
+  // or `[string, number] & { readonly tag?: string }`) readonly for a rest
+  // parameter signature: drop Array's mutating methods and freeze `length`,
+  // positional tuple fields, and the number index signature.
+  // Returns (fields, changed).
+  fun asReadonlyArrayBranch(): (TFields, Bool) {
+    if (this.isArray != Some(true)) return (this, false);
+    changed = false;
+    freezeField = (fd: TField) ->
+      if (!fd.set.isBottom()) {
+        !changed = true;
+        fd with {set => TType::bottom(fd.pos)}
+      } else {
+        fd
+      };
+    isMutatingArrayMethod = (name: String) ->
+      name match {
+      | "push" | "pop" | "shift" | "unshift" | "splice" | "reverse" | "fill"
+      | "copyWithin" | "sort" ->
+        true
+      | _ -> false
+      };
+    isArrayIndexName = (name: String) ->
+      name.toIntOption() match {
+      | Some(n) -> n >= 0 && n.toString() == name
+      | None() -> false
+      };
+    newFields = this.fields.filterMap(fd -> {
+      name = fd.name.value;
+      if (isMutatingArrayMethod(name)) {
+        !changed = true;
+        None()
+      } else if (name == "length" || isArrayIndexName(name)) {
+        Some(freezeField(fd))
+      } else {
+        Some(fd)
+      }
+    });
+    newNumberIndex = this.numberIndex.map(fd ->
+      if (fd.isSynthetic()) fd else freezeField(fd)
+    );
+    if (!changed) {
+      (this, false)
+    } else {
+      (this with {fields => newFields, numberIndex => newNumberIndex}, true)
+    }
   }
 
   // Re-apply `original`'s readonly fields and indexes to this narrowed
