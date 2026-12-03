@@ -1847,9 +1847,11 @@ base class TEnv{
     tcenvb: mutable TCEnvBase,
     rty: Type,
     params: Array<ParamBase>,
-    allowTypePredicate: Bool = true,
-    allowAssertPred: Bool = true,
-  ): (TType, ?AssertPred, ?TypePred) {
+  ){allowTypePredicate: Bool = true, allowAssertPred: Bool = true}: (
+    TType,
+    ?AssertPred,
+    ?TypePred,
+  ) {
     rty.value match {
     | TAIs(lhs, rhs) if (allowTypePredicate) ->
       // The subject must name an actual non-rest parameter of the enclosing
@@ -2344,15 +2346,10 @@ base class TEnv{
           } match {
           | Some((target, isConstructSig)) ->
             sigCgNode = CGNode::create(Method(fd.name, className, false));
-            sigFuns = this.funDecl(
-              tcenvb,
-              None(),
-              fd,
-              sigCgNode,
-              false,
-              !isConstructSig,
-              isConstructSig,
-            );
+            sigFuns = this.funDecl(tcenvb, None(), fd, sigCgNode){
+              allowPredicates => !isConstructSig,
+              forbidThisParam => isConstructSig,
+            };
             for (tf in sigFuns.allFuns()) target.push(tf);
             continue
           | None() -> void
@@ -2860,10 +2857,11 @@ base class TEnv{
     implicitThisOpt: ?TType,
     fd: FunDef<FunDefName>,
     cgNode: CGNode,
+  ){
     isShapeMethod: Bool = false,
     allowPredicates: Bool = true,
     forbidThisParam: Bool = false,
-  ): TFuns {
+  }: TFuns {
     sig = this.getFunSig(tcenvb.context, fd);
     retType = sig.retType match {
     | (pos, None()) ->
@@ -4793,13 +4791,10 @@ base class TEnv{
         isDeclaredSignature ||
         allowAssertPred
       ) {
-        this.normalizeReturnType(
-          tcenvb,
-          innerRetType,
-          params,
-          isDeclaredSignature,
-          isDeclaredSignature || allowAssertPred,
-        )
+        this.normalizeReturnType(tcenvb, innerRetType, params){
+          allowTypePredicate => isDeclaredSignature,
+          allowAssertPred => isDeclaredSignature || allowAssertPred,
+        }
       } else {
         (this.normalize(tcenvb, innerRetType), None(), None())
       };
@@ -6283,15 +6278,11 @@ base class TEnv{
         | FNEmpty(_) -> false
         | SimpleFieldName _ -> true
         };
-        tFuns = this.funDecl(
-          tcenvb,
-          None(),
-          fd,
-          cgNode,
+        tFuns = this.funDecl(tcenvb, None(), fd, cgNode){
           isShapeMethod,
-          !isConstructSig,
-          isConstructSig,
-        );
+          allowPredicates => !isConstructSig,
+          forbidThisParam => isConstructSig,
+        };
         fd.name match {
         | FNNormal(Name(_, "new")) if (fd.optional is None()) ->
           // Construct signatures accumulate: `{ new (x: string): A; new (x: number): A }`

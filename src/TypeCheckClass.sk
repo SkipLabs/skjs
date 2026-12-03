@@ -1055,15 +1055,9 @@ extension class TypeChecker {
             _,
           ) if (decl.kind is CKInterface() && fd.optional is None()) ->
             cgNode = CGNode::create(Method(fd.name, c.name, false));
-            sigFuns = this.funDecl(
-              tcenvl,
-              None(),
-              fd,
-              cgNode,
-              false,
-              true,
-              false,
-            );
+            sigFuns = this.funDecl(tcenvl, None(), fd, cgNode){
+              allowPredicates => true,
+            };
             for (tf in sigFuns.allFuns()) {
               declCallSigs.push((fd.name.getPos(), tf))
             }
@@ -1071,15 +1065,9 @@ extension class TypeChecker {
             Name(_, "new"),
           ) if (decl.kind is CKInterface() && fd.optional is None()) ->
             cgNode = CGNode::create(Method(fd.name, c.name, false));
-            sigFuns = this.funDecl(
-              tcenvl,
-              None(),
-              fd,
-              cgNode,
-              false,
-              false,
-              true,
-            );
+            sigFuns = this.funDecl(tcenvl, None(), fd, cgNode){
+              forbidThisParam => true,
+            };
             for (tf in sigFuns.allFuns()) {
               declNewSigs.push((fd.name.getPos(), tf))
             }
