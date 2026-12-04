@@ -805,6 +805,7 @@ function testWithAssertion(x: number | string): number {
   if (typeof x === "number") {
     return x;
   } else {
+    // @skjs-expect-warning This assertion is unnecessary since it does not change the type of the expression
     return (x as string).length;
   }
 }

@@ -5151,6 +5151,22 @@ extension class TypeChecker {
       annot = this.normalize(tcenv, tyAst);
       inferredTy = this.expr(tcenv, subExpr, true);
       stableSrc = this.stableAliasExprType(tcenv, subExpr, inferredTy);
+      // Detect redundant assertions (`x as T` where `x` already has a type
+      // mutually assignable with `T`) before `checkSubType` can commit any
+      // inference variables. Require both sides to be inference-variable-free
+      // so contextualizing casts (`[] as number[]`, `[1, 2] as number[]`,
+      // generic return inference) are never falsely flagged.
+      isRedundant =
+        tcenv.subst.typeComputationPurpose() is TCPChecking() &&
+        tcenv.subst.caches().isVarFree(stableSrc) &&
+        tcenv.subst.caches().isVarFree(annot) &&
+        (tcenv.subst.withCommittedReadDecision<Bool>(this, context ->
+          context.isSubtype(stableSrc, annot) &&
+            context.isSubtype(annot, stableSrc)
+        ) match {
+        | TRReady(true) -> true
+        | _ -> false
+        });
       // Branded primitive construction (`x as Branded`, issue #630): allow
       // adding phantom brands when `annot` is a branded type, the source's
       // underlying value is assignable to the unbranded target, and every
@@ -5182,6 +5198,17 @@ extension class TypeChecker {
           msgs.push((unownedBrand.declPos, "Brand declared here"))
         };
         tcenv.error(msgs.toArray(), SKJSCode(2089))
+      };
+      if (isRedundant) {
+        tcenv.warning(
+          Array[
+            (
+              pos,
+              "This assertion is unnecessary since it does not change the type of the expression",
+            ),
+          ],
+          ESLintCode("@typescript-eslint/no-unnecessary-type-assertion"),
+        )
       };
       annot
     | Satisfies(subExpr, tyAst) ->
