@@ -86,6 +86,7 @@ function testFunctionNotConstructable(f: Function): void {
 
 // typeof narrowing: Function is definitely typeof "function".
 function testFunctionTypeofFunction(f: Function): void {
+  // @skjs-expect-warning This comparison is always true because 'typeof' always returns 'function' here
   if (typeof f === "function") {
   } else {
     const n: never = f;

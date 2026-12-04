@@ -314,6 +314,7 @@ function badShadowBlock(x: unknown): x is string {
   {
     const x: string = "ok";
     // @skjs-expect-error Cannot prove 'x' is 'string' when returning 'true': 'x' has type 'unknown'
+    // @skjs-expect-warning This comparison is always true because 'typeof' always returns 'string' here
     return typeof x === "string";
   }
 }

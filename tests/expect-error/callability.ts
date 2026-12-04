@@ -26,6 +26,7 @@ interface Iface {
 // construct signature), so the true branch keeps F (#774).
 function testCtorTypeofFunction(): string {
   const F = C;
+  // @skjs-expect-warning This comparison is always true because 'typeof' always returns 'function' here
   if (typeof F === "function") {
     // @ts-expect-error Type of value is not assignable to the variable's type annotation
     const s: string = F;
@@ -74,6 +75,7 @@ function testCtorTypeofObjectTrue(): void {
 // ... and so does the else branch of typeof === "function".
 function testCtorTypeofFunctionElse(): void {
   const F = C;
+  // @skjs-expect-warning This comparison is always true because 'typeof' always returns 'function' here
   if (typeof F === "function") {
   } else {
     const n: never = F;
@@ -83,6 +85,7 @@ function testCtorTypeofFunctionElse(): void {
 // A union of a constructible and a callable arm: both are typeof "function",
 // so the true branch keeps both and the else branch is empty.
 function testCtorFnUnionTypeof(x: { new (): C } | (() => void)): void {
+  // @skjs-expect-warning This comparison is always true because 'typeof' always returns 'function' here
   if (typeof x === "function") {
   } else {
     const n: never = x;
@@ -104,6 +107,7 @@ function testCtorToNewSig(): { new (): C } {
 // A `{ new (): C }`-typed value is constructible, hence typeof "function" at
 // runtime, so the true branch keeps it.
 function testNewSigTypeofFunction(o: { new (): C }): void {
+  // @skjs-expect-warning This comparison is always true because 'typeof' always returns 'function' here
   if (typeof o === "function") {
     // @ts-expect-error Type of value is not assignable to the variable's type annotation
     const n: never = o;

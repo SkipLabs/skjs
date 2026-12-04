@@ -3,50 +3,52 @@
 // (@typescript-eslint/no-unnecessary-condition)
 ///////////////////////////////////////////////////////////////////////////////
 
-// Always-true / always-false typeof comparisons (currently NOT warned)
+// Always-true / always-false typeof comparisons
 
 function testTypeofStringAlwaysTrue(x: string): boolean {
-  // PIN: currently not warned because `"string"` is a literal operand
+  // @skjs-expect-warning This comparison is always true because 'typeof' always returns 'string' here
   return typeof x === "string";
 }
 
 function testTypeofStringAlwaysFalse(x: string): boolean {
-  // PIN: currently not warned
+  // @skjs-expect-warning This comparison is always false because 'typeof' always returns 'string' here
   return typeof x !== "string";
 }
 
 function testTypeofReversedOrder(x: number): boolean {
-  // PIN: currently not warned
+  // @skjs-expect-warning This comparison is always true because 'typeof' always returns 'number' here
   return "number" === typeof x;
 }
 
 function testTypeofBooleanAlwaysTrue(x: boolean): boolean {
-  // PIN: currently not warned
+  // @skjs-expect-warning This comparison is always true because 'typeof' always returns 'boolean' here
   return typeof x === "boolean";
 }
 
 function testTypeofUndefinedAlwaysTrue(x: undefined): boolean {
-  // PIN: currently not warned
+  // @skjs-expect-warning This comparison is always true because 'typeof' always returns 'undefined' here
   return typeof x === "undefined";
 }
 
 function testTypeofNullIsObject(x: null): boolean {
-  // PIN: in JS, `typeof null === "object"` is always true
+  // In JS, `typeof null === "object"` is always true
+  // @skjs-expect-warning This comparison is always true because 'typeof' always returns 'object' here
   return typeof x === "object";
 }
 
 function testTypeofFunctionAlwaysTrue(f: () => void): boolean {
-  // PIN: currently not warned
+  // @skjs-expect-warning This comparison is always true because 'typeof' always returns 'function' here
   return typeof f === "function";
 }
 
 function testTypeofStringLiteralUnionAlwaysTrue(x: "a" | "b"): boolean {
-  // PIN: declared type is already all-string, so `typeof x === "string"` is always true
+  // Declared type is already all-string, so `typeof x === "string"` is always true
+  // @skjs-expect-warning This comparison is always true because 'typeof' always returns 'string' here
   return typeof x === "string";
 }
 
 function testTypeofLiteralOperand(): boolean {
-  // PIN: currently not warned
+  // @skjs-expect-warning This comparison is always true because 'typeof' always returns 'number' here
   return typeof 42 === "number";
 }
 
