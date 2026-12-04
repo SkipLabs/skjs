@@ -206,16 +206,32 @@ function testAwaitedObjConstraint<T extends { a: number }>(
   return x;
 }
 
-// Non-thenable / malformed-thenable edge cases matching tsc's Awaited<T>.
+// Non-thenable / malformed-thenable edge cases.
 function testAwaitedThenNotFn(x: Awaited<{ then: number }>): { then: number } {
   return x;
 }
 
-function testAwaitedThenBadCb(x: Awaited<{ then(f: number): void }>): never {
+// Soundness: `{ then(f: number): void }` and `{ then(): void }` can be upcast
+// from contravariant/overloaded subtypes that still invoke `resolve(...)` at
+// runtime, so SKJS types `Awaited<...>` as `unknown` rather than tsc's unsound
+// `never`.
+function testAwaitedThenBadCb(x: Awaited<{ then(f: number): void }>): unknown {
   return x;
 }
 
-function testAwaitedThenNoArg(x: Awaited<{ then(): void }>): never {
+function testAwaitedThenBadCbNotNever(
+  x: Awaited<{ then(f: number): void }>,
+): never {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return x;
+}
+
+function testAwaitedThenNoArg(x: Awaited<{ then(): void }>): unknown {
+  return x;
+}
+
+function testAwaitedThenNoArgNotNever(x: Awaited<{ then(): void }>): never {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return x;
 }
 
@@ -249,19 +265,32 @@ function testAwaitedUnknownNotNumber(x: Awaited<unknown>): number {
 // @ts-expect-error Type alias 'CircularAwaited' circularly references itself
 type CircularAwaited = Awaited<CircularAwaited>;
 
-// --- Pinning tests for Awaited<T> thenable-probing soundness holes & edge cases ---
+// --- Awaited<T> thenable-probing soundness & edge cases ---
 
 // 1. Optional / nullable / union `onfulfilled` (including real-world PromiseLike)
-// PIN: currently collapses to `never` (unsoundly assignable to `string`!).
+function testAwaitedOptionalOnfulfilled(
+  x: Awaited<{ then(cb?: (v: number) => void): void }>,
+): number {
+  return x;
+}
+
 function testAwaitedOptionalOnfulfilledBad(
   x: Awaited<{ then(cb?: (v: number) => void): void }>,
 ): string {
+  // @ts-expect-error Type of returned value is not assignable to the function's return type
+  return x;
+}
+
+function testAwaitedNullableOnfulfilled(
+  x: Awaited<{ then(cb?: ((v: number) => void) | null | undefined): void }>,
+): number {
   return x;
 }
 
 function testAwaitedNullableOnfulfilledBad(
   x: Awaited<{ then(cb?: ((v: number) => void) | null | undefined): void }>,
 ): string {
+  // @ts-expect-error Type of returned value is not assignable to the function's return type
   return x;
 }
 
@@ -279,16 +308,31 @@ function testAwaitedUnionOnfulfilledNotBoolean(
 }
 
 // 2. Optional `then?`, union `then`, callable string-index, explicit `then: unknown`
-// PIN: currently treated as non-thenable (passes through unchanged, missing fulfillment type!).
+// Soundness (stricter than tsc): at runtime `then` may be present/callable and
+// settle to its fulfillment value, OR absent/non-callable and pass through.
+function testAwaitedOptionalThen(
+  x: Awaited<{ then?: (cb: (v: number) => void) => void }>,
+): number | { then?: (cb: (v: number) => void) => void } {
+  return x;
+}
+
 function testAwaitedOptionalThenBad(
   x: Awaited<{ then?: (cb: (v: number) => void) => void }>,
 ): { then?: (cb: (v: number) => void) => void } {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return x;
+}
+
+function testAwaitedUnionThenWithPrim(
+  x: Awaited<{ then: number | ((cb: (v: string) => void) => void) }>,
+): string | { then: number | ((cb: (v: string) => void) => void) } {
   return x;
 }
 
 function testAwaitedUnionThenWithPrimBad(
   x: Awaited<{ then: number | ((cb: (v: string) => void) => void) }>,
 ): { then: number | ((cb: (v: string) => void) => void) } {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return x;
 }
 
@@ -313,22 +357,27 @@ function testAwaitedUnionThenTwoFnsNotBoolean(
   return x;
 }
 
+function testAwaitedCallableStringIndex(
+  x: Awaited<{ [k: string]: (cb: (v: number) => void) => void }>,
+): number | { [k: string]: (cb: (v: number) => void) => void } {
+  return x;
+}
+
 function testAwaitedCallableStringIndexBad(
   x: Awaited<{ [k: string]: (cb: (v: number) => void) => void }>,
 ): { [k: string]: (cb: (v: number) => void) => void } {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return x;
 }
 
 function testAwaitedExplicitUnknownThenBad(x: Awaited<{ then: unknown }>): {
   then: unknown;
 } {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return x;
 }
 
-// 3. Malformed `then` zero-cast contravariant exploits (unsound `never` in tsc & PR #1243)
-// PIN: currently `Awaited<{ then(): void }>`, `Awaited<{ then(cb: number): void }>`,
-// `Awaited<{ then(cb: never): void }>`, and `Awaited<{ then(cb: unknown): void }>`
-// all evaluate to `never`, allowing zero-cast runtime TypeErrors via Promise.resolve.
+// 3. Malformed `then` zero-cast contravariant/overload exploits (stricter than tsc)
 interface SneakyOverloadedThen {
   then(): void;
   then(cb: (v: number) => void): void;
@@ -336,6 +385,7 @@ interface SneakyOverloadedThen {
 
 function testExploitZeroArgThen(s: SneakyOverloadedThen): Promise<string> {
   const up: { then(): void } = s;
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return Promise.resolve(up);
 }
 
@@ -346,6 +396,7 @@ function testExploitNonFnParamThen(): Promise<string> {
     },
   };
   const up: { then(cb: number): void } = sneaky;
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return Promise.resolve(up);
 }
 
@@ -356,12 +407,14 @@ function testExploitNeverParamThen(): Promise<string> {
     },
   };
   const up: { then(cb: never): void } = sneaky;
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return Promise.resolve(up);
 }
 
 function testAwaitedUnknownParamThenBad(
   x: Awaited<{ then(cb: unknown): void }>,
 ): string {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return x;
 }
 
@@ -382,41 +435,63 @@ interface OverloadedThenTwoTypes {
   then(cb: (v: string) => void): void;
 }
 
-// PIN: currently inspects only overload 0 (`then(): void` -> `never`, assignable to `string`).
-function testAwaitedOverloadedZeroFirstBad(
+function testAwaitedOverloadedZeroFirst(
   x: Awaited<OverloadedThenZeroFirst>,
-): string {
-  return x;
-}
-
-// PIN: currently inspects only overload 0 (drops `string` from overload 1).
-function testAwaitedOverloadedTwoTypesBad(
-  x: Awaited<OverloadedThenTwoTypes>,
 ): number {
   return x;
 }
 
+function testAwaitedOverloadedZeroFirstBad(
+  x: Awaited<OverloadedThenZeroFirst>,
+): string {
+  // @ts-expect-error Type of returned value is not assignable to the function's return type
+  return x;
+}
+
+function testAwaitedOverloadedTwoTypes(
+  x: Awaited<OverloadedThenTwoTypes>,
+): number | string {
+  return x;
+}
+
+// Soundness (stricter than tsc, which only inspects the last overload):
+function testAwaitedOverloadedTwoTypesBad(
+  x: Awaited<OverloadedThenTwoTypes>,
+): number {
+  // @ts-expect-error Type of returned value is not assignable to the function's return type
+  return x;
+}
+
+function testAwaitedOverloadedTwoTypesBadStr(
+  x: Awaited<OverloadedThenTwoTypes>,
+): string {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return x;
+}
+
 // 5. Rest parameters in `then` and `onfulfilled`
-// PIN: currently ignores `spreadParam` -> `never` (assignable to `string`).
+function testAwaitedRestThen(
+  x: Awaited<{ then(...args: ((v: number) => void)[]): void }>,
+): number {
+  return x;
+}
+
 function testAwaitedRestThenBad(
   x: Awaited<{ then(...args: ((v: number) => void)[]): void }>,
 ): string {
+  // @ts-expect-error Type of returned value is not assignable to the function's return type
   return x;
 }
 
-// PIN: currently ignores `spreadParam` -> `unknown` instead of `string`.
 function testAwaitedRestCbTuple(
   x: Awaited<{ then(cb: (...args: [string]) => void): void }>,
 ): string {
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return x;
 }
 
-// PIN: currently `unknown` instead of `number | undefined`.
 function testAwaitedRestCbArray(
   x: Awaited<{ then(cb: (...args: number[]) => void): void }>,
 ): number | undefined {
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return x;
 }
 
@@ -445,10 +520,10 @@ function testAwaitedGenericCbNotString(x: Awaited<GenericCbThen>): string {
   return x;
 }
 
-// PIN: currently `never` (assignable to `string`); should be `unknown`.
 function testAwaitedUnconstrainedGenericCbBad(
   x: Awaited<UnconstrainedGenericCbThen>,
 ): string {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return x;
 }
 
