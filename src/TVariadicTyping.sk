@@ -468,6 +468,15 @@ class VariadicTyping() {
             inner,
           ),
         )
+      | TAssignMerge(mergePos, target, sources) ->
+        Some(
+          readEnv.assignMergeType(
+            scratch,
+            useSitePos.default(mergePos),
+            target,
+            sources,
+          ),
+        )
       | TVar _ -> None()
       | arrLit @ TArrayLit _ ->
         Some(ArrayLitTyping::expand(scratch, readEnv, arrLit))

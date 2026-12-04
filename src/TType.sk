@@ -237,6 +237,15 @@ class TType private {
     )
   }
 
+  // Deferred assign-merge return type (`SKJS_AssignMerge<target, sources>`).
+  static fun assignMerge(pos: PosRange, target: TType, sources: TType): TType {
+    TType::create(
+      pos,
+      TInsts::single(TAssignMerge(pos, target, sources)),
+      Clauses::empty(),
+    )
+  }
+
   // Convert mutable array/tuple types in a rest parameter signature to their
   // readonly equivalents (`Array<T>` -> `ReadonlyArray<T>`, `SKJS_TupleN<...>`
   // -> `SKJS_ReadonlyTupleN<...>`, unwrapping type aliases, unions,
@@ -1213,6 +1222,15 @@ class TType private {
       Some(tenv.closeObjectType(subst, useSitePos.default(closedPos), inner))
     | TWritablePatch(patchPos, inner) ->
       Some(tenv.writablePatchType(subst, useSitePos.default(patchPos), inner))
+    | TAssignMerge(mergePos, target, sources) ->
+      Some(
+        tenv.assignMergeType(
+          subst,
+          useSitePos.default(mergePos),
+          target,
+          sources,
+        ),
+      )
     | tvar @ TVar _ ->
       expandTVars.map(variance -> subst.get(tenv, tvar, variance))
     | arrLit @ TArrayLit _ -> Some(ArrayLitTyping::expand(subst, tenv, arrLit))
@@ -1243,6 +1261,7 @@ class TType private {
       | TSInst(name, _) -> Some(name.pos)
       | TClosed(pos, _) -> Some(pos)
       | TWritablePatch(pos, _) -> Some(pos)
+      | TAssignMerge(pos, _, _) -> Some(pos)
       | _ -> None()
       };
       todo.push((inst, rootPos));
@@ -1269,6 +1288,7 @@ class TType private {
           | TSInst(name, _) -> Some(name.pos)
           | TClosed(pos, _) -> Some(pos)
           | TWritablePatch(pos, _) -> Some(pos)
+          | TAssignMerge(pos, _, _) -> Some(pos)
           | _ -> None()
           }
         };
@@ -1319,7 +1339,8 @@ class TType private {
       | TSInst _
       | TInter _
       | TClosed _
-      | TWritablePatch _ ->
+      | TWritablePatch _
+      | TAssignMerge _ ->
         !i = i + 1;
         continue
       };
@@ -2266,6 +2287,21 @@ class TypePred(
   target: TType,
 ) uses XXHashable, Orderable
 
+base class FreshParamKind uses XXHashable, Orderable {
+  children =
+  | FPKAny()
+  | FPKObject()
+  | FPKFunction()
+  | FPKArray()
+
+  fun accepts(actual: FreshParamKind): Bool {
+    this match {
+    | FPKAny() -> true
+    | _ -> this == actual
+    }
+  }
+}
+
 class TFun(
   tparams: Array<TParamWithConstraint>,
   thisParam: ThisParam,
@@ -2277,6 +2313,7 @@ class TFun(
   assertPred: ?AssertPred = None(),
   typePred: ?TypePred = None(),
   unsoundReason: ?String = None(),
+  freshParams: Array<(Int, FreshParamKind)> = Array[],
 ) uses XXHashable, Orderable {
   fun toString(subst: mutable Subst, tenv: TEnv): String {
     prettyPrintTFun(subst, tenv, this)
@@ -3450,6 +3487,12 @@ class TFields protected {
   // the members; Some(identity) = only instances of that class (or a
   // subclass). See TEnv::classIdentity.
   classIds: ?ClassIdentity = None(),
+  // When true (used by SKJS_AssignSource<T>), subtyping allows any public
+  // named/symbol field on the source while still requiring the source's
+  // string/symbol/number indexes to satisfy this branch's never indexes (i.e.
+  // the source must be closed) and still checking explicitly listed forbidden
+  // fields (e.g. `readonly ["__proto__"]?: never`).
+  acceptsAnyClosedNamedField: Bool = false,
 } extends TIndexesBase uses XXHashable, Orderable {
   static fun empty(): TFields {
     TFields{}
@@ -3463,6 +3506,7 @@ class TFields protected {
     call: Callability = CUnknown(),
     isArray: ?Bool = None(),
     classIds: ?ClassIdentity = None(),
+    acceptsAnyClosedNamedField: Bool = false,
   }: TFields {
     // Array-branded objects (arrays, tuples) are never callable or
     // constructible, so an unconstrained mode is lowered to CAbsent. As
@@ -3492,6 +3536,7 @@ class TFields protected {
       call,
       isArray,
       classIds,
+      acceptsAnyClosedNamedField,
     }
   }
 
@@ -3522,6 +3567,7 @@ class TFields protected {
     call: Callability = CUnknown(),
     isArray: ?Bool = None(),
     classIds: ?ClassIdentity = None(),
+    acceptsAnyClosedNamedField: Bool = false,
   }: TFields {
     brandKey = FieldNameString(kArrayBrandFieldName);
     fields.maybeGet(brandKey) match {
@@ -3598,6 +3644,7 @@ class TFields protected {
       call,
       isArray,
       classIds,
+      acceptsAnyClosedNamedField,
     }
   }
 
@@ -3767,6 +3814,7 @@ class TFields protected {
       call => this.call.mapSig(fTFuns),
       isArray => this.isArray,
       classIds => this.classIds,
+      acceptsAnyClosedNamedField => this.acceptsAnyClosedNamedField,
     }
   }
 
@@ -4764,6 +4812,15 @@ class TWritablePatch(pos: PosRange, inner: TType) extends TInst {
   }
 }
 
+/* Deferred assign-merge return operator (`SKJS_AssignMerge<target, sources>`).
+ * Merges a tuple of closed object / no-op primitive sources onto a fresh
+ * object or arrow-function target using sound object-spread semantics. */
+class TAssignMerge(pos: PosRange, target: TType, sources: TType) extends TInst {
+  fun xxhash(): XXHash {
+    ("TAssignMerge", this.target, this.sources).xxhash()
+  }
+}
+
 // Expansion and recursion keys identify the resolved declaration by module,
 // definition name, and occurrence. Mention spans and import aliases do not
 // distinguish definitions, while identical spellings in different modules do.
@@ -5337,6 +5394,8 @@ mutable class TVarScan{seen: mutable Set<XXHash> = mutable Set[]} {
     | TInter(tys) -> tys.any(t -> this.scanType(t))
     | TClosed(_, inner) -> this.scanType(inner)
     | TWritablePatch(_, inner) -> this.scanType(inner)
+    | TAssignMerge(_, target, sources) ->
+      this.scanType(target) || this.scanType(sources)
     }
   }
 

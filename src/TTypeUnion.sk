@@ -441,6 +441,22 @@ extension class TFun {
     | Some _ -> f1.unsoundReason
     | None() -> f2.unsoundReason
     };
+    freshParams = if (f1.freshParams.isEmpty()) {
+      f2.freshParams
+    } else if (f2.freshParams.isEmpty()) {
+      f1.freshParams
+    } else {
+      merged = SortedMap[];
+      for ((idx, kind) in f1.freshParams) !merged[idx] = kind;
+      for ((idx, kind) in f2.freshParams) {
+        merged.maybeGet(idx) match {
+        | None() -> !merged[idx] = kind
+        | Some(FPKAny()) -> !merged[idx] = kind
+        | Some(_) -> void
+        }
+      };
+      merged.items().collect(Array)
+    };
     TFun(
       clauses.toArray(),
       thisParam,
@@ -452,6 +468,7 @@ extension class TFun {
       assertPred,
       typePred,
       unsoundReason,
+      freshParams,
     )
   }
 }

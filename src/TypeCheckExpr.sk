@@ -146,6 +146,36 @@ class ObjectSpreadState{
     }
   }
 
+  static fun fromTFields(branch: TFields): ObjectSpreadState {
+    fields = SortedMap[];
+    for (v in branch.fields.values()) {
+      !fields = fields.set(v.name, v)
+    };
+    symbolFields = SortedMap[];
+    for (v in branch.symbolFields.values()) {
+      !symbolFields = symbolFields.set(v.name, v)
+    };
+    ObjectSpreadState{fields, symbolFields, tIndexes => TIndexes::empty}
+  }
+
+  fun toClosedTFields(pos: PosRange, call: Callability = CAbsent()): TFields {
+    tIndexes = this.tIndexes;
+    if (tIndexes.stringIndex.isNone()) {
+      !tIndexes.stringIndex = Some(TField::createNeverIndex("k", pos))
+    };
+    if (tIndexes.symbolIndex.isNone()) {
+      !tIndexes.symbolIndex = Some(TField::createNeverIndex("s", pos))
+    };
+    TFields::createFromSorted{
+      fields => this.fields,
+      symbolFields => this.symbolFields,
+      tIndexes,
+      call,
+      new => CAbsent(),
+      isArray => Some(false),
+    }
+  }
+
   // Merge an object-spread source branch into this state. Pure (no diagnostics),
   // so it is safe to call once per (state, source branch) pair when distributing
   // a spread. Sound spread typing:
@@ -2140,12 +2170,17 @@ extension class TypeChecker {
           None(),
           None(),
           f.unsoundReason,
+          f.freshParams.map(p -> (p.i0 + 1, p.i1)),
         ),
       )
     } else if (fieldName == "apply") {
       // (thisArg, [params]) => R. The argument tuple is exact, so only
       // required positional parameters are modeled; fall back otherwise.
-      if (!f.optionalParams.isEmpty() || f.spreadParam.isSome()) {
+      if (
+        !f.optionalParams.isEmpty() ||
+        f.spreadParam.isSome() ||
+        !f.freshParams.isEmpty()
+      ) {
         None()
       } else {
         // The argument array may be omitted when the function takes no
@@ -7737,6 +7772,7 @@ extension class TypeChecker {
   ): TType {
     args = mutable Vector<TType>[];
     argNotes = mutable Vector<Array<(PosRange, String)>>[];
+    argFreshKinds = mutable Vector<?FreshParamKind>[];
     moreArgs: ?TType = None();
     isOverloaded = tfuns.allFuns().size() > 1;
     deferredClosures = mutable Vector<DeferredClosureArg>[];
@@ -7754,7 +7790,8 @@ extension class TypeChecker {
           | Some(tupElts) ->
             for (elt in tupElts) {
               args.push(elt);
-              argNotes.push(Array[])
+              argNotes.push(Array[]);
+              argFreshKinds.push(None())
             };
             continue
           | None() -> void
@@ -7841,11 +7878,20 @@ extension class TypeChecker {
         } else {
           None()
         };
+        freshKindOpt = argExpr.value match {
+        | Object _ -> Some(FPKObject())
+        | Closure _
+        | Async(Expr(_, Closure _)) ->
+          Some(FPKFunction())
+        | EArray _ -> Some(FPKArray())
+        | _ -> None()
+        };
         deferredOpt match {
         | Some(dc) ->
           deferredClosures.push(dc);
           args.push(TType::top(argExpr.pos));
-          argNotes.push(Array[])
+          argNotes.push(Array[]);
+          argFreshKinds.push(freshKindOpt)
         | None() ->
           // `args.size()` is this argument's positional index; `moreArgs is
           // None()` means no spread has been seen yet, so the position is
@@ -7861,7 +7907,8 @@ extension class TypeChecker {
           moreArgs match {
           | None() ->
             args.push(argTy);
-            argNotes.push(this.exprInvalidationNotes(tcenv, argExpr))
+            argNotes.push(this.exprInvalidationNotes(tcenv, argExpr));
+            argFreshKinds.push(freshKindOpt)
           | Some(ma) ->
             !moreArgs = Some(TType::union(tcenv.subst, this, ma, argTy))
           }
@@ -7880,6 +7927,7 @@ extension class TypeChecker {
       argumentCheck,
       argNotes,
       deferredClosures.toArray(),
+      argFreshKinds,
     )
   }
 
@@ -7944,6 +7992,7 @@ extension class TypeChecker {
     argumentCheck: TypeArgumentCheck,
     argNotes: readonly Vector<Array<(PosRange, String)>> = Vector[],
     deferredClosures: Array<DeferredClosureArg> = Array[],
+    argFreshKinds: readonly Vector<?FreshParamKind> = Vector[],
   ): TType {
     sigs = tfuns.allFuns();
     if (sigs.size() == 1) {
@@ -7958,6 +8007,7 @@ extension class TypeChecker {
         thisArgOpt,
         argumentCheck,
         argNotes,
+        argFreshKinds,
       )
     };
     failureMsgs = mutable Vector<(PosRange, String)>[];
@@ -7993,6 +8043,7 @@ extension class TypeChecker {
         thisArgOpt,
         argumentCheck,
         deferredClosures,
+        argFreshKinds,
       );
       result match {
       | Some(rty) ->
@@ -8050,6 +8101,7 @@ extension class TypeChecker {
     thisArgOpt: ?TType,
     argumentCheck: TypeArgumentCheck,
     deferredClosures: Array<DeferredClosureArg> = Array[],
+    argFreshKinds: readonly Vector<?FreshParamKind> = Vector[],
   ): (?TType, Array<(PosRange, String)>) {
     (accepted, result, msgs) = this.runCallTrial(tcenv, pos, () -> {
       trialArgs = this.resolveDeferredClosures(
@@ -8070,6 +8122,8 @@ extension class TypeChecker {
         thisArgOpt,
         argumentCheck,
         tcenv.results.errors.size(),
+        Vector[],
+        argFreshKinds,
       )
     });
     if (accepted) (Some(result), Array[]) else (None(), msgs)
@@ -8156,6 +8210,7 @@ extension class TypeChecker {
     thisArgOpt: ?TType,
     argumentCheck: TypeArgumentCheck,
     argNotes: readonly Vector<Array<(PosRange, String)>> = Vector[],
+    argFreshKinds: readonly Vector<?FreshParamKind> = Vector[],
   ): TType {
     saved = tcenv.subst.save();
     publication = tcenv.results.savePublication();
@@ -8174,6 +8229,7 @@ extension class TypeChecker {
         argumentCheck,
         entryErrors,
         argNotes,
+        argFreshKinds,
       )
     } catch {
     | exn ->
@@ -8258,7 +8314,24 @@ extension class TypeChecker {
     argumentCheck: TypeArgumentCheck,
     entryErrors: Int,
     argNotes: readonly Vector<Array<(PosRange, String)>> = Vector[],
+    argFreshKinds: readonly Vector<?FreshParamKind> = Vector[],
   ): TType {
+    for ((idx, expectedKind) in tfun.freshParams) {
+      ok =
+        idx < argFreshKinds.size() &&
+        (argFreshKinds[idx] match {
+        | Some(actualKind) -> expectedKind.accepts(actualKind)
+        | None() -> false
+        });
+      if (!ok) {
+        tcenv.error(
+          Array[
+            (pos, `Argument ${idx + 1} must be a fresh literal expression`),
+          ],
+          SKJSCode(2086),
+        )
+      }
+    };
     plan = CallSubtypePlan::mcreate();
     if (targs.size() != 0 && targs.size() != tfun.tparams.size()) {
       tcenv.error(

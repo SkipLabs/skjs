@@ -679,16 +679,28 @@ extension class TFields {
     fields = TFields::interNamedFieldsWith(
       fields1.fields,
       fields2.fields,
-      name -> fields1.indexForFieldName(name.value),
-      name -> fields2.indexForFieldName(name.value),
+      name ->
+        if (fields1.acceptsAnyClosedNamedField) None() else {
+          fields1.indexForFieldName(name.value)
+        },
+      name ->
+        if (fields2.acceptsAnyClosedNamedField) None() else {
+          fields2.indexForFieldName(name.value)
+        },
       meetField,
       meetIndex,
     );
     symbolFields = TFields::interNamedFieldsWith(
       fields1.symbolFields,
       fields2.symbolFields,
-      _ -> fields1.symbolIndex,
-      _ -> fields2.symbolIndex,
+      _ ->
+        if (fields1.acceptsAnyClosedNamedField) None() else {
+          fields1.symbolIndex
+        },
+      _ ->
+        if (fields2.acceptsAnyClosedNamedField) None() else {
+          fields2.symbolIndex
+        },
       meetField,
       meetIndex,
     );
@@ -722,6 +734,8 @@ extension class TFields {
         new,
         isArray,
         classIds,
+        acceptsAnyClosedNamedField => fields1.acceptsAnyClosedNamedField &&
+          fields2.acceptsAnyClosedNamedField,
       },
     )
   }
