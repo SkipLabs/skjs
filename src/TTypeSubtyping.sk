@@ -816,6 +816,7 @@ base class STErrorOnTFun(f1: TFun, f2: TFun) extends STError<TFun> {
   | STRecFunAssertPred(?STErrorOnTType)
   | STRecFunTypePred(?STErrorOnTType)
   | STRecFunUnsound(String)
+  | STRecFunFreshParam(Int)
 
   fun toError(
     subst: mutable Subst,
@@ -832,6 +833,14 @@ base class STErrorOnTFun(f1: TFun, f2: TFun) extends STError<TFun> {
         `This function is marked unsound in SKJS (${reason}) and cannot be assigned to a sound function type`
       };
       (None(), List[(pos1, msg)], None())
+    | STRecFunFreshParam(idx, _f1, _f2) ->
+      (
+        None(),
+        List[
+          (pos1, `Parameter ${idx + 1} requires a fresh literal expression`),
+        ],
+        None(),
+      )
     | STRecFunTParam(None(), i, f1, _f2) ->
       iStr = if (f1.tparams.size() > 1) ` ${i + 1}` else "";
       (
@@ -1405,7 +1414,13 @@ extension class TFields {
   ): STResult<TFields> {
     (idx1, idx2) match {
     | (_, None()) -> STOk()
-    | (Some(index1), Some(index2)) ->
+    | (
+      Some(index1),
+      Some(index2),
+    ) if (
+      !fields1.acceptsAnyClosedNamedField ||
+      fields2.acceptsAnyClosedNamedField
+    ) ->
       typeSub(index1.get, index2.get) match {
       | err @ STErrorOnTType _ ->
         STRecFieldsIndexValue(
@@ -1439,10 +1454,12 @@ extension class TFields {
           }
         }
       }
-    | (None(), Some(index2)) ->
-      // Sub has no index for this kind. Check against top/bottom so that
-      // TVars in index2 still get unified. For concrete types this fails;
-      // for synthetic index TVars this succeeds (unifying with top/bottom).
+    | (_, Some(index2)) ->
+      // Sub has no index for this kind (or is an abstract SKJS_AssignSource
+      // that may hold arbitrary closed named fields). Check against top/bottom
+      // so that TVars in index2 still get unified. For concrete types this
+      // fails unless index2 is readonly unknown; for synthetic index TVars this
+      // succeeds (unifying with top/bottom).
       typeSub(TType::top(index2.pos), index2.get) match {
       | err @ STErrorOnTType _ ->
         STRecFieldsMissingIndex(err, index2, fields1, fields2)
@@ -1486,42 +1503,46 @@ extension class TFields {
           // excess properties against `Closed<T>`).
           if (
             !idx2.isSynthetic() &&
-            !idx2.get.isBottom() &&
+            (!idx2.get.isBottom() || fields2.acceptsAnyClosedNamedField) &&
             !f1.access.isCompatibleWith(idx2.access)
           ) {
             return STRecFieldsFieldAccess(f1, idx2, fields1, fields2)
           };
-          memberGetterSub(f1.get, idx2.get) match {
-          | err @ STErrorOnTType _ ->
-            return STRecFieldsFieldIndex(
-              err,
-              f1,
-              idx2,
-              FMKGetter(),
-              fields1,
-              fields2,
-            )
-          | STOk() ->
-            typeSub(idx2.set, f1.set) match {
+          if (fields2.acceptsAnyClosedNamedField) {
+            void
+          } else {
+            memberGetterSub(f1.get, idx2.get) match {
             | err @ STErrorOnTType _ ->
               return STRecFieldsFieldIndex(
                 err,
                 f1,
                 idx2,
-                FMKSetter(),
+                FMKGetter(),
                 fields1,
                 fields2,
               )
             | STOk() ->
-              // A real index is a usable field contract: an `in` guard can
-              // materialize a named field from it. Synthetic indexes only
-              // guide literal inference and do not authorize property reads.
-              if (
-                !idx2.isSynthetic() &&
-                f1.mayBeOmittedByCopy &&
-                !idx2.mayBeOmittedByCopy
-              ) {
-                return STRecFieldsCopyProvenance(f1, idx2, fields1, fields2)
+              typeSub(idx2.set, f1.set) match {
+              | err @ STErrorOnTType _ ->
+                return STRecFieldsFieldIndex(
+                  err,
+                  f1,
+                  idx2,
+                  FMKSetter(),
+                  fields1,
+                  fields2,
+                )
+              | STOk() ->
+                // A real index is a usable field contract: an `in` guard can
+                // materialize a named field from it. Synthetic indexes only
+                // guide literal inference and do not authorize property reads.
+                if (
+                  !idx2.isSynthetic() &&
+                  f1.mayBeOmittedByCopy &&
+                  !idx2.mayBeOmittedByCopy
+                ) {
+                  return STRecFieldsCopyProvenance(f1, idx2, fields1, fields2)
+                }
               }
             }
           }
@@ -1530,48 +1551,87 @@ extension class TFields {
         if (!f2.isOptional) {
           return STRecFieldsMissingField(f2, fields1, fields2)
         };
-        // A synthetic index marks a closed object literal (or a spread of
-        // closed literals): it provably has no own key at f2.name, so omitting
-        // the optional field f2 is sound — an absent key reads as undefined,
-        // which an optional field permits. Its value only exists to grow
-        // against index-signature targets, and spread distribution may have
-        // committed it to a sibling field's type, so it must not be required to
-        // satisfy f2 (that spuriously rejects a closed `{ b: string }` branch
-        // against `{ b?: string; c?: number }`). A real index (an open object,
-        // whose excess keys could hide an incompatible f2) is still checked.
-        indexFor(fields1, f2.name) match {
-        | None() -> return STRecFieldsMissingField(f2, fields1, fields2)
-        | Some(idx1) if (idx1.isSynthetic()) -> void
-        | Some(idx1) ->
-          memberGetterSub(idx1.get, f2.get) match {
+        if (fields1.acceptsAnyClosedNamedField) {
+          // An abstract SKJS_AssignSource may carry any non-forbidden named
+          // field with an arbitrary type, so an optional target field can only
+          // match if it accepts `readonly unknown`.
+          unknownField = TField{
+            pos => f2.pos,
+            name => f2.name,
+            get => TType::top(f2.pos),
+            set => TType::bottom(f2.pos),
+            access => FAPublic(),
+            isOptional => true,
+            mayBeOmittedByCopy => false,
+          };
+          memberGetterSub(TType::top(f2.pos), f2.get) match {
           | err @ STErrorOnTType _ ->
-            return STRecFieldsIndexField(
-              err,
-              idx1,
+            return STRecFieldsField(
+              Some(err),
+              unknownField,
               f2,
               FMKGetter(),
               fields1,
               fields2,
             )
           | STOk() ->
-            typeSub(f2.set, idx1.set) match {
+            typeSub(f2.set, TType::bottom(f2.pos)) match {
             | err @ STErrorOnTType _ ->
-              return STRecFieldsIndexField(
-                err,
-                idx1,
+              return STRecFieldsField(
+                Some(err),
+                unknownField,
                 f2,
                 FMKSetter(),
                 fields1,
                 fields2,
               )
+            | STOk() -> void
+            }
+          }
+        } else {
+          // A synthetic index marks a closed object literal (or a spread of
+          // closed literals): it provably has no own key at f2.name, so omitting
+          // the optional field f2 is sound — an absent key reads as undefined,
+          // which an optional field permits. Its value only exists to grow
+          // against index-signature targets, and spread distribution may have
+          // committed it to a sibling field's type, so it must not be required to
+          // satisfy f2 (that spuriously rejects a closed `{ b: string }` branch
+          // against `{ b?: string; c?: number }`). A real index (an open object,
+          // whose excess keys could hide an incompatible f2) is still checked.
+          indexFor(fields1, f2.name) match {
+          | None() -> return STRecFieldsMissingField(f2, fields1, fields2)
+          | Some(idx1) if (idx1.isSynthetic()) -> void
+          | Some(idx1) ->
+            memberGetterSub(idx1.get, f2.get) match {
+            | err @ STErrorOnTType _ ->
+              return STRecFieldsIndexField(
+                err,
+                idx1,
+                f2,
+                FMKGetter(),
+                fields1,
+                fields2,
+              )
             | STOk() ->
-              if (idx1.mayBeOmittedByCopy && !f2.mayBeOmittedByCopy) {
-                return STRecFieldsCopyProvenance(
-                  idx1.asNamed(f2.name),
+              typeSub(f2.set, idx1.set) match {
+              | err @ STErrorOnTType _ ->
+                return STRecFieldsIndexField(
+                  err,
+                  idx1,
                   f2,
+                  FMKSetter(),
                   fields1,
                   fields2,
                 )
+              | STOk() ->
+                if (idx1.mayBeOmittedByCopy && !f2.mayBeOmittedByCopy) {
+                  return STRecFieldsCopyProvenance(
+                    idx1.asNamed(f2.name),
+                    f2,
+                    fields1,
+                    fields2,
+                  )
+                }
               }
             }
           }
@@ -2120,10 +2180,11 @@ extension class TType {
           )
         | TClosed(_, inner) ->
           static::collectTVars(subst, tenv, inner.insts, tvarsToGrow, seen)
-        // Awaited<T> and WritablePatch<T> are not injective, so growing a TVar
-        // backwards through them would be unsound.
+        // Awaited<T>, WritablePatch<T>, and AssignMerge<T, S> are not
+        // injective, so growing a TVar backwards through them would be unsound.
         | TAwaited _
         | TWritablePatch _
+        | TAssignMerge _
         | TArrayLit _ ->
           void
         }
@@ -3112,6 +3173,12 @@ extension class TFun {
     (f1.unsoundReason, f2.unsoundReason) match {
     | (Some(reason), None()) -> return STRecFunUnsound(reason, f1, f2)
     | _ -> void
+    };
+    for ((idx, kind1) in f1.freshParams) {
+      ok = f2.freshParams.any(p -> p.i0 == idx && kind1.accepts(p.i1));
+      if (!ok) {
+        return STRecFunFreshParam(idx, f1, f2)
+      }
     };
     if (f1.tparams.size() != f2.tparams.size()) {
       return STTypeParameterMismatch(f1, f2)

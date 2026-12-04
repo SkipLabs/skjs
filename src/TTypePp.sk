@@ -1200,6 +1200,12 @@ mutable class TypePp{
             pp.out(level, margin, "SKJS_WritablePatch<");
             pp.type(level, margin, inner);
             pp.out(level, margin, ">")
+          | TAssignMerge(_, target, sources) ->
+            pp.out(level, margin, "SKJS_AssignMerge<");
+            pp.type(level, margin, target);
+            pp.out(level, margin, ", ");
+            pp.type(level, margin, sources);
+            pp.out(level, margin, ">")
           | tvar @ TVar _ -> pp.tvar(level, margin, tvar)
           }
         }
@@ -1233,6 +1239,12 @@ mutable class TypePp{
           | TWritablePatch(_, inner) ->
             pp.out(level, margin, "SKJS_WritablePatch<");
             pp.type(level, margin, inner);
+            pp.out(level, margin, ">")
+          | TAssignMerge(_, target, sources) ->
+            pp.out(level, margin, "SKJS_AssignMerge<");
+            pp.type(level, margin, target);
+            pp.out(level, margin, ", ");
+            pp.type(level, margin, sources);
             pp.out(level, margin, ">")
           | tvar @ TVar _ -> pp.tvar(level, margin, tvar)
           }
@@ -1328,7 +1340,8 @@ mutable class TypePp{
         | TSInst _
         | TClosed _
         | TAwaited _
-        | TWritablePatch _ ->
+        | TWritablePatch _
+        | TAssignMerge _ ->
           false
         }
       }
