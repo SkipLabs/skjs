@@ -5535,8 +5535,15 @@ base class TEnv{
         continue
       };
       // In TypeScript, `ValueType` still sees the original `P`, NOT the
-      // remapped key name.
-      valType = envForKey.normalize(tcenvb, fieldTy);
+      // remapped key name. Preserve exact optionality on homomorphic `T[P]`
+      // lookups just like `createTFields` does without `as`.
+      valEnv = envForKey with {
+        exactHomomorphicValue => isHomomorphic,
+        tparamKeyOfTargets => envForKey.tparamKeyOfTargets.remove(
+          boundName.value,
+        ),
+      };
+      valType = valEnv.normalize(tcenvb, fieldTy);
       (outRo, outOpt) = resolveModifiers(srcRo, srcOpt);
 
       if (remappedShape.hasString) {
