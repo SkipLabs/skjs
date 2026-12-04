@@ -29,52 +29,57 @@ class CustomMatcher {
   }
 }
 
-// Always-true instanceof (currently NOT warned)
+// Always-true instanceof
 
 function testInstanceofSameClass(d: Dog): boolean {
-  // PIN: currently not warned
+  // @skjs-expect-warning This condition is always true
   return d instanceof Dog;
 }
 
 function testInstanceofSuperclass(d: Dog): boolean {
-  // PIN: currently not warned
+  // @skjs-expect-warning This condition is always true
   return d instanceof Animal;
 }
 
 function testInstanceofUnionOfSubclasses(x: Dog | Cat): boolean {
-  // PIN: both Dog and Cat extend Animal, so always true
+  // Both Dog and Cat extend Animal, so always true
+  // @skjs-expect-warning This condition is always true
   return x instanceof Animal;
 }
 
-// Always-false instanceof (currently NOT warned)
+// Always-false instanceof
 
 function testInstanceofPrimitiveNumber(x: number): boolean {
-  // PIN: primitives are never instanceof a standard class
+  // Primitives are never instanceof a standard class
+  // @skjs-expect-warning This condition is always false
   return x instanceof Dog;
 }
 
 function testInstanceofPrimitiveString(x: string): boolean {
-  // PIN: currently not warned
+  // @skjs-expect-warning This condition is always false
   return x instanceof Animal;
 }
 
 function testInstanceofNullish(x: null | undefined): boolean {
-  // PIN: currently not warned
+  // @skjs-expect-warning This condition is always false
   return x instanceof Dog;
 }
 
 function testInstanceofUnrelatedClass(x: Unrelated): boolean {
-  // PIN: Unrelated and Dog share no inheritance relation
+  // Unrelated and Dog share no inheritance relation
+  // @skjs-expect-warning This condition is always false
   return x instanceof Dog;
 }
 
 function testInstanceofSiblingClasses(x: Cat): boolean {
-  // PIN: Cat and Dog are sibling subclasses of Animal
+  // Cat and Dog are sibling subclasses of Animal
+  // @skjs-expect-warning This condition is always false
   return x instanceof Dog;
 }
 
 function testInstanceofPrimitiveOrUnrelated(x: number | Unrelated): boolean {
-  // PIN: neither branch can be an instance of Dog
+  // Neither branch can be an instance of Dog
+  // @skjs-expect-warning This condition is always false
   return x instanceof Dog;
 }
 
