@@ -688,7 +688,7 @@ mutable class TypeReadContext private {
     argContext = this with {
       tenv => this.tenv with {seenInstantiate => SortedSet[]},
     };
-    TEnv::classifyHomomorphicTargetWith(type, (inst, _useSitePos) ->
+    TEnv::classifyHomomorphicTargetWith(type, (inst, useSitePos) ->
       inst match {
       | TSInst(name, targs) ->
         if (
@@ -700,12 +700,7 @@ mutable class TypeReadContext private {
         } else {
           None()
         }
-      | TInter _ -> None()
-      | TClosed _ -> None()
-      | TAwaited _ -> None()
-      | tv @ TVar _ ->
-        Some(argContext.constrainRead(tv, argContext.peekRaw(tv).fromSome()))
-      | arrLit @ TArrayLit _ -> Some(argContext.literalSelection(arrLit))
+      | _ -> argContext.expandInstance(inst, Some(Covariant()), useSitePos)
       }
     )
   }

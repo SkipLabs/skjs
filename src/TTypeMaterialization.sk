@@ -64,20 +64,25 @@ class HomomorphicSourceModifiers(
   }
 }
 
-// Single tuple or array branch of a homomorphic mapped type target.
-base class HomomorphicSeqBranch {
+// Single union branch of a homomorphic mapped type target `T` in
+// `{ [mod] [P in keyof T (as ...)?][op]: V }`.
+base class HomomorphicBranch {
   children =
   | HomomorphicTuple(elts: Array<TType>, isReadonly: Bool)
   | HomomorphicArray(elem: TType, isReadonly: Bool)
+  // Unbranded primitive / null / undefined / void — passes through unchanged.
+  | HomomorphicPassthrough(ty: TType)
+  // Object, class/interface, or branded primitive — mapped via `createTFields`.
+  | HomomorphicObject(ty: TType)
 }
 
-// Classification of `T` in `{ [mod] [P in keyof T][op]: V }` when `T` is a
-// bound type parameter.
+// Classification of `T` in `{ [mod] [P in keyof T (as ...)?][op]: V }` when
+// `T` is a bound type parameter.
 base class HomomorphicTargetShape {
   children =
   | HTAbstract()
   | HTNever()
-  | HTSequence(branches: Array<HomomorphicSeqBranch>)
+  | HTBranches(branches: Array<HomomorphicBranch>)
   | HTOther()
 }
 
