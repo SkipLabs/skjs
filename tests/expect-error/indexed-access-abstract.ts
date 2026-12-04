@@ -1,49 +1,42 @@
-// Abstract indexed access `T[K]` during generic type-alias validation currently
-// collapses to concrete `unknown` (`TType::top`), losing abstractness and any
-// constraint upper bound (SkipLabs/skjs#76).
+// Abstract indexed access `T[K]` during generic type-alias validation preserves
+// its abstract `TParam`s and (when resolvable) its constraint upper bound
+// instead of collapsing to concrete `unknown` (SkipLabs/skjs#76).
 
-// 1. `keyof T[K]` and `keyof T["a"]` currently emit false SKJS2090 warnings
-// because `T[K]` / `T["a"]` collapses to concrete `unknown`.
-// @skjs-expect-warning Applying 'keyof' to 'unknown' always yields 'never'; use 'never' directly or narrow the operand first
+// 1. `keyof T[K]` and `keyof T["a"]` stay abstract during alias validation —
+// no false SKJS2090 warning.
 type KeyOfVal<T, K extends keyof T> = keyof T[K];
 
 type KeyOfField<T extends { readonly a: { readonly x: number } }> =
-  // @skjs-expect-warning Applying 'keyof' to 'unknown' always yields 'never'; use 'never' directly or narrow the operand first
   keyof T["a"];
 
-// 2. `Record<T["k"], number>` currently fails during alias validation because
-// `T["k"]` collapses to `unknown` instead of preserving `T`'s constraint `string`.
-// @skjs-expect-error Type argument does not satisfy the constraint
+// 2. `Record<T["k"], number>` validates cleanly because `T["k"]` preserves
+// `T`'s constraint upper bound `string` while staying abstract.
 type RecordOfField<T extends { readonly k: string }> = Record<T["k"], number>;
 
-// Nested indexed access `T["a"]["b"]` fails with missing property 'b' because
-// `T["a"]` collapsed to `unknown` instead of preserving `{ readonly b: string }`.
+// Nested indexed access `T["a"]["b"]` preserves `{ readonly b: string }` -> `string`.
 type RecordOfNestedField<T extends { readonly a: { readonly b: string } }> =
-  // @skjs-expect-error Property 'b' does not exist on this type
   Record<T["a"]["b"], number>;
 
-// 3. `{ [P in T["k"]]: number }` currently fails with SKJS9030 because
-// `T["k"]` collapses to concrete `unknown` instead of remaining abstract.
+// 3. `{ [P in T["k"]]: number }` stays abstract during alias validation and
+// evaluates concretely at instantiation sites.
 type MappedOfField<T extends { readonly k: string }> = {
-  // @skjs-expect-error This mapped type key shape is not yet supported by SKJS
   [P in T["k"]]: number;
 };
 
 // 4. `Record<Obj[K], number>` where `K extends keyof Obj` and every value of
-// `Obj` is a valid PropertyKey currently fails during alias validation.
+// `Obj` is a valid PropertyKey validates cleanly.
 type KeyTable = { readonly a: "x"; readonly b: "y" };
-// @skjs-expect-error Type argument does not satisfy the constraint
 type RecordOfLookup<K extends keyof KeyTable> = Record<KeyTable[K], number>;
 
-// 5. Invalid constraint (`boolean` is not assignable to `PropertyKey`) must
-// still be rejected at definition time.
+// 5. Invalid constraint (`boolean` is not assignable to `PropertyKey`) is
+// still rejected at definition time.
 // @skjs-expect-error Type argument does not satisfy the constraint
 type BadRecordOfBoolField<T extends { readonly k: boolean }> = Record<
   T["k"],
   number
 >;
 
-// 6. Concrete instantiations work once valid definitions are accepted.
+// 6. Concrete instantiations work cleanly.
 function testInstantiations(): void {
   const k1: KeyOfVal<{ readonly a: { readonly x: number } }, "a"> = "x";
   void k1;
@@ -74,9 +67,9 @@ function testInstantiations(): void {
   void r3;
 }
 
-// 7. Concrete `keyof T["a"]` when `T` is actually `{ readonly a: unknown }`
-// still warns with SKJS2090 at the instantiation site.
-// @skjs-expect-warning Applying 'keyof' to 'unknown' always yields 'never'; use 'never' directly or narrow the operand first
+// 7. Generic `keyof T["a"]` with `T extends { readonly a: unknown }` does not
+// falsely warn at definition time (a concrete instantiation may narrow `a` to
+// an object), while instantiating with `{ readonly a: unknown }` still yields `never`.
 type KeyOfUnknownField<T extends { readonly a: unknown }> = keyof T["a"];
 type InstUnknownField = KeyOfUnknownField<{ readonly a: unknown }>;
 function checkInstUnknownField(k: InstUnknownField): number {
