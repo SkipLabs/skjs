@@ -642,20 +642,29 @@ mutable class TCEnv private {
     catchesContinue: Bool,
     f: () -> T,
   ): (T, readonly JumpCatcher) {
-    this.jumpCatchers.push(
-      mutable JumpCatcher{catchesContinue, baselineScopeId => this.scope.id},
-    );
-    res = f();
-    (res, this.jumpCatchers.pop())
+    catcher = mutable JumpCatcher{
+      catchesContinue,
+      baselineScopeId => this.scope.id,
+    };
+    this.jumpCatchers.push(catcher);
+    try {
+      (f(), catcher)
+    } finally {
+      _ = this.jumpCatchers.pop()
+    }
   }
 
   // Run `f` with a fresh write-log open, and return its result along with the
   // writes `f` logged. Opening and closing live in the same function, so a
   // caller cannot leave a log on the stack; a closed log is only ever read.
   mutable fun withTryWriteLog<T>(f: () -> T): (T, readonly Map<String, TType>) {
-    this.tryWriteLogs.push(mutable Map[]);
-    res = f();
-    (res, this.tryWriteLogs.pop())
+    log = mutable Map[];
+    this.tryWriteLogs.push(log);
+    try {
+      (f(), log)
+    } finally {
+      _ = this.tryWriteLogs.pop()
+    }
   }
 
   // A runtime write to the in-scope binding of `name`: record the value for
@@ -933,13 +942,9 @@ mutable class TCEnv private {
       ),
     };
     try {
-      res = f();
-      this.popForIn();
-      res
-    } catch {
-    | exn ->
-      this.popForIn();
-      throw exn
+      f()
+    } finally {
+      this.popForIn()
     }
   }
 
@@ -975,13 +980,90 @@ mutable class TCEnv private {
     prev = this.state.forInExclTarget;
     this.!state = this.state with {forInExclTarget => target};
     try {
-      res = f();
-      this.!state = this.state with {forInExclTarget => prev};
-      res
-    } catch {
-    | exn ->
-      this.!state = this.state with {forInExclTarget => prev};
-      throw exn
+      f()
+    } finally {
+      this.!state = this.state with {forInExclTarget => prev}
+    }
+  }
+
+  // Run `f` with `scope` installed as `this.scope`, restoring the previous
+  // scope on both normal and exceptional exits.
+  mutable fun withScope<T>(scope: mutable Scope, f: () -> T): T {
+    saved = this.scope;
+    this.!scope = scope;
+    try {
+      f()
+    } finally {
+      this.!scope = saved
+    }
+  }
+
+  // Run `f` with `effectEpoch` temporarily set to `epoch`, restoring the
+  // previous epoch on exit.
+  mutable fun withEffectEpoch<T>(epoch: Int, f: () -> T): T {
+    saved = this.state.effectEpoch;
+    this.setEffectEpoch(epoch);
+    try {
+      f()
+    } finally {
+      this.setEffectEpoch(saved)
+    }
+  }
+
+  // Run `f` and restore `state.pendingBindings` on exit so reservations made
+  // inside a parameter list, switch label, or branch cannot leak outward.
+  mutable fun withPendingBindings<T>(f: () -> T): T {
+    saved = this.state.pendingBindings;
+    try {
+      f()
+    } finally {
+      this.setPendingBindings(saved)
+    }
+  }
+
+  // Enter a nested closure boundary: install a fresh function/param sub-scope,
+  // isolate `jumpCatchers`, `pendingFinallyEffectDepth`, and `forInContext`
+  // (plus constructor-mode fields when the closure binds its own `this`), and
+  // switch `callingContext`. Passes the enclosing scope to `f` (for
+  // hidden-escape checking) and restores all fields on exit.
+  mutable fun withClosureEnv<T>(
+    callingContext: CGNode,
+    hasThisParam: Bool,
+    f: (mutable Scope) -> T,
+  ): T {
+    savedScope = this.scope;
+    savedCallingContext = this.state.callingContext;
+    savedJumpCatchers = this.jumpCatchers;
+    savedPendingFinallyEffectDepth = this.state.pendingFinallyEffectDepth;
+    savedForInContext = this.state.forInContext;
+    savedInConstruction = this.inConstruction;
+    savedCtorPrivateCalls = this.ctorPrivateCalls;
+    savedCtorRequiredThis = this.ctorRequiredThis;
+    this.!jumpCatchers = mutable Vector[];
+    this.setPendingFinallyEffectDepth(0);
+    this.setForInContext(None());
+    if (hasThisParam) {
+      this.!inConstruction = None();
+      this.!ctorPrivateCalls = None();
+      this.!ctorRequiredThis = None()
+    };
+    this.!scope = this.mcreateSubScope{
+      isLoop => false,
+      isFunction => true,
+      isParamScope => true,
+    };
+    this.setCallingContext(callingContext);
+    try {
+      f(savedScope)
+    } finally {
+      this.!scope = savedScope;
+      this.setCallingContext(savedCallingContext);
+      this.!jumpCatchers = savedJumpCatchers;
+      this.setPendingFinallyEffectDepth(savedPendingFinallyEffectDepth);
+      this.setForInContext(savedForInContext);
+      this.!inConstruction = savedInConstruction;
+      this.!ctorPrivateCalls = savedCtorPrivateCalls;
+      this.!ctorRequiredThis = savedCtorRequiredThis
     }
   }
 
