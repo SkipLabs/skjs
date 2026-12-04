@@ -98,9 +98,28 @@ extension class TType {
     ty1: TType,
     ty2: TType,
   ): TType {
+    TType::interWithNarrowing(subst, tenv, ty1, ty2, false)
+  }
+
+  static fun interNarrowing(
+    subst: mutable Subst,
+    tenv: TEnv,
+    ty1: TType,
+    ty2: TType,
+  ): TType {
+    TType::interWithNarrowing(subst, tenv, ty1, ty2, true)
+  }
+
+  private static fun interWithNarrowing(
+    subst: mutable Subst,
+    tenv: TEnv,
+    ty1: TType,
+    ty2: TType,
+    narrowing: Bool,
+  ): TType {
     if (ty1 == ty2) return ty1;
     hasTVar = ty1.getSingleVar().isSome() || ty2.getSingleVar().isSome();
-    if (!hasTVar) {
+    if (!hasTVar && !narrowing) {
       subst.memoizedIntersection(ty1, ty2) match {
       | Some(ty) -> return ty
       | None() -> void
@@ -108,8 +127,8 @@ extension class TType {
     };
     subst.withTypeQuery(() -> {
       readStamp = subst.typeQueryReadStamp();
-      result = TType::inter_(subst, tenv, ty1, ty2);
-      if (!hasTVar && subst.canCacheTypeQuerySince(readStamp)) {
+      result = TType::inter_(subst, tenv, ty1, ty2, narrowing);
+      if (!hasTVar && !narrowing && subst.canCacheTypeQuerySince(readStamp)) {
         subst.memoizedIntersection(ty1, ty2) match {
         | Some(ty) -> !result = ty
         | None() -> subst.memoizeIntersection(ty1, ty2, result)
@@ -140,6 +159,7 @@ extension class TType {
     tenv: TEnv,
     ty1: TType,
     ty2: TType,
+    narrowing: Bool,
   ): TType {
     expandPrim = (primClassName) -> TType::inst(primClassName, TArgs(Array[]));
     if (ty2.isTop() || ty1.isBottom()) return ty1;
@@ -221,8 +241,11 @@ extension class TType {
       }
     | _ -> void
     };
-    clauses = Clauses::interWith(clauses1, clauses2, (left, right) ->
-      TFields::inter(subst, tenv, left, right)
+    clauses = Clauses::interWith(
+      clauses1,
+      clauses2,
+      (left, right) -> TFields::inter(subst, tenv, left, right),
+      narrowing,
     );
     TType::fromClauses(ty1.pos, clauses);
   }
@@ -344,9 +367,9 @@ extension class TField {
 }
 
 extension class STypes {
-  // void's only runtime value is undefined, so a void unit on one side meets
-  // an undefined unit on the other side to undefined, even though their tags
-  // differ (issue #1041).
+  // In type-construction intersections (`narrowing == false`), a void unit on
+  // one side meets an undefined unit on the other side to undefined, even
+  // though their tags differ (issue #1041).
   private static fun voidUndefCross(
     x: SType,
     other: InternalKeyedArrayMap<STypeTag, SType>,
@@ -359,11 +382,33 @@ extension class STypes {
 
   // Structural intersection delegates only object-field normalization. None
   // denotes bottom; primitive and parameter algebra never accesses a solver.
+  //
+  // When `narrowing == true` (control-flow refinement), a `void` branch can
+  // hold ANY runtime value (via `() => T <: () => void` return-value
+  // discarding). Intersecting `(void | A)` with `B` therefore yields
+  // `(A & B) | B` (when `void` is only on the left), and symmetrically when
+  // `void` is only on the right. When `void` is on both sides, all branches of
+  // both sides survive (over-approximating `void & void` plus cross-meets).
   static fun interWith(
     stypes1: STypes,
     stypes2: STypes,
     meetFields: (TFields, TFields) -> ?TFields,
+    narrowing: Bool = false,
   ): ?STypes {
+    if (narrowing) {
+      hasVoid1 = stypes1.stypes.maybeGet(TagVoid()).isSome();
+      hasVoid2 = stypes2.stypes.maybeGet(TagVoid()).isSome();
+      if (hasVoid1 && hasVoid2) {
+        return Some(STypes::union(stypes1, stypes2))
+      } else if (hasVoid1) {
+        // Every runtime value in stypes2 can inhabit the `void` branch of
+        // stypes1, so `stypes1 & stypes2` contains all of `stypes2` (minus
+        // nothing, since `(A & B) | B = B`).
+        return Some(stypes2)
+      } else if (hasVoid2) {
+        return Some(stypes1)
+      }
+    };
     stypes1.stypes.mergeOption(stypes2.stypes, ior ->
       ior match {
       | Both(sty1, sty2) ->
@@ -422,6 +467,7 @@ extension class Clause {
     clause1: Clause,
     clause2: Clause,
     meetFields: (TFields, TFields) -> ?TFields,
+    narrowing: Bool = false,
   ): ?Clause {
     vars = clause1.vars.union(clause2.vars);
     brands = clause1.brands.union(clause2.brands);
@@ -430,7 +476,7 @@ extension class Clause {
     | (stypes, None()) ->
       Some(Clause(vars, stypes, brands))
     | (Some(stypes1), Some(stypes2)) ->
-      STypes::interWith(stypes1, stypes2, meetFields).map(stypes ->
+      STypes::interWith(stypes1, stypes2, meetFields, narrowing).map(stypes ->
         Clause(vars, Some(stypes), brands)
       )
     }
@@ -443,11 +489,12 @@ extension class Clauses {
     clauses1: Clauses,
     clauses2: Clauses,
     meetFields: (TFields, TFields) -> ?TFields,
+    narrowing: Bool = false,
   ): Clauses {
     result = SortedMap[];
     for (clause1 in clauses1) {
       for (clause2 in clauses2) {
-        Clause::interWith(clause1, clause2, meetFields) match {
+        Clause::interWith(clause1, clause2, meetFields, narrowing) match {
         | None() -> void
         | Some(inter) ->
           key = inter.project();
@@ -504,11 +551,12 @@ extension base class SType {
     sty2: SType,
   ): Bool {
     (sty1, sty2) match {
-    | (TPrimUnit(kind1, _), TPrimUnit(kind2, _)) ->
-      kind1 == kind2 ||
-        // void's only runtime value is undefined, so the two overlap (#1041)
-        (kind1 is TVoid() && kind2 is TUndefined()) ||
-        (kind1 is TUndefined() && kind2 is TVoid())
+    | (TPrimUnit(TVoid(), _), _)
+    | (_, TPrimUnit(TVoid(), _)) ->
+      // Because `() => T <: () => void` discards arbitrary return values, a
+      // runtime value of type `void` can be any value and overlaps every type.
+      true
+    | (TPrimUnit(kind1, _), TPrimUnit(kind2, _)) -> kind1 == kind2
     | (TPrimUnit _, _)
     | (_, TPrimUnit _) ->
       false

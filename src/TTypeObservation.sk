@@ -1015,6 +1015,27 @@ mutable class TypeReadContext private {
     TFuns::isSubWith(a, b, (s, t) -> this.functionSubtype(s, t, shapeCarrier))
   }
 
+  private mutable fun isPureVoidReturn(type: TType): Bool {
+    expanded = this.expand(type, None());
+    if (!expanded.insts.isEmpty()) {
+      expanded.getSingleVar() match {
+      | Some(tv) ->
+        this.peekRaw(tv) match {
+        | Some(inner) ->
+          return this.isPureVoidReturn(this.constrainRead(tv, inner))
+        | None() -> return false
+        }
+      | _ -> return false
+      }
+    };
+    if (expanded.clauses.size() != 1) return false;
+    clause = expanded.clauses.first();
+    clause.vars.isEmpty() &&
+      clause.stypes.flatMap(stypes -> stypes.singleElt()) is Some(
+        TPrimUnit(TVoid(), _),
+      )
+  }
+
   private mutable fun functionSubtype(
     left: TFun,
     right: TFun,
@@ -1026,6 +1047,7 @@ mutable class TypeReadContext private {
       (a, b) -> this.subtype(a, b),
       spread -> spread.flatMap(type -> this.spreadTuple(type)),
       (type, variance) -> this.restElement(type, variance),
+      ret -> this.isPureVoidReturn(ret),
       shapeCarrier,
     );
     if (result is STOk() && this.allowTargetGrowth) {
@@ -1132,8 +1154,11 @@ mutable class TypeReadContext private {
     };
     TType::ofClauses(
       left.pos,
-      Clauses::interWith(a, b, (f, g) ->
-        context.intersectFields(f, g, narrowing)
+      Clauses::interWith(
+        a,
+        b,
+        (f, g) -> context.intersectFields(f, g, narrowing),
+        narrowing,
       ),
     )
   }
