@@ -70,3 +70,24 @@ export function testAlreadyConcrete(m: TConcreteMap, f: TFn): number {
   void _v;
   return f(1);
 }
+
+// Value-position references to unannotated top-level `let`/`var` bindings in
+// conformance / `allowToplevelLetVar` mode currently leak raw scratch `TVar`s
+// from `toplevelVarInitType`'s throwaway `Subst`, allowing unsound cross-function
+// writes and reads on `emptyArr` and `bareMap` (#76).
+export function testValuePositionEmptyArrPushNum(): void {
+  emptyArr.push(1);
+}
+
+export function testValuePositionEmptyArrReadStr(): string | undefined {
+  return emptyArr[0];
+}
+
+export function testValuePositionConcreteValueRefs(): number {
+  const _el: number | undefined = numArr[0];
+  // Currently `obj.a` leaks an unmaterialized scratch TVar, failing even `number`.
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  const _a: number = obj.a;
+  void _el;
+  return _a;
+}
