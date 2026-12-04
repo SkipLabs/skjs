@@ -185,41 +185,43 @@ extension class TType {
     // Returning the primitive requires a live subtype justification against
     // the object's constraint, which may itself contain inference candidates.
     // Keep its commitments; a discarded clone's success is not sufficient.
-    (clauses1.primKind(), clauses2.getObject()) match {
-    | (Some(primKind), Some(stype)) ->
-      TType::isSub(
-        subst,
-        tenv,
-        expandPrim(primKind),
-        TType::single(stype),
+    clauses2.getObject() match {
+    | Some(stype) ->
+      clauses1.intersectPrimWithObject(
+        stype,
+        primKind ->
+          TType::isSub(
+            subst,
+            tenv,
+            expandPrim(primKind),
+            TType::single(stype),
+          ) is STOk(),
+        true,
       ) match {
-      | STOk() -> return ty1
-      | STError _ ->
-        stype.asBrandEntries() match {
-        | Some(brands) ->
-          return TType::fromClauses(ty1.pos, clauses1.withBrands(brands))
-        | None() -> void
-        }
+      | Some((_, true)) -> return ty1
+      | Some((res, false)) -> return TType::fromClauses(ty1.pos, res)
+      | None() -> void
       }
-    | _ -> void
+    | None() -> void
     };
-    (clauses2.primKind(), clauses1.getObject()) match {
-    | (Some(primKind), Some(stype)) ->
-      TType::isSub(
-        subst,
-        tenv,
-        expandPrim(primKind),
-        TType::single(stype),
+    clauses1.getObject() match {
+    | Some(stype) ->
+      clauses2.intersectPrimWithObject(
+        stype,
+        primKind ->
+          TType::isSub(
+            subst,
+            tenv,
+            expandPrim(primKind),
+            TType::single(stype),
+          ) is STOk(),
+        true,
       ) match {
-      | STOk() -> return ty2
-      | STError _ ->
-        stype.asBrandEntries() match {
-        | Some(brands) ->
-          return TType::fromClauses(ty2.pos, clauses2.withBrands(brands))
-        | None() -> void
-        }
+      | Some((_, true)) -> return ty2
+      | Some((res, false)) -> return TType::fromClauses(ty2.pos, res)
+      | None() -> void
       }
-    | _ -> void
+    | None() -> void
     };
     clauses = Clauses::interWith(clauses1, clauses2, (left, right) ->
       TFields::inter(subst, tenv, left, right)

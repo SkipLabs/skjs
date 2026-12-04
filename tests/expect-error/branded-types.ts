@@ -287,3 +287,45 @@ function testTypePredicateNarrowing(x: UserId | OrderId): OrderId {
   }
   return x;
 }
+
+// Generic primitive-constrained brand factories & branded primitive unions (#1260)
+type Primitive = string | number | bigint | boolean;
+
+function makePrimitiveBrand<T extends Primitive, B extends string>(
+  x: T,
+): Branded<T, B> {
+  return x as Branded<T, B>;
+}
+
+type FlexId = Branded<string | number, "FlexId">;
+
+function makeFlexIdFromString(s: string): FlexId {
+  return s as FlexId;
+}
+
+function makeFlexIdFromNumber(n: number): FlexId {
+  return n as FlexId;
+}
+
+function testMakePrimitiveBrandCalls(): void {
+  const _u: UserId = makePrimitiveBrand<string, "UserId">("u1");
+  const _p: PositiveInt = makePrimitiveBrand<number, "PositiveInt">(42);
+  const _b: BigId = makePrimitiveBrand<bigint, "BigId">(1n);
+  const _f: Flag = makePrimitiveBrand<boolean, "Flag">(true);
+  const _use = [_u, _p, _b, _f];
+}
+
+// Soundness: generic cross-brand and base-widening casts must be rejected.
+function badGenericCrossBrand<T extends Primitive>(
+  x: Branded<T, "A">,
+): Branded<T, "B"> {
+  // @skjs-expect-error This 'as' cast is unsound: the source type is not assignable to the target type
+  return x as Branded<T, "B">;
+}
+
+function badGenericWrongBase<T extends string | number>(
+  x: T,
+): Branded<string, "OnlyString"> {
+  // @skjs-expect-error This 'as' cast is unsound: the source type is not assignable to the target type
+  return x as Branded<string, "OnlyString">;
+}
