@@ -197,7 +197,7 @@ extension class TypeChecker {
         // If an enclosing `finally` with field writes/calls will still execute
         // on the way out of this `return`, transient mutable-field refinements
         // on the subject do not survive the `finally` block.
-        subjectType = if (tcenv.pendingFinallyEffectDepth > 0) {
+        subjectType = if (tcenv.state.pendingFinallyEffectDepth > 0) {
           ref.stableContentsType(tcenv.subst, this, true)
         } else {
           ref.type
@@ -327,7 +327,7 @@ extension class TypeChecker {
       // If this return unwinds through an enclosing `finally` with calls or
       // field writes, transient mutable-field refinements on the subject do
       // not survive the `finally` block.
-      hasPendingFinally = tcenv.pendingFinallyEffectDepth > 0;
+      hasPendingFinally = tcenv.state.pendingFinallyEffectDepth > 0;
       target = active.pred.target.expand(tcenv.subst, this, Some(Covariant()));
       // Helper: project a LocalRef's type to its stable contents if a pending
       // side-effecting `finally` will run before control returns to the caller.
@@ -579,7 +579,7 @@ extension class TypeChecker {
     };
     name.each(name -> {
       // A block prepass and the declaration itself reserve the same identity.
-      if (!tcenv.pendingBindings.contains(name.pos)) {
+      if (!tcenv.state.pendingBindings.contains(name.pos)) {
         tcenv.scope.bind(
           tcenv,
           name,
@@ -587,9 +587,9 @@ extension class TypeChecker {
           true,
           false,
           isMutable,
-          tcenv.pendingBindings,
+          tcenv.state.pendingBindings,
         );
-        tcenv.!pendingBindings = tcenv.pendingBindings.set(name.pos)
+        tcenv.addPendingBinding(name.pos)
       }
     })
   }
@@ -755,7 +755,7 @@ extension class TypeChecker {
 
       paramType
     });
-    savedPendingBindings = tcenv.pendingBindings;
+    savedPendingBindings = tcenv.state.pendingBindings;
     // Reserve the whole list, including names inside patterns, before any
     // initializer runs. Binding then proceeds in runtime initialization order.
     for (i => param in params) {
@@ -796,7 +796,7 @@ extension class TypeChecker {
           // The annotation remains the write/capture contract. Only this
           // invocation's initial flow type reflects the default's result.
           tcenv.scope.initializeReservedBinding(name, paramTypes[i]);
-          tcenv.!pendingBindings = tcenv.pendingBindings.remove(name.pos);
+          tcenv.removePendingBinding(name.pos);
           tcenv.scope.set(name, initialType, (_, _) -> void)
         | PArray _
         | PObject _ ->
@@ -813,7 +813,7 @@ extension class TypeChecker {
         }
       }
     };
-    tcenv.!pendingBindings = savedPendingBindings;
+    tcenv.setPendingBindings(savedPendingBindings);
     paramTypes
   }
 
@@ -988,8 +988,8 @@ extension class TypeChecker {
               typedParams,
               retType,
               body,
-              tcenv.exprTypes,
-              tcenv.stmtTerminations,
+              tcenv.state.exprTypes,
+              tcenv.state.stmtTerminations,
             );
             tcenv.results.!cfgs[cgNode] = cfg
           };
