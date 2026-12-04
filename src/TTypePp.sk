@@ -1187,6 +1187,10 @@ mutable class TypePp{
             pp.out(level, margin, "Awaited<");
             pp.type(level, margin, inner);
             pp.out(level, margin, ">")
+          | TWritablePatch(_, inner) ->
+            pp.out(level, margin, "SKJS_WritablePatch<");
+            pp.type(level, margin, inner);
+            pp.out(level, margin, ">")
           | tvar @ TVar _ -> pp.tvar(level, margin, tvar)
           }
         }
@@ -1215,6 +1219,10 @@ mutable class TypePp{
             pp.out(level, margin, ">")
           | TAwaited(_, inner) ->
             pp.out(level, margin, "Awaited<");
+            pp.type(level, margin, inner);
+            pp.out(level, margin, ">")
+          | TWritablePatch(_, inner) ->
+            pp.out(level, margin, "SKJS_WritablePatch<");
             pp.type(level, margin, inner);
             pp.out(level, margin, ">")
           | tvar @ TVar _ -> pp.tvar(level, margin, tvar)
@@ -1310,7 +1318,8 @@ mutable class TypePp{
         | TArrayLit _
         | TSInst _
         | TClosed _
-        | TAwaited _ ->
+        | TAwaited _
+        | TWritablePatch _ ->
           false
         }
       }

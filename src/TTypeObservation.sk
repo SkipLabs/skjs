@@ -383,6 +383,8 @@ mutable class TypeReadContext private {
       Some(this.closedObject(useSitePos.default(closedPos), inner))
     | TAwaited(awaitedPos, inner) ->
       Some(this.awaited(useSitePos.default(awaitedPos), inner))
+    | TWritablePatch(patchPos, inner) ->
+      Some(this.writablePatch(useSitePos.default(patchPos), inner))
     | tv @ TVar _ ->
       variance.map(_ -> {
         this.constrainRead(tv, this.peekRaw(tv).fromSome())
@@ -703,6 +705,7 @@ mutable class TypeReadContext private {
       | TInter _ -> None()
       | TClosed _ -> None()
       | TAwaited _ -> None()
+      | TWritablePatch _ -> None()
       | tv @ TVar _ ->
         Some(argContext.constrainRead(tv, argContext.peekRaw(tv).fromSome()))
       | arrLit @ TArrayLit _ -> Some(argContext.literalSelection(arrLit))
@@ -748,6 +751,15 @@ mutable class TypeReadContext private {
           )
         )
       ,
+    )
+  }
+
+  mutable fun writablePatch(pos: PosRange, type: TType): TType {
+    this.lifetime.checkActive();
+    this.tenv.writablePatchFrom(
+      pos,
+      this.expand(type, Some(Covariant())),
+      (left, right) -> this.intersection(left, right, false),
     )
   }
 

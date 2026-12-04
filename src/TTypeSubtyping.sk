@@ -1925,9 +1925,10 @@ extension class TType {
           )
         | TClosed(_, inner) ->
           static::collectTVars(subst, tenv, inner.insts, tvarsToGrow, seen)
-        // Awaited<T> is not injective (Awaited<number> == Awaited<Promise<number>>),
-        // so growing a TVar backwards through Awaited<T> would be unsound.
+        // Awaited<T> and WritablePatch<T> are not injective, so growing a TVar
+        // backwards through them would be unsound.
         | TAwaited _
+        | TWritablePatch _
         | TArrayLit _ ->
           void
         }
