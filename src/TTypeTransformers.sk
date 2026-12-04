@@ -159,6 +159,13 @@ mutable base class ApplyType(
       | None() -> mapped
       };
       Success(TClosed(pos, unwrapped))
+    | TAwaited(pos, inner) ->
+      mapped = this.type(env, inner);
+      unwrapped = mapped.getSingleAwaited() match {
+      | Some(TAwaited(_, innerInner)) -> innerInner
+      | None() -> mapped
+      };
+      Success(TAwaited(pos, unwrapped))
     | tvar @ TVar _ -> Success(tvar.mapConstraints(ty -> this.type(env, ty)))
     | TArrayLit(selector, tupleElts, freshElts) ->
       Success(
@@ -292,6 +299,13 @@ mutable class StripSyntheticIndexes(
       | None() -> mapped
       };
       Success(TClosed(pos, unwrapped))
+    | TAwaited(pos, inner) ->
+      mapped = this.type(env, inner);
+      unwrapped = mapped.getSingleAwaited() match {
+      | Some(TAwaited(_, innerInner)) -> innerInner
+      | None() -> mapped
+      };
+      Success(TAwaited(pos, unwrapped))
     | tvar @ TVar _ -> Success(tvar.mapConstraints(ty -> this.type(env, ty)))
     | TArrayLit(selector, tupleElts, freshElts) ->
       Success(
@@ -386,6 +400,7 @@ mutable class MaterializeScratchType(
     | TSInst(name, targs) -> Success(TSInst(name, this.targs(env, targs)))
     | tInter @ TInter _ -> tInter.map(x -> this.type(env, x))
     | TClosed(pos, inner) -> Success(TClosed(pos, this.type(env, inner)))
+    | TAwaited(pos, inner) -> Success(TAwaited(pos, this.type(env, inner)))
     }
   }
 }

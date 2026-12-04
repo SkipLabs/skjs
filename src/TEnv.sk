@@ -971,10 +971,15 @@ base class TEnv{
         }
       | _ -> false
       }
-    // `SKJS_Closed<T>` is a checker-intercepted operator, not a declared
-    // TypeDef, so walk its operand directly: `type R = SKJS_Closed<R>` is
-    // circular just like `type R = Closed<R>`.
-    | TAInst(Name(_, "SKJS_Closed"), targs) if (targs.size() == 1) ->
+    // `SKJS_Closed<T>` and `SKJS_Awaited<T>` are checker-intercepted operators,
+    // not declared TypeDefs, so walk their operand directly:
+    // `type R = SKJS_Closed<R>` / `type R = SKJS_Awaited<R>` are circular just
+    // like `type R = Closed<R>` / `type R = Awaited<R>`.
+    | TAInst(Name(_, "SKJS_Closed"), targs)
+    | TAInst(
+      Name(_, "SKJS_Awaited"),
+      targs,
+    ) if (targs.size() == 1) ->
       this.requiresTypeDef(
         context,
         target,
@@ -3097,6 +3102,15 @@ base class TEnv{
       inner = this.normalize(tcenvb, targs[0]);
       errPos = this.instantiateAt.default(closedPos);
       TType::closed(errPos, inner)
+    | TAInst(Name(awaitedPos, "SKJS_Awaited"), targs) if (targs.size() == 1) ->
+      // SKJS_Awaited<T>: recursively unwraps thenables (Promise / PromiseLike /
+      // callable `then` taking a callable `onfulfilled`). Intercepted before
+      // name resolution; user code writes Awaited<T>, a plain stub alias for
+      // it (import-stubs/@types/skjs). Deferred into a symbolic `TAwaited` so
+      // generic signatures and aliases instantiate `T` before unwrapping.
+      inner = this.normalize(tcenvb, targs[0]);
+      errPos = this.instantiateAt.default(awaitedPos);
+      TType::awaited(errPos, inner)
     | TAInst(n, targs) ->
       // Resolve via lexical bindings (see `bindings` field doc).
       this.bindings.maybeGet(n.value) match {
@@ -5914,6 +5928,289 @@ base class TEnv{
     }
   }
 
+  // Expand a deferred `Awaited<inner>` (`TAwaited`), recursively unwrapping
+  // thenables with cycle detection (TS1062). Soundness for abstract type
+  // parameters:
+  //   - A parameter whose constraint contains only non-object primitives
+  //     (number, string, boolean, symbol, bigint, null, undefined, void) can
+  //     never be a thenable at runtime, so `Awaited<T>` reduces to `T`.
+  //   - Any other abstract parameter (unconstrained, or constrained to a type
+  //     that may be an object / thenable) produces a deterministic synthetic
+  //     `TParam` (`Awaited<T>`) intersected with the awaited constraint. Thus
+  //     `Awaited<T>` is assignable to itself and to the awaited constraint
+  //     (e.g. `number` when `T extends Promise<number>`), but is NOT assignable
+  //     to `T` (closing tsc's unsound `Awaited<T> <: T` / `Promise.resolve(x):
+  //     Promise<T>` hole).
+  fun awaitedType(
+    tcenvb: mutable TCEnvBase,
+    awaitedPos: PosRange,
+    inner: TType,
+  ): TType {
+    this.materializeReadContext<TType>(
+      tcenvb,
+      this.instantiateAt.default(awaitedPos),
+      context -> context.awaited(awaitedPos, inner),
+      (scratch, readEnv) ->
+        readEnv.awaitedFrom(
+          awaitedPos,
+          inner,
+          ty -> ty.expandToClauses(scratch, readEnv, Covariant()),
+          (fields, callPos) -> fields.probeThenable(scratch, readEnv, callPos),
+          (left, right) -> TType::inter(scratch, readEnv, left, right),
+          (messages, code) -> scratch.error(messages, code),
+        )
+      ,
+    )
+  }
+
+  private static fun anchorAwaitedPos(
+    errPos: PosRange,
+    inner: TType,
+  ): PosRange {
+    if (errPos.fileName.rootId.isProject()) return errPos;
+    if (inner.pos.fileName.rootId.isProject()) return inner.pos;
+    for (inst in inner.insts) {
+      instPos = inst match {
+      | TVar(p, _, _)
+      | TSInst(Name(p, _), _)
+      | TAwaited(p, _)
+      | TClosed(p, _) ->
+        Some(p)
+      | _ -> None()
+      };
+      instPos match {
+      | Some(p) if (p.fileName.rootId.isProject()) -> return p
+      | _ -> void
+      }
+    };
+    for (clause in inner.clauses) {
+      clause.stypes match {
+      | Some(stypes) ->
+        for (st in stypes) {
+          if (st.pos.fileName.rootId.isProject()) return st.pos
+        }
+      | None() -> void
+      }
+    };
+    errPos
+  }
+
+  fun awaitedFrom(
+    awaitedPos: PosRange,
+    inner: TType,
+    expandClauses: TType -> Clauses,
+    probeThenable: (TFields, PosRange) -> ThenableProbe,
+    intersect: (TType, TType) -> TType,
+    report: (Array<(PosRange, String)>, ErrorCode) -> void,
+  ): TType {
+    errPos = TEnv::anchorAwaitedPos(
+      this.instantiateAt.default(awaitedPos),
+      inner,
+    );
+    parts = mutable Vector<TType>[];
+    ok = TEnv::awaitedRec(
+      inner,
+      errPos,
+      expandClauses,
+      probeThenable,
+      intersect,
+      parts,
+      SortedSet[],
+      mutable Set[],
+    );
+    if (!ok) {
+      report(
+        Array[
+          (
+            errPos,
+            "Type is referenced directly or indirectly in the fulfillment callback of its own 'then' method",
+          ),
+        ],
+        TSCode(1062),
+      );
+      return TType::top(errPos)
+    };
+    if (parts.isEmpty()) {
+      TType::bottom(errPos)
+    } else {
+      TType::unionStructuralN(errPos, parts)
+    }
+  }
+
+  private static fun awaitedRec(
+    ty: TType,
+    pos: PosRange,
+    expandClauses: TType -> Clauses,
+    probeThenable: (TFields, PosRange) -> ThenableProbe,
+    intersect: (TType, TType) -> TType,
+    parts: mutable Vector<TType>,
+    chain: SortedSet<TType>,
+    visited: mutable Set<TType>,
+  ): Bool {
+    if (chain.contains(ty)) return false;
+    if (visited.contains(ty)) return true;
+    visited.insert(ty);
+    !chain = chain.set(ty);
+    clauses = expandClauses(ty);
+    if (clauses.isTop()) {
+      parts.push(TType::top(pos));
+      return true
+    };
+    for (clause in clauses) {
+      if (clause.vars.isEmpty()) {
+        clause.stypes match {
+        | None() -> parts.push(TType::top(pos))
+        | Some(stypes) ->
+          if (
+            !clause.brands.isEmpty() &&
+            stypes.all(st -> !(st is TObject _))
+          ) {
+            parts.push(TType::fromClause(pos, clause))
+          } else if (
+            !TEnv::awaitedSTypes(
+              stypes,
+              pos,
+              expandClauses,
+              probeThenable,
+              intersect,
+              parts,
+              chain,
+              visited,
+            )
+          ) {
+            return false
+          }
+        }
+      } else {
+        // Abstract type-parameter clause (e.g. `T` or `T extends C`).
+        isDefinitelyNonObject = clause.stypes match {
+        | Some(stypes) -> stypes.all(st -> !(st is TObject _))
+        | None() -> false
+        };
+        if (isDefinitelyNonObject) {
+          parts.push(TType::fromClause(pos, clause))
+        } else {
+          // Opaque synthetic TParam representing `Awaited<vars>`. Idempotent:
+          // if the clause is already a single awaited synthetic param, keep it.
+          opaqueParam = TEnv::awaitedParamFor(clause.vars);
+          opaqueTy = TType::fromTParam(pos, opaqueParam);
+          clause.stypes match {
+          | None() -> parts.push(opaqueTy)
+          | Some(stypes) ->
+            // Only intersect with the awaited constraint when every object
+            // branch is a thenable (e.g. `T extends Promise<number>` ->
+            // `Awaited<T> & number`). For a non-thenable object constraint
+            // like `T extends { a: number }`, a subtype of T at runtime can
+            // still carry a `then` method via structural width subtyping and
+            // settle to an unrelated value, so keeping `{ a: number }` on
+            // `Awaited<T>` would be unsound.
+            allThenableOrPrim = stypes.all(st ->
+              st match {
+              | obj @ TObject _ ->
+                obj.getBranches().all(fields ->
+                  !(probeThenable(fields, pos) is TPNotThenable())
+                )
+              | _ -> true
+              }
+            );
+            if (!allThenableOrPrim) {
+              parts.push(opaqueTy)
+            } else {
+              cstrParts = mutable Vector<TType>[];
+              if (
+                !TEnv::awaitedSTypes(
+                  stypes,
+                  pos,
+                  expandClauses,
+                  probeThenable,
+                  intersect,
+                  cstrParts,
+                  chain,
+                  visited,
+                )
+              ) {
+                return false
+              };
+              if (!cstrParts.isEmpty()) {
+                awaitedCstr = TType::unionStructuralN(pos, cstrParts);
+                parts.push(intersect(opaqueTy, awaitedCstr))
+              }
+            }
+          }
+        }
+      }
+    };
+    true
+  }
+
+  private static fun awaitedSTypes(
+    stypes: STypes,
+    pos: PosRange,
+    expandClauses: TType -> Clauses,
+    probeThenable: (TFields, PosRange) -> ThenableProbe,
+    intersect: (TType, TType) -> TType,
+    parts: mutable Vector<TType>,
+    chain: SortedSet<TType>,
+    visited: mutable Set<TType>,
+  ): Bool {
+    for (stype in stypes) {
+      stype match {
+      | obj @ TObject _ ->
+        branches = obj.getBranches();
+        for (fields in branches) {
+          probeThenable(fields, pos) match {
+          | TPFulfills(unwrapped) ->
+            if (
+              !TEnv::awaitedRec(
+                unwrapped,
+                pos,
+                expandClauses,
+                probeThenable,
+                intersect,
+                parts,
+                chain,
+                visited,
+              )
+            ) {
+              return false
+            }
+          | TPNeverFulfills() -> void
+          | TPNotThenable() ->
+            parts.push(
+              TType::single(
+                if (branches.size() == 1) {
+                  obj
+                } else {
+                  TObject::createSingleBranch(fields, None(), obj.pos)
+                },
+              ),
+            )
+          }
+        }
+      | other -> parts.push(TType::single(other))
+      }
+    };
+    true
+  }
+
+  // Deterministic synthetic TParam representing `Awaited<vars>` for a clause's
+  // abstract type-parameter intersection. Idempotent when `vars` is already a
+  // single awaited synthetic parameter.
+  private static fun awaitedParamFor(vars: ArraySet<TParam>): TParam {
+    vars.getUnique() match {
+    | Some(p) if (p.id.toString().startsWith("synthetic:awaited:")) -> return p
+    | _ -> void
+    };
+    sorted = vars.toArray().sortedBy(p ~> p.id.toString());
+    idKey = sorted.map(p -> p.id.toString()).join("&");
+    displayNames = sorted.map(p -> p.name).join(" & ");
+    TParam(
+      `Awaited<${displayNames}>`,
+      sorted[0].fileName,
+      Id::createSynthetic(`awaited:${idKey}`),
+    )
+  }
+
   // A type alias may defer a projection until instantiated, but a generic
   // body must not validate against an approximation that its callers later
   // specialize. Known shapes with symbolic field/element types remain valid.
@@ -6344,6 +6641,7 @@ base class TEnv{
             }
           | TInter _ -> None()
           | TClosed _ -> None()
+          | TAwaited _ -> None()
           | tvar @ TVar _ -> Some(scratch.get(argEnv, tvar, Covariant()))
           | arrLit @ TArrayLit _ ->
             Some(ArrayLitTyping::expand(scratch, argEnv, arrLit))

@@ -105,7 +105,11 @@ class TType private {
     TType::fromClauses(pos, Clauses::fromSTypes(sTypes))
   }
 
-  static private fun fromTParam(pos: PosRange, tParam: TParam): TType {
+  static fun fromClause(pos: PosRange, clause: Clause): TType {
+    TType::fromClauses(pos, Clauses::singleClause(clause))
+  }
+
+  static fun fromTParam(pos: PosRange, tParam: TParam): TType {
     TType::fromClauses(pos, Clauses::single(tParam))
   }
 
@@ -228,6 +232,21 @@ class TType private {
     )
   }
 
+  // Deferred awaited-type application (`Awaited<inner>`).
+  // Idempotent on a nested `TAwaited`: unwraps so `Awaited<Awaited<T>>` keeps
+  // the outer position and a single symbolic wrapper.
+  static fun awaited(pos: PosRange, inner: TType): TType {
+    unwrapped = inner.getSingleAwaited() match {
+    | Some(TAwaited(_, innerInner)) -> innerInner
+    | None() -> inner
+    };
+    TType::create(
+      pos,
+      TInsts::single(TAwaited(pos, unwrapped)),
+      Clauses::empty(),
+    )
+  }
+
   // Convert mutable array/tuple types in a rest parameter signature to their
   // readonly equivalents (`Array<T>` -> `ReadonlyArray<T>`, `SKJS_TupleN<...>`
   // -> `SKJS_ReadonlyTupleN<...>`, unwrapping type aliases, unions,
@@ -342,6 +361,19 @@ class TType private {
           (TType::closed(closedPos, convertedInner), true)
         } else {
           (TType::closed(closedPos, inner), false)
+        }
+      | TAwaited(awaitedPos, inner) ->
+        awaited = tenv.awaitedType(tcenvb, awaitedPos, inner);
+        (converted, innerChanged) = TType::restParamToReadonlyWithSeen(
+          tcenvb,
+          tenv,
+          awaited,
+          seen,
+        );
+        if (innerChanged) {
+          (converted.withPos(awaitedPos), true)
+        } else {
+          (TType::awaited(awaitedPos, inner), false)
         }
       | _ ->
         (TType::create(ty.pos, TInsts::single(inst), Clauses::empty()), false)
@@ -1181,6 +1213,8 @@ class TType private {
     | tInter @ TInter _ -> Some(tInter.expand(subst, tenv))
     | TClosed(closedPos, inner) ->
       Some(tenv.closeObjectType(subst, useSitePos.default(closedPos), inner))
+    | TAwaited(awaitedPos, inner) ->
+      Some(tenv.awaitedType(subst, useSitePos.default(awaitedPos), inner))
     | tvar @ TVar _ ->
       expandTVars.map(variance -> subst.get(tenv, tvar, variance))
     | arrLit @ TArrayLit _ -> Some(ArrayLitTyping::expand(subst, tenv, arrLit))
@@ -1210,6 +1244,7 @@ class TType private {
       rootPos = inst match {
       | TSInst(name, _) -> Some(name.pos)
       | TClosed(pos, _) -> Some(pos)
+      | TAwaited(pos, _) -> Some(pos)
       | _ -> None()
       };
       todo.push((inst, rootPos));
@@ -1235,6 +1270,7 @@ class TType private {
           newInst match {
           | TSInst(name, _) -> Some(name.pos)
           | TClosed(pos, _) -> Some(pos)
+          | TAwaited(pos, _) -> Some(pos)
           | _ -> None()
           }
         };
@@ -1284,7 +1320,8 @@ class TType private {
       | arrLit @ TArrayLit _ -> ArrayLitTyping::expand(subst, tenv, arrLit)
       | TSInst _
       | TInter _
-      | TClosed _ ->
+      | TClosed _
+      | TAwaited _ ->
         !i = i + 1;
         continue
       };
@@ -1347,6 +1384,12 @@ class TType private {
 
   fun getSingleClosed(): ?TClosed {
     if (this.clauses.isEmpty()) this.insts.getSingleClosed() else {
+      None()
+    }
+  }
+
+  fun getSingleAwaited(): ?TAwaited {
+    if (this.clauses.isEmpty()) this.insts.getSingleAwaited() else {
       None()
     }
   }
@@ -2297,6 +2340,20 @@ extension class Clauses {
   }
 }
 
+// Outcome of probing a single object branch for the thenable protocol
+// (`then(onfulfilled: (value: T) => ...)`).
+base class ThenableProbe {
+  children =
+  // Not a thenable (no `then` field, or `then` is not callable): passes through.
+  | TPNotThenable()
+  // Callable `then`, but its first parameter is missing or not callable
+  // (e.g. `{ then(): void }`, `{ then(x: number): void }`): never fulfills.
+  | TPNeverFulfills()
+  // Well-shaped thenable: fulfills with `ty` (or `unknown` if `onfulfilled`
+  // takes 0 parameters).
+  | TPFulfills(ty: TType)
+}
+
 // First parameter of a function-typed value: expand to a single object, then
 // read the first (or first optional) parameter of its call signature.
 private fun maybeGetFirstCallParam(
@@ -2317,6 +2374,29 @@ private fun maybeGetFirstCallParam(
       }
     | None() -> None()
     }
+  | _ -> None()
+  }
+}
+
+// Probe a callable value for its first parameter, distinguishing "not callable"
+// (None) from "callable with 0 parameters" (Some(None())) and "callable with
+// first param P" (Some(Some(P))).
+private fun probeFirstCallParam(
+  subst: mutable Subst,
+  tenv: TEnv,
+  ty: TType,
+): ??TType {
+  ty.getSTypes(subst, tenv, Covariant()).flatMap(stypes ~>
+    stypes.singleElt()
+  ) match {
+  | Some(obj @ TObject(_, _, _)) ->
+    obj.maybeGetCall(subst, tenv).map(tFuns -> {
+      fun_ = tFuns.fun_();
+      fun_.params.maybeGet(0) match {
+      | p @ Some _ -> p
+      | None() -> fun_.optionalParams.maybeGet(0)
+      }
+    })
   | _ -> None()
   }
 }
@@ -4149,6 +4229,32 @@ class TFields protected {
       )
   }
 
+  // Full thenable probe for Awaited<T>, matching TypeScript's conditional
+  // definition:
+  //   - No `then` or non-callable `then` -> TPNotThenable (passes through)
+  //   - Callable `then` with 0 params or non-callable 1st param -> TPNeverFulfills (`never`)
+  //   - Callable `then` whose 1st param is callable -> TPFulfills(param0 or `unknown`)
+  fun probeThenable(
+    subst: mutable Subst,
+    tenv: TEnv,
+    pos: PosRange,
+  ): ThenableProbe {
+    this.maybeGetType(subst, tenv, "then", pos, false) match {
+    | None() -> TPNotThenable()
+    | Some(thenType) ->
+      probeFirstCallParam(subst, tenv, thenType) match {
+      | None() -> TPNotThenable()
+      | Some(None()) -> TPNeverFulfills()
+      | Some(Some(onfulfilledType)) ->
+        probeFirstCallParam(subst, tenv, onfulfilledType) match {
+        | None() -> TPNeverFulfills()
+        | Some(None()) -> TPFulfills(TType::top(pos))
+        | Some(Some(valueType)) -> TPFulfills(valueType)
+        }
+      }
+    }
+  }
+
   fun maybeGetSymbolType(
     subst: mutable Subst,
     tenv: TEnv,
@@ -4594,6 +4700,17 @@ class TClosed(pos: PosRange, inner: TType) extends TInst {
   }
 }
 
+/* Deferred awaited-type application (`Awaited<inner>`).
+ * Preserves the symbolic argument without forcing eager expansion during
+ * normalization; `pos` anchors errors (such as TS1062 on self-referential
+ * thenables) at the use site and is excluded from the semantic hash so
+ * structurally identical awaited types deduplicate and hit caches. */
+class TAwaited(pos: PosRange, inner: TType) extends TInst {
+  fun xxhash(): XXHash {
+    ("TAwaited", this.inner).xxhash()
+  }
+}
+
 // Expansion and recursion keys identify the resolved declaration by module,
 // definition name, and occurrence. Mention spans and import aliases do not
 // distinguish definitions, while identical spellings in different modules do.
@@ -4703,6 +4820,13 @@ class TInsts private (
   fun getSingleClosed(): ?TClosed {
     this.getUnique() match {
     | Some(closed @ TClosed _) -> Some(closed)
+    | _ -> None()
+    }
+  }
+
+  fun getSingleAwaited(): ?TAwaited {
+    this.getUnique() match {
+    | Some(awaited @ TAwaited _) -> Some(awaited)
     | _ -> None()
     }
   }
@@ -5166,6 +5290,7 @@ mutable class TVarScan{seen: mutable Set<XXHash> = mutable Set[]} {
     | TSInst(_, targs) -> targs.targs.any(t -> this.scanType(t))
     | TInter(tys) -> tys.any(t -> this.scanType(t))
     | TClosed(_, inner) -> this.scanType(inner)
+    | TAwaited(_, inner) -> this.scanType(inner)
     }
   }
 
