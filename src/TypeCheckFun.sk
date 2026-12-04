@@ -354,15 +354,19 @@ extension class TypeChecker {
         };
       // --- 1. True-branch soundness ---
       if (staticBool != Some(false)) {
-        savedScope = tcenv.scope;
         trueScope = tcenv.mcreateSubScope{isLoop => false};
-        tcenv.!scope = trueScope;
-        eOpt.each(e -> this.evalCond(tcenv, e, true));
-        trueUnreachable = trueScope.hasBottomNarrowing(tcenv.subst, this);
-        trueRef = trueScope
-          .maybeGetRefForBinding(active.subjectName, active.subjectBindingPos)
-          .default(baseRef);
-        tcenv.!scope = savedScope;
+        (trueUnreachable, trueRef) = tcenv.withScope(trueScope, () -> {
+          eOpt.each(e -> this.evalCond(tcenv, e, true));
+          (
+            trueScope.hasBottomNarrowing(tcenv.subst, this),
+            trueScope
+              .maybeGetRefForBinding(
+                active.subjectName,
+                active.subjectBindingPos,
+              )
+              .default(baseRef),
+          )
+        });
         if (!trueUnreachable) {
           subjectTrueTy = projectRefType(trueRef);
           // Even if `evalCond` narrowed a mutable field inside `return expr`,
@@ -405,15 +409,19 @@ extension class TypeChecker {
       // `evalCond(expr, false)` under the assumption `subject: residual` when
       // `residual` is still non-bottom.
       if (staticBool != Some(true)) {
-        savedScope = tcenv.scope;
         falseScope = tcenv.mcreateSubScope{isLoop => false};
-        tcenv.!scope = falseScope;
-        eOpt.each(e -> this.evalCond(tcenv, e, false));
-        falseUnreachable = falseScope.hasBottomNarrowing(tcenv.subst, this);
-        falseRef = falseScope
-          .maybeGetRefForBinding(active.subjectName, active.subjectBindingPos)
-          .default(baseRef);
-        tcenv.!scope = savedScope;
+        (falseUnreachable, falseRef) = tcenv.withScope(falseScope, () -> {
+          eOpt.each(e -> this.evalCond(tcenv, e, false));
+          (
+            falseScope.hasBottomNarrowing(tcenv.subst, this),
+            falseScope
+              .maybeGetRefForBinding(
+                active.subjectName,
+                active.subjectBindingPos,
+              )
+              .default(baseRef),
+          )
+        });
         if (!falseUnreachable) {
           subjectFalseTy = projectRefType(falseRef).expand(
             tcenv.subst,
@@ -466,38 +474,37 @@ extension class TypeChecker {
           // concrete branches for `evalCond`).
           if (!residual.isBottom()) {
             eOpt.each(e -> {
-              savedScope2 = tcenv.scope;
               assumedScope = tcenv.mcreateSubScope{isLoop => false};
-              tcenv.!scope = assumedScope;
-              // Seed the subject binding directly (shadow-safe: only seed if
-              // the name at the return site resolves to the subject binding).
-              if (
-                assumedScope.bindingPosOf(active.subjectName) ==
-                Some(active.subjectBindingPos)
-              ) {
-                assumedScope.set(
-                  Name(returnPos, active.subjectName),
-                  residual,
-                  (_, _) -> void,
-                );
-                this.evalCond(tcenv, e, false);
-                if (assumedScope.hasBottomNarrowing(tcenv.subst, this)) {
-                  !residual = TType::bottom(returnPos)
-                } else {
-                  assumedRef = assumedScope
-                    .maybeGetRefForBinding(
-                      active.subjectName,
-                      active.subjectBindingPos,
+              tcenv.withScope(assumedScope, () -> {
+                // Seed the subject binding directly (shadow-safe: only seed if
+                // the name at the return site resolves to the subject binding).
+                if (
+                  assumedScope.bindingPosOf(active.subjectName) ==
+                  Some(active.subjectBindingPos)
+                ) {
+                  assumedScope.set(
+                    Name(returnPos, active.subjectName),
+                    residual,
+                    (_, _) -> void,
+                  );
+                  this.evalCond(tcenv, e, false);
+                  if (assumedScope.hasBottomNarrowing(tcenv.subst, this)) {
+                    !residual = TType::bottom(returnPos)
+                  } else {
+                    assumedRef = assumedScope
+                      .maybeGetRefForBinding(
+                        active.subjectName,
+                        active.subjectBindingPos,
+                      )
+                      .default(falseRef);
+                    !residual = projectRefType(assumedRef).expand(
+                      tcenv.subst,
+                      this,
+                      Some(Covariant()),
                     )
-                    .default(falseRef);
-                  !residual = projectRefType(assumedRef).expand(
-                    tcenv.subst,
-                    this,
-                    Some(Covariant()),
-                  )
+                  }
                 }
-              };
-              tcenv.!scope = savedScope2
+              })
             })
           };
           if (!residual.isBottom()) {
@@ -770,68 +777,68 @@ extension class TypeChecker {
 
       paramType
     });
-    savedPendingBindings = tcenv.state.pendingBindings;
-    // Reserve the whole list, including names inside patterns, before any
-    // initializer runs. Binding then proceeds in runtime initialization order.
-    for (i => param in params) {
-      if (!param.isThisParam()) {
-        this.reserveBindingNames(tcenv, param.name, paramTypes[i])
-      }
-    };
-    for (i => param in params) {
-      initialType = param.default match {
-      | None() -> paramTypes[i]
-      | Some(defaultExpr) ->
-        defaultType = this.bindingDefaultType(tcenv, defaultExpr, true, true);
-        TType::isSub(tcenv.subst, this, defaultType, paramTypes[i]) match {
-        | STOk() ->
-          // A supplied non-undefined argument or the initializer's result.
-          // The initializer may itself return undefined; retain that possibility.
-          this.defaultedValueType(tcenv, paramTypes[i], defaultType)
-        | err @ STErrorOnTType _ ->
-          tcenv.subtypingError(
-            tcenv.subst,
-            this,
-            Array[
-              (
-                defaultExpr.pos,
-                "Type of default value is not assignable to the parameter's type",
-              ),
-            ],
-            err,
-            TSCode(2322),
-          );
-          // Recovery must not install a value that already failed the contract.
-          paramTypes[i]
+    tcenv.withPendingBindings(() -> {
+      // Reserve the whole list, including names inside patterns, before any
+      // initializer runs. Binding then proceeds in runtime initialization order.
+      for (i => param in params) {
+        if (!param.isThisParam()) {
+          this.reserveBindingNames(tcenv, param.name, paramTypes[i])
         }
       };
-      if (!param.isThisParam()) {
-        param.name.value match {
-        | PVar(name) ->
-          // The annotation remains the write/capture contract. Only this
-          // invocation's initial flow type reflects the default's result.
-          tcenv.scope.initializeReservedBinding(name, paramTypes[i]);
-          tcenv.removePendingBinding(name.pos);
-          tcenv.scope.set(name, initialType, (_, _) -> void);
-          if (param.isRest is Some _) {
-            tcenv.scope.markRestParam(name)
+      for (i => param in params) {
+        initialType = param.default match {
+        | None() -> paramTypes[i]
+        | Some(defaultExpr) ->
+          defaultType = this.bindingDefaultType(tcenv, defaultExpr, true, true);
+          TType::isSub(tcenv.subst, this, defaultType, paramTypes[i]) match {
+          | STOk() ->
+            // A supplied non-undefined argument or the initializer's result.
+            // The initializer may itself return undefined; retain that possibility.
+            this.defaultedValueType(tcenv, paramTypes[i], defaultType)
+          | err @ STErrorOnTType _ ->
+            tcenv.subtypingError(
+              tcenv.subst,
+              this,
+              Array[
+                (
+                  defaultExpr.pos,
+                  "Type of default value is not assignable to the parameter's type",
+                ),
+              ],
+              err,
+              TSCode(2322),
+            );
+            // Recovery must not install a value that already failed the contract.
+            paramTypes[i]
           }
-        | PArray _
-        | PObject _ ->
-          this.bind(
-            tcenv,
-            BKLet(),
-            param.name,
-            initialType,
-            true,
-            true,
-            false,
-            true,
-          )
+        };
+        if (!param.isThisParam()) {
+          param.name.value match {
+          | PVar(name) ->
+            // The annotation remains the write/capture contract. Only this
+            // invocation's initial flow type reflects the default's result.
+            tcenv.scope.initializeReservedBinding(name, paramTypes[i]);
+            tcenv.removePendingBinding(name.pos);
+            tcenv.scope.set(name, initialType, (_, _) -> void);
+            if (param.isRest is Some _) {
+              tcenv.scope.markRestParam(name)
+            }
+          | PArray _
+          | PObject _ ->
+            this.bind(
+              tcenv,
+              BKLet(),
+              param.name,
+              initialType,
+              true,
+              true,
+              false,
+              true,
+            )
+          }
         }
       }
-    };
-    tcenv.setPendingBindings(savedPendingBindings);
+    });
     paramTypes
   }
 

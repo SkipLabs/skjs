@@ -706,24 +706,26 @@ extension class TypeChecker {
     stmts: Array<Stmt>,
     cond: (Expr, Bool),
   ): (readonly Scope, StmtTermination, Bool) {
-    scopeCopy = tcenv.scope;
     scope = tcenv.mcreateSubScope{isLoop => false};
-    tcenv.!scope = scope;
-    this.evalCond(tcenv, cond.i0, cond.i1);
-    if (tcenv.inOverloadTrial && scope.hasBottomNarrowing(tcenv.subst, this)) {
-      tcenv.!scope = scopeCopy;
-      return (scope, StmtTermination::unreachable, false)
-    };
-    // Check before running statements: if entering this branch narrowed an
-    // outer binding from non-`never` to `never`, control cannot reach it.
-    // Still type-check `stmts` so user code receives diagnostics inside dead
-    // branches, but report `StmtTermination::unreachable` so exhaustive
-    // `if`/`else if` chains do not fall through.
-    entryUnreachable = scope.hasNarrowedToBottom(tcenv.subst, this);
-    rawTerm = this.blockStatements(tcenv, stmts);
-    term = if (entryUnreachable) StmtTermination::unreachable else rawTerm;
-    tcenv.!scope = scopeCopy;
-    (scope, term, true)
+    tcenv.withScope(scope, () -> {
+      this.evalCond(tcenv, cond.i0, cond.i1);
+      if (
+        tcenv.inOverloadTrial &&
+        scope.hasBottomNarrowing(tcenv.subst, this)
+      ) {
+        (scope, StmtTermination::unreachable, false)
+      } else {
+        // Check before running statements: if entering this branch narrowed an
+        // outer binding from non-`never` to `never`, control cannot reach it.
+        // Still type-check `stmts` so user code receives diagnostics inside dead
+        // branches, but report `StmtTermination::unreachable` so exhaustive
+        // `if`/`else if` chains do not fall through.
+        entryUnreachable = scope.hasNarrowedToBottom(tcenv.subst, this);
+        rawTerm = this.blockStatements(tcenv, stmts);
+        term = if (entryUnreachable) StmtTermination::unreachable else rawTerm;
+        (scope, term, true)
+      }
+    })
   }
 
   fun block(
@@ -736,19 +738,18 @@ extension class TypeChecker {
     fallenFrom: ?readonly Scope = None(),
     reservedStatements: Array<Stmt> = Array[],
   ): (readonly Scope, StmtTermination) {
-    scopeCopy = tcenv.scope;
     scope = tcenv.mcreateSubScope{isLoop => false};
-    tcenv.!scope = scope;
-    cond match {
-    | None() -> void
-    | Some((c, target)) -> this.evalCond(tcenv, c, target)
-    };
-    // After `cond`: the fallthrough entry is a separate way in, so its values
-    // are unioned with the narrowed own-entry ones, not narrowed by `cond`.
-    fallenFrom.each(from -> scope.uniteFallenInto(tcenv.subst, this, from));
-    this.reserveBlockBindings(tcenv, reservedStatements);
-    term = this.blockStatements(tcenv, stmts);
-    tcenv.!scope = scopeCopy;
+    term = tcenv.withScope(scope, () -> {
+      cond match {
+      | None() -> void
+      | Some((c, target)) -> this.evalCond(tcenv, c, target)
+      };
+      // After `cond`: the fallthrough entry is a separate way in, so its values
+      // are unioned with the narrowed own-entry ones, not narrowed by `cond`.
+      fallenFrom.each(from -> scope.uniteFallenInto(tcenv.subst, this, from));
+      this.reserveBlockBindings(tcenv, reservedStatements);
+      this.blockStatements(tcenv, stmts)
+    });
     (scope, term)
   }
 
@@ -810,12 +811,11 @@ extension class TypeChecker {
     isConst: Bool,
     isParameter: Bool,
   ): TType {
-    savedScope = tcenv.scope;
     defaultScope = tcenv.mcreateSubScope{isLoop => false};
-    tcenv.!scope = defaultScope;
-    currentType = this.expr(tcenv, expr, isConst);
-    type = this.stableAliasExprType(tcenv, expr, currentType);
-    tcenv.!scope = savedScope;
+    type = tcenv.withScope(defaultScope, () -> {
+      currentType = this.expr(tcenv, expr, isConst);
+      this.stableAliasExprType(tcenv, expr, currentType)
+    });
     if (!isParameter) {
       tcenv.mergeScopes(this, Array[defaultScope], true)
     };
@@ -1970,13 +1970,9 @@ extension class TypeChecker {
       saved = tcenv.inConstruction;
       tcenv.!inConstruction = None();
       try {
-        res = this.expr(tcenv, e, mostPrecise, isLValue, typeQuery);
-        tcenv.!inConstruction = saved;
-        res
-      } catch {
-      | exn ->
-        tcenv.!inConstruction = saved;
-        throw exn
+        this.expr(tcenv, e, mostPrecise, isLValue, typeQuery)
+      } finally {
+        tcenv.!inConstruction = saved
       }
     | _ -> this.expr(tcenv, e, mostPrecise, isLValue, typeQuery)
     }
@@ -4129,11 +4125,10 @@ extension class TypeChecker {
             } else {
               // A nullish receiver skips argument evaluation too. Keep the
               // call result, but merge argument effects with that skipped path.
-              savedScope = tcenv.scope;
               callScope = tcenv.mcreateSubScope{isLoop => false};
-              tcenv.!scope = callScope;
-              calledType = distributeOver(definedSTypes);
-              tcenv.!scope = savedScope;
+              calledType = tcenv.withScope(callScope, () ->
+                distributeOver(definedSTypes)
+              );
               tcenv.popScope(this, callScope);
               TType::unionUndefined(tcenv.subst, this, calledType, pos)
             }
@@ -4552,13 +4547,12 @@ extension class TypeChecker {
           ty1,
           `Operand of '${opStr}' must be of type 'boolean'`,
         );
-        savedScope = tcenv.scope;
         branch2 = tcenv.mcreateSubScope{isLoop => false};
-        tcenv.!scope = branch2;
-        this.evalCond(tcenv, e1, continuationTarget);
-        ty2 = this.expr(tcenv, e2, true);
-        stable2 = this.stableAliasExprType(tcenv, e2, ty2);
-        tcenv.!scope = savedScope;
+        (ty2, stable2) = tcenv.withScope(branch2, () -> {
+          this.evalCond(tcenv, e1, continuationTarget);
+          t2 = this.expr(tcenv, e2, true);
+          (t2, this.stableAliasExprType(tcenv, e2, t2))
+        });
         tcenv.popScope(this, branch2);
         tcenv.setShortCircuitEpoch(pos, (e1EndEpoch, tcenv.state.effectEpoch));
         // In `boolean` mode the operator must produce a boolean, so the right
@@ -4712,12 +4706,11 @@ extension class TypeChecker {
         // The fallback runs only when the left value is nullish. Preserve
         // its expression type, but merge its writes with the skipped path,
         // just as for the right operand of && or ||.
-        savedScope = tcenv.scope;
         fallbackScope = tcenv.mcreateSubScope{isLoop => false};
-        tcenv.!scope = fallbackScope;
-        ty2 = this.expr(tcenv, e2, mostPrecise);
-        stable2 = this.stableAliasExprType(tcenv, e2, ty2);
-        tcenv.!scope = savedScope;
+        (ty2, stable2) = tcenv.withScope(fallbackScope, () -> {
+          t2 = this.expr(tcenv, e2, mostPrecise);
+          (t2, this.stableAliasExprType(tcenv, e2, t2))
+        });
         tcenv.popScope(this, fallbackScope);
         this.composeSelectionType(
           tcenv,
@@ -5452,9 +5445,6 @@ extension class TypeChecker {
         "A ternary condition must be of type 'boolean'",
       );
 
-      // Create scopes for the true and false branches with type refinements
-      scopeCopy = tcenv.scope;
-
       // As in the `if` statement, each arm is checked against the effect epoch
       // as of the condition's evaluation: a call in one arm is not on the other
       // arm's path and must not suppress its guard narrowing (#970). After the
@@ -5464,21 +5454,21 @@ extension class TypeChecker {
 
       // True branch - evaluate e2 with refinements from e1 being true
       trueScope = tcenv.mcreateSubScope{isLoop => false};
-      tcenv.!scope = trueScope;
-      this.evalCond(tcenv, e1, true);
-      left = this.expr(tcenv, e2, mostPrecise);
-      stableLeft = this.stableAliasExprType(tcenv, e2, left);
-      tcenv.!scope = scopeCopy;
+      (left, stableLeft) = tcenv.withScope(trueScope, () -> {
+        this.evalCond(tcenv, e1, true);
+        l = this.expr(tcenv, e2, mostPrecise);
+        (l, this.stableAliasExprType(tcenv, e2, l))
+      });
       thenEpoch = tcenv.state.effectEpoch;
 
       // False branch - evaluate e3 with refinements from e1 being false
       tcenv.setEffectEpoch(guardEpoch);
       falseScope = tcenv.mcreateSubScope{isLoop => false};
-      tcenv.!scope = falseScope;
-      this.evalCond(tcenv, e1, false);
-      right = this.expr(tcenv, e3, mostPrecise);
-      stableRight = this.stableAliasExprType(tcenv, e3, right);
-      tcenv.!scope = scopeCopy;
+      (right, stableRight) = tcenv.withScope(falseScope, () -> {
+        this.evalCond(tcenv, e1, false);
+        r = this.expr(tcenv, e3, mostPrecise);
+        (r, this.stableAliasExprType(tcenv, e3, r))
+      });
       elseEpoch = tcenv.state.effectEpoch;
       tcenv.setEffectEpoch(if (thenEpoch > elseEpoch) thenEpoch else elseEpoch);
 
@@ -6016,149 +6006,121 @@ extension class TypeChecker {
     callingContext = CGNode::create(AnonymousLambda(pos, c));
     // Register a dependency from parent context on this lambda
     tcenv.recordCalls(CGNodes::singleton(callingContext));
-    savedScope = tcenv.scope;
-    savedCallingContext = tcenv.state.callingContext;
     // A nested closure must not inherit an enclosing assertion or type
     // predicate function's postcondition obligation.
     !this.activeAssert = None();
     !this.activeTypePred = None();
-    // A jump target cannot cross a function boundary, so the lambda body
-    // starts with no catchers: a break/continue inside it must find its own
-    // loop or switch, never an enclosing function's (see `recordBreak`).
-    // Likewise, a closure may execute later after an enclosing for-in loop's
-    // collection has been mutated, and calls inside an uncalled closure body
-    // must not taint an enclosing for-in loop.
-    savedJumpCatchers = tcenv.jumpCatchers;
-    savedPendingFinallyEffectDepth = tcenv.state.pendingFinallyEffectDepth;
-    savedForInContext = tcenv.state.forInContext;
-    savedInConstruction = tcenv.inConstruction;
-    savedCtorPrivateCalls = tcenv.ctorPrivateCalls;
-    savedCtorRequiredThis = tcenv.ctorRequiredThis;
-    tcenv.!jumpCatchers = mutable Vector[];
-    tcenv.setPendingFinallyEffectDepth(0);
-    tcenv.setForInContext(None());
-    if (params.size() > 0 && params[0].isThisParam()) {
-      tcenv.!inConstruction = None();
-      tcenv.!ctorPrivateCalls = None();
-      tcenv.!ctorRequiredThis = None();
-    };
-    tcenv.!scope = tcenv.mcreateSubScope{
-      isLoop => false,
-      isFunction => true,
-      isParamScope => true,
-    };
-    tcenv.setCallingContext(callingContext);
-
-    writes = mutable CaptureWrites{};
-    writes.params(params);
-    writes.body(body);
-    tcenv.scope.setCaptureWrites(writes.result(), writes.capturedNames());
     (innerRetTypeAstOpt, unsoundReason) = retTypeAstOpt match {
     | Some(ast) ->
       (inner, reason) = TEnv::unwrapUnsoundReturnType(ast);
       (Some(inner), reason)
     | None() -> (None(), None())
     };
-    (paramTypes, retType) = try {
-      pTypes = this.processParams(
-        tcenv,
-        params,
-        tparams,
-        false,
-        expectedParamTypes,
-      );
+    hasThisParam = params.size() > 0 && params[0].isThisParam();
+    // A jump target cannot cross a function boundary, and a closure may run
+    // after an enclosing for-in loop's collection mutates; `withClosureEnv`
+    // isolates `jumpCatchers`, `pendingFinallyEffectDepth`, `forInContext`
+    // (and constructor-mode fields when the closure binds its own `this`),
+    // installs a fresh function/param sub-scope, and switches `callingContext`.
+    (paramTypes, retType) = tcenv.withClosureEnv(
+      callingContext,
+      hasThisParam,
+      savedScope -> {
+        writes = mutable CaptureWrites{};
+        writes.params(params);
+        writes.body(body);
+        tcenv.scope.setCaptureWrites(writes.result(), writes.capturedNames());
+        closureParamTypes = this.processParams(
+          tcenv,
+          params,
+          tparams,
+          false,
+          expectedParamTypes,
+        );
 
-      rType = innerRetTypeAstOpt match {
-      | None() ->
-        body match {
-        | CBExpr(e) ->
-          inferredType = this.returnExprType(tcenv, e);
-          isAsync match {
-          | None() -> inferredType
-          | Some(asyncPos) ->
-            // An async body settles to its awaited type: `async () => p`
-            // has type () => Promise<number> for p: Promise<number>.
-            payload = inferredType.maybeAwaited(
-              tcenv.subst,
-              this,
-              asyncPos,
-            ) match {
-            | Some(awaited) -> awaited
-            | None() ->
-              this.errorSelfReferentialThenable(tcenv, pos);
-              inferredType
-            };
-            TType::promise(asyncPos, payload)
-          }
-        | CBBlock(bl) ->
-          if (isAsync is Some _) !this.isAsync = true;
-          tvar = isAsync match {
-          | None() -> this.newTVar(tcenv, pos, FromLambdaReturn(pos))
-          | Some(asyncPos) ->
-            TType::promise(
-              asyncPos,
-              this.newTVar(tcenv, pos, FromLambdaReturn(pos)),
-            )
-          };
-          !this.retType = Some(tvar);
-          _ = this.block(tcenv, bl);
-          tvar
-        }
-      | Some(annotatedTypeAst) ->
-        annotatedType = this.normalize(tcenv, annotatedTypeAst);
-        tcenv.collectErrors(() ->
+        closureRetType = innerRetTypeAstOpt match {
+        | None() ->
           body match {
           | CBExpr(e) ->
             inferredType = this.returnExprType(tcenv, e);
-            this.checkSubType(
-              tcenv,
-              e.pos,
-              "Type of the callback's returned value is not assignable to the expected return type",
-              isAsync match {
-              | None() -> inferredType
-              | Some(asyncPos) ->
-                payload = inferredType.maybeAwaited(
-                  tcenv.subst,
-                  this,
-                  asyncPos,
-                ) match {
-                | Some(awaited) -> awaited
-                | None() ->
-                  this.errorSelfReferentialThenable(tcenv, pos);
-                  inferredType
-                };
-                TType::promise(asyncPos, payload)
-              },
-              annotatedType,
-              TSCode(2322),
-            )
+            isAsync match {
+            | None() -> inferredType
+            | Some(asyncPos) ->
+              // An async body settles to its awaited type: `async () => p`
+              // has type () => Promise<number> for p: Promise<number>.
+              payload = inferredType.maybeAwaited(
+                tcenv.subst,
+                this,
+                asyncPos,
+              ) match {
+              | Some(awaited) -> awaited
+              | None() ->
+                this.errorSelfReferentialThenable(tcenv, pos);
+                inferredType
+              };
+              TType::promise(asyncPos, payload)
+            }
           | CBBlock(bl) ->
             if (isAsync is Some _) !this.isAsync = true;
-            !this.retType = Some(annotatedType);
-            _ = this.block(tcenv, bl)
+            tvar = isAsync match {
+            | None() -> this.newTVar(tcenv, pos, FromLambdaReturn(pos))
+            | Some(asyncPos) ->
+              TType::promise(
+                asyncPos,
+                this.newTVar(tcenv, pos, FromLambdaReturn(pos)),
+              )
+            };
+            !this.retType = Some(tvar);
+            _ = this.block(tcenv, bl);
+            tvar
           }
-        );
-        annotatedType
-      };
-      (pTypes, rType)
-    } catch {
-    | exn ->
-      tcenv.setForInContext(savedForInContext);
-      throw exn
-    };
-
-    if (tcenv.subst.skolemCheckpoint() > firstLocalSkolem) {
-      this.checkHiddenBindingEscape(tcenv, pos, firstLocalSkolem, savedScope)
-    };
-
-    tcenv.!scope = savedScope;
-    tcenv.setCallingContext(savedCallingContext);
-    tcenv.!jumpCatchers = savedJumpCatchers;
-    tcenv.setPendingFinallyEffectDepth(savedPendingFinallyEffectDepth);
-    tcenv.setForInContext(savedForInContext);
-    tcenv.!inConstruction = savedInConstruction;
-    tcenv.!ctorPrivateCalls = savedCtorPrivateCalls;
-    tcenv.!ctorRequiredThis = savedCtorRequiredThis;
+        | Some(annotatedTypeAst) ->
+          annotatedType = this.normalize(tcenv, annotatedTypeAst);
+          tcenv.collectErrors(() ->
+            body match {
+            | CBExpr(e) ->
+              inferredType = this.returnExprType(tcenv, e);
+              this.checkSubType(
+                tcenv,
+                e.pos,
+                "Type of the callback's returned value is not assignable to the expected return type",
+                isAsync match {
+                | None() -> inferredType
+                | Some(asyncPos) ->
+                  payload = inferredType.maybeAwaited(
+                    tcenv.subst,
+                    this,
+                    asyncPos,
+                  ) match {
+                  | Some(awaited) -> awaited
+                  | None() ->
+                    this.errorSelfReferentialThenable(tcenv, pos);
+                    inferredType
+                  };
+                  TType::promise(asyncPos, payload)
+                },
+                annotatedType,
+                TSCode(2322),
+              )
+            | CBBlock(bl) ->
+              if (isAsync is Some _) !this.isAsync = true;
+              !this.retType = Some(annotatedType);
+              _ = this.block(tcenv, bl)
+            }
+          );
+          annotatedType
+        };
+        if (tcenv.subst.skolemCheckpoint() > firstLocalSkolem) {
+          this.checkHiddenBindingEscape(
+            tcenv,
+            pos,
+            firstLocalSkolem,
+            savedScope,
+          )
+        };
+        (closureParamTypes, closureRetType)
+      },
+    );
 
     // Build a CFG for the lambda body, keyed by its AnonymousLambda node, just
     // like funDef does for named functions and methods. An expression body
@@ -7273,27 +7235,27 @@ extension class TypeChecker {
       stable.truthinessValuePart(tcenv.subst, this, !continuationTarget)
     };
     setter = this.compoundSetter(tcenv, target);
-    savedScope = tcenv.scope;
     branch = tcenv.mcreateSubScope{isLoop => false};
-    tcenv.!scope = branch;
-    if (!nullish) this.evalCond(tcenv, target, continuationTarget);
-    rhsType = this.expr(tcenv, rhs, true);
-    stableRhs = this.stableAliasExprType(tcenv, rhs, rhsType);
-    if (!nullish && this.truthiness is TBoolean()) {
-      this.checkCondition(
-        tcenv,
-        rhs.pos,
-        rhsType,
-        if (continuationTarget) {
-          "Operand of '&&' must be of type 'boolean'"
-        } else {
-          "Operand of '||' must be of type 'boolean'"
-        },
-      );
-    };
-    // The setter sees only the RHS value. The skipped path performs no write.
-    this.writeCapturedTarget(tcenv, target, setter, stableRhs);
-    tcenv.!scope = savedScope;
+    (rhsType, stableRhs) = tcenv.withScope(branch, () -> {
+      if (!nullish) this.evalCond(tcenv, target, continuationTarget);
+      rType = this.expr(tcenv, rhs, true);
+      sRhs = this.stableAliasExprType(tcenv, rhs, rType);
+      if (!nullish && this.truthiness is TBoolean()) {
+        this.checkCondition(
+          tcenv,
+          rhs.pos,
+          rType,
+          if (continuationTarget) {
+            "Operand of '&&' must be of type 'boolean'"
+          } else {
+            "Operand of '||' must be of type 'boolean'"
+          },
+        );
+      };
+      // The setter sees only the RHS value. The skipped path performs no write.
+      this.writeCapturedTarget(tcenv, target, setter, sRhs);
+      (rType, sRhs)
+    });
     tcenv.popScope(this, branch);
     result = this.composeSelectionType(
       tcenv,
