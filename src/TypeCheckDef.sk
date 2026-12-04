@@ -142,7 +142,10 @@ extension class TypeChecker {
     context: mutable SKStore.Context,
     def: Def,
   ): readonly TCResultsAcc {
-    results = TCResultsAcc::mcreate{errorHandling => this.errorHandling};
+    results = TCResultsAcc::mcreate{
+      errorHandling => this.errorHandling,
+      ownerFile => Some(def.pos.fileName),
+    };
     tcenvl = mutable TCEnvLight{context, results};
     // Catch a fatal abort at the definition boundary so warnings (and any
     // earlier errors) collected before it survive instead of being discarded

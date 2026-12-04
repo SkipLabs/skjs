@@ -10,6 +10,7 @@
 // Part 1: keyof on unknown, never, and unions
 ///////////////////////////////////////////////////////////////////////////////
 
+// @skjs-expect-warning Applying 'keyof' to 'unknown' always yields 'never'; use 'never' directly or narrow the operand first
 type KUnknown = keyof unknown;
 type KNever = keyof never;
 type KUnionObj = keyof ({ a: number; b: string } | { a: number; c: boolean });

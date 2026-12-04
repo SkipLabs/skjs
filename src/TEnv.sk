@@ -5908,10 +5908,36 @@ base class TEnv{
   // Compute `keyof ty`. Try to keep in sync with `TypeChecker::get` in
   // TypeCheckExpr.
   fun keyOfType(tcenvb: mutable TCEnvBase, ty: TType, pos: PosRange): TType {
+    warnUnknown = () -> {
+      if (this.instantiateAt is Some _) return void;
+      if (pos.fileName.toString().endsWith(".d.ts")) return void;
+      if (tcenvb.inOverloadTrial) return void;
+      canWarn = tcenvb match {
+      | TCEnv _
+      | TCEnvLight _ ->
+        true
+      | subst @ Subst _ -> subst.typeComputationPurpose() is TCPChecking()
+      | _ -> false
+      };
+      if (!canWarn) return void;
+      tcenvb.results.ownerFile match {
+      | Some(owner) if (owner != pos.fileName) -> return void
+      | _ -> void
+      };
+      tcenvb.warning(
+        Array[
+          (
+            pos,
+            "Applying 'keyof' to 'unknown' always yields 'never'; use 'never' directly or narrow the operand first",
+          ),
+        ],
+        SKJSCode(2090),
+      )
+    };
     this.materializeReadContext<TType>(
       tcenvb,
       pos,
-      context -> context.keyOf(ty, pos),
+      context -> context.keyOf(ty, pos, warnUnknown),
       (scratch, readEnv) -> {
         // In detached probe/guidance contexts (`TCPTypeArgumentProbe`,
         // `TCPGuidance`, `TCPDiagnostic`), expanding an unbound `TVar` with
@@ -5952,8 +5978,8 @@ base class TEnv{
               (t.expandToVectors(scratch, readEnv, Some(Covariant())) match {
               | Some((insts, clauses)) -> insts.isEmpty() && clauses.isEmpty()
               | None() -> false
-              })
-          ,
+              }),
+          warnUnknown,
         )
       },
     )
@@ -5976,6 +6002,7 @@ base class TEnv{
     pos: PosRange,
     boxedClass: Name -> TObject,
     isBottomType: TType -> Bool = t -> t.isBottom(),
+    onUnknown: () -> void = () -> void,
   ): TType {
     this.checkAbstractProjection(clauses, pos, "keyof");
     if (clauses.any(clause -> !clause.vars.isEmpty())) {
@@ -5995,6 +6022,7 @@ base class TEnv{
     };
     // `keyof unknown` is `never`: an unknown value guarantees no keys.
     if (clauses.any(clause -> clause.stypes is None())) {
+      onUnknown();
       return TType::bottom(pos)
     };
     // Collect the key set of each union member (clause -> stype -> object

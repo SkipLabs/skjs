@@ -97,6 +97,7 @@ Canonical registry of every `SKJSCode(NNNN)` diagnostic code defined in SKJS.
 | `SKJS2086` | `src/TypeCheckFun.sk` | Type predicate parameter cannot have a default initializer |
 | `SKJS2087` | `src/TypeCheckScope.sk` | Cannot reassign asserted parameter |
 | `SKJS2088` | `src/TypeCheckScope.sk` | Cannot reassign type predicate parameter |
+| `SKJS2090` | `src/TEnv.sk` | Applying `keyof` to `unknown` always yields `never` |
 
 ## `5xxx` — Options & Configuration
 

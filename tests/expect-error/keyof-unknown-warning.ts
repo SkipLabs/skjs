@@ -1,12 +1,15 @@
-// Pinning test: `keyof unknown` (direct, aliased, union-with-unknown,
-// `typeof` an `unknown` value, inside `Record` or mapped types) currently
-// evaluates silently to `never` without emitting a warning.
+// Regression test: `keyof unknown` (direct, aliased, union-with-unknown,
+// `typeof` an `unknown` value, inside `Record` or mapped types) emits warning
+// SKJS2090 while still evaluating to `never`.
 
 type UnknownAlias = unknown;
 
 // Direct, aliased, and union-subsumed `keyof unknown`
+// @skjs-expect-warning Applying 'keyof' to 'unknown' always yields 'never'; use 'never' directly or narrow the operand first
 type DirectKeyofUnknown = keyof unknown;
+// @skjs-expect-warning Applying 'keyof' to 'unknown' always yields 'never'; use 'never' directly or narrow the operand first
 type AliasedKeyofUnknown = keyof UnknownAlias;
+// @skjs-expect-warning Applying 'keyof' to 'unknown' always yields 'never'; use 'never' directly or narrow the operand first
 type UnionKeyofUnknown = keyof (unknown | { a: number });
 
 // Using an already-warned alias must NOT re-warn at use sites.
@@ -16,6 +19,7 @@ function useAliasedKeyof(k: DirectKeyofUnknown): never {
 
 // Calling a function whose parameter uses `keyof unknown` must warn once at
 // the declaration, not duplicate at callers.
+// @skjs-expect-warning Applying 'keyof' to 'unknown' always yields 'never'; use 'never' directly or narrow the operand first
 function takesKeyofUnknown(k: keyof unknown): never {
   return k;
 }
@@ -26,12 +30,15 @@ function callsTakesKeyofUnknown(n: never): never {
 
 // `keyof typeof x` where `x: unknown`
 function keyofTypeofUnknown(x: unknown, k: never): void {
+  // @skjs-expect-warning Applying 'keyof' to 'unknown' always yields 'never'; use 'never' directly or narrow the operand first
   const _k: keyof typeof x = k;
   void _k;
 }
 
 // `Record<keyof unknown, ...>` and `{ [P in keyof unknown]: ... }`
+// @skjs-expect-warning Applying 'keyof' to 'unknown' always yields 'never'; use 'never' directly or narrow the operand first
 type RecordKeyofUnknown = Record<keyof unknown, number>;
+// @skjs-expect-warning Applying 'keyof' to 'unknown' always yields 'never'; use 'never' directly or narrow the operand first
 type MappedKeyofUnknown = { [P in keyof unknown]: number };
 
 function useRecordAndMapped(
