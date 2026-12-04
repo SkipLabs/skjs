@@ -1140,33 +1140,39 @@ mutable class TypeReadContext private {
     context = this with {tenv};
     a = context.expandClauses(left, Covariant());
     b = context.expandClauses(right, Covariant());
-    (a.primKind(), b.getObject()) match {
-    | (Some(name), Some(obj)) ->
-      if (
-        context.isSubtype(TType::inst(name, TArgs(Array[])), TType::single(obj))
-      ) return left;
-      if (!narrowing) {
-        obj.asBrandEntries() match {
-        | Some(brands) ->
-          return TType::ofClauses(left.pos, a.withBrands(brands))
-        | None() -> void
-        }
+    b.getObject() match {
+    | Some(obj) ->
+      a.intersectPrimWithObject(
+        obj,
+        name ->
+          context.isSubtype(
+            TType::inst(name, TArgs(Array[])),
+            TType::single(obj),
+          ),
+        !narrowing,
+      ) match {
+      | Some((_, true)) -> return left
+      | Some((res, false)) -> return TType::ofClauses(left.pos, res)
+      | None() -> void
       }
-    | _ -> void
+    | None() -> void
     };
-    (b.primKind(), a.getObject()) match {
-    | (Some(name), Some(obj)) ->
-      if (
-        context.isSubtype(TType::inst(name, TArgs(Array[])), TType::single(obj))
-      ) return right;
-      if (!narrowing) {
-        obj.asBrandEntries() match {
-        | Some(brands) ->
-          return TType::ofClauses(right.pos, b.withBrands(brands))
-        | None() -> void
-        }
+    a.getObject() match {
+    | Some(obj) ->
+      b.intersectPrimWithObject(
+        obj,
+        name ->
+          context.isSubtype(
+            TType::inst(name, TArgs(Array[])),
+            TType::single(obj),
+          ),
+        !narrowing,
+      ) match {
+      | Some((_, true)) -> return right
+      | Some((res, false)) -> return TType::ofClauses(right.pos, res)
+      | None() -> void
       }
-    | _ -> void
+    | None() -> void
     };
     TType::ofClauses(
       left.pos,

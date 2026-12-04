@@ -294,19 +294,16 @@ type Primitive = string | number | bigint | boolean;
 function makePrimitiveBrand<T extends Primitive, B extends string>(
   x: T,
 ): Branded<T, B> {
-  // @skjs-expect-error This 'as' cast is unsound: the source type is not assignable to the target type
   return x as Branded<T, B>;
 }
 
 type FlexId = Branded<string | number, "FlexId">;
 
 function makeFlexIdFromString(s: string): FlexId {
-  // @skjs-expect-error This 'as' cast is unsound: the source type is not assignable to the target type
   return s as FlexId;
 }
 
 function makeFlexIdFromNumber(n: number): FlexId {
-  // @skjs-expect-error This 'as' cast is unsound: the source type is not assignable to the target type
   return n as FlexId;
 }
 
@@ -319,11 +316,10 @@ function testMakePrimitiveBrandCalls(): void {
 }
 
 // Soundness: generic cross-brand and base-widening casts must be rejected.
-// Currently `Branded<T, "A">` collapses to `never` when `T extends Primitive`,
-// so `badGenericCrossBrand` is pinned as accepted until #1260 is implemented.
 function badGenericCrossBrand<T extends Primitive>(
   x: Branded<T, "A">,
 ): Branded<T, "B"> {
+  // @skjs-expect-error This 'as' cast is unsound: the source type is not assignable to the target type
   return x as Branded<T, "B">;
 }
 
