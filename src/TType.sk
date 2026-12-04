@@ -6184,4 +6184,118 @@ fun typeContainsTVar(ty: TType): Bool {
   scan.scanType(ty)
 }
 
+// Cycle-safe scan for any unresolved inference variable (`TVar` / `TArrayLit`)
+// or free abstract type parameter (`TParam` not bound by an enclosing `TFun`).
+// Used by mapped-type `as` conditionals so nested abstract operands (such as
+// `{ readonly v: T }`, `T[]`, or `(v: T) => void`) are detected as abstract
+// instead of silently evaluating to the false branch, while concrete generic
+// function types (`<U>(x: U) => U`) remain concrete.
+mutable class AbstractTypeScan{
+  bound: SortedSet<Id> = SortedSet[],
+  seen: mutable Set<XXHash> = mutable Set[],
+} {
+  mutable fun mark<T: XXHashable>(node: T): Bool {
+    this.seen.maybeInsert(node.xxhash())
+  }
+
+  mutable fun scanType(ty: TType): Bool {
+    if (!this.mark(ty)) return false;
+    for (inst in ty.insts) {
+      if (this.scanInst(inst)) return true
+    };
+    for (clause in ty.clauses) {
+      if (this.scanClause(clause)) return true
+    };
+    false
+  }
+
+  mutable fun scanInst(inst: TInst): Bool {
+    if (!this.mark(inst)) return false;
+    inst match {
+    | TVar _ -> true
+    | TArrayLit _ -> true
+    | TSInst(_, targs) -> targs.targs.any(t -> this.scanType(t))
+    | TInter(tys) -> tys.any(t -> this.scanType(t))
+    | TClosed(_, inner) -> this.scanType(inner)
+    | TAwaited(_, inner) -> this.scanType(inner)
+    }
+  }
+
+  mutable fun scanClause(clause: Clause): Bool {
+    if (!this.mark(clause)) return false;
+    if (clause.vars.any(v -> !this.bound.contains(v.id))) return true;
+    clause.brands.any(brand -> this.scanType(brand.type)) ||
+      clause.stypes
+        .map(stypes -> stypes.any(st -> this.scanSType(st)))
+        .default(false)
+  }
+
+  mutable fun scanSType(st: SType): Bool {
+    if (!this.mark(st)) return false;
+    st match {
+    | obj @ TObject _ ->
+      obj.getBranches().any(fields -> this.scanTFields(fields))
+    | TPrimUnit _ -> false
+    | TPrimValue _ -> false
+    | TPrimString _ -> false
+    }
+  }
+
+  mutable fun scanTFields(fields: TFields): Bool {
+    if (!this.mark(fields)) return false;
+    fields.fields.values().any(f ->
+      this.scanType(f.get) || this.scanType(f.set)
+    ) ||
+      fields.symbolFields.values().any(f ->
+        this.scanType(f.get) || this.scanType(f.set)
+      ) ||
+      fields.stringIndex
+        .map(f -> this.scanType(f.get) || this.scanType(f.set))
+        .default(false) ||
+      fields.numberIndex
+        .map(f -> this.scanType(f.get) || this.scanType(f.set))
+        .default(false) ||
+      fields.symbolIndex
+        .map(f -> this.scanType(f.get) || this.scanType(f.set))
+        .default(false) ||
+      this.scanCallability(fields.new) ||
+      this.scanCallability(fields.call)
+  }
+
+  mutable fun scanCallability(call: Callability): Bool {
+    call match {
+    | CPresent(sig) -> sig.allFuns().any(f -> this.scanTFun(f))
+    | CAbsent() -> false
+    | CUnknown() -> false
+    | CFunction() -> false
+    }
+  }
+
+  mutable fun scanTFun(fun_: TFun): Bool {
+    if (!this.mark(fun_)) return false;
+    sub = if (fun_.tparams.isEmpty()) {
+      this
+    } else {
+      innerBound = this.bound;
+      for (tp in fun_.tparams) {
+        !innerBound = innerBound.set(tp.id)
+      };
+      mutable AbstractTypeScan{bound => innerBound}
+    };
+    fun_.tparams.any(tp -> tp.cstr.map(t -> sub.scanType(t)).default(false)) ||
+      fun_.thisParam.tyOpt().map(t -> sub.scanType(t)).default(false) ||
+      fun_.params.any(t -> sub.scanType(t)) ||
+      fun_.optionalParams.any(t -> sub.scanType(t)) ||
+      fun_.spreadParam.map(t -> sub.scanType(t)).default(false) ||
+      sub.scanType(fun_.retType) ||
+      (fun_.assertPred match {
+      | Some(AssertPred(_, AKIs(target))) -> sub.scanType(target)
+      | Some(AssertPred(_, AKTruthy()))
+      | None() ->
+        false
+      }) ||
+      fun_.typePred.map(tp -> sub.scanType(tp.target)).default(false)
+  }
+}
+
 module end;
