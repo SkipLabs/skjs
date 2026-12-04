@@ -1270,7 +1270,7 @@ extension class TypeChecker {
     tcenv.!inOverloadTrial = inOverloadTrial;
     // `this` is bound in funDefSetup as `Name(fdPos, "this")`, so its
     // declaration position (the localObjects key) is fdPos.
-    tcenv.localObjects![fdPos] = LOCanGrow(Some(thisType));
+    tcenv.setLocalObject(fdPos, LOCanGrow(Some(thisType)));
     fd.isAsync match {
     | None() -> void
     | Some(asyncPos) ->
@@ -1316,8 +1316,8 @@ extension class TypeChecker {
           // return type as void, matching TS semantics
           TType::single(TPrimUnit(TVoid(), fdPos)),
           body,
-          tcenv.exprTypes,
-          tcenv.stmtTerminations,
+          tcenv.state.exprTypes,
+          tcenv.state.stmtTerminations,
         );
         tcenv.results.!cfgs[cgNode] = cfg
       }

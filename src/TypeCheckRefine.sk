@@ -981,8 +981,8 @@ extension class TypeChecker {
       !static::isUnsatisfiableBoolLit(e1, !shortCircuitTarget) &&
       !static::isUnsatisfiableBoolLit(e2, shortCircuitTarget);
     savedScope = tcenv.scope;
-    savedEpoch = tcenv.effectEpoch;
-    shortCircuitEpoch = tcenv.shortCircuitEpochs.maybeGet(pos) match {
+    savedEpoch = tcenv.state.effectEpoch;
+    shortCircuitEpoch = tcenv.state.shortCircuitEpochs.maybeGet(pos) match {
     | Some((e1EndEpoch, totalEndEpoch)) if (savedEpoch == totalEndEpoch) ->
       e1EndEpoch
     | _ -> savedEpoch
@@ -990,9 +990,9 @@ extension class TypeChecker {
     (path1Reachable, path2Reachable) match {
     | (false, false) -> void
     | (true, false) ->
-      tcenv.!effectEpoch = shortCircuitEpoch;
+      tcenv.setEffectEpoch(shortCircuitEpoch);
       this.evalStableCond(tcenv, writes, e1, shortCircuitTarget);
-      tcenv.!effectEpoch = savedEpoch
+      tcenv.setEffectEpoch(savedEpoch)
     | (false, true) ->
       this.evalStableCond(tcenv, writes, e1, !shortCircuitTarget);
       this.evalStableCond(tcenv, writes, e2, shortCircuitTarget)
@@ -1000,9 +1000,9 @@ extension class TypeChecker {
       scope1 = tcenv.mcreateSubScope{isLoop => false};
       scope2 = tcenv.mcreateSubScope{isLoop => false};
       tcenv.!scope = scope1;
-      tcenv.!effectEpoch = shortCircuitEpoch;
+      tcenv.setEffectEpoch(shortCircuitEpoch);
       this.evalStableCond(tcenv, writes, e1, shortCircuitTarget);
-      tcenv.!effectEpoch = savedEpoch;
+      tcenv.setEffectEpoch(savedEpoch);
       tcenv.!scope = scope2;
       this.evalStableCond(tcenv, writes, e1, !shortCircuitTarget);
       this.evalStableCond(tcenv, writes, e2, shortCircuitTarget);
@@ -1024,9 +1024,9 @@ extension class TypeChecker {
     observedReads = mutable CaptureWrites{trackReads => true};
     observedReads.expr(e);
     stale = observedReads.reads.any(read -> {
-      beforeEffect = tcenv.exprEffectEpochs
+      beforeEffect = tcenv.state.exprEffectEpochs
         .maybeGet(read.pos)
-        .map(epoch -> epoch < tcenv.effectEpoch)
+        .map(epoch -> epoch < tcenv.state.effectEpoch)
         .default(false);
       beforeEffect &&
         (read.value match {
@@ -1089,7 +1089,7 @@ extension class TypeChecker {
       }
 
     | Call(callee, _, args) ->
-      tcenv.callPredicates.maybeGet(e.pos) match {
+      tcenv.state.callPredicates.maybeGet(e.pos) match {
       | Some(Some(pred)) ->
         subjectOpt = pred.subject match {
         | TPSParam(idx) ->
@@ -1344,7 +1344,7 @@ extension class TypeChecker {
       if (callee.value is Dot(OptionalDot(), _, _)) {
         return void
       };
-      tcenv.callAssertPredicates.maybeGet(e.pos) match {
+      tcenv.state.callAssertPredicates.maybeGet(e.pos) match {
       | Some(Some(pred)) ->
         subjectOpt = pred.subject match {
         | ASParam(idx) ->
