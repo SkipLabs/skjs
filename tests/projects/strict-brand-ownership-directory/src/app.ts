@@ -9,17 +9,19 @@ export function useUserId(s: string): string {
   return same as string;
 }
 
-// Parent directory forgery & bypass attempts (currently pinned as allowed;
-// rejected once "directory" mode is implemented).
+// Parent directory forgery & bypass attempts: rejected in "directory" mode.
 export function forgeInParentDir(s: string): UserId {
+  // @skjs-expect-error Cannot cast to branded type 'UserId' outside its defining directory
   return s as UserId;
 }
 
 type LocalCopy = UserId;
 export function forgeViaLocalAliasInParentDir(s: string): UserId {
+  // @skjs-expect-error Cannot cast to branded type 'LocalCopy' outside its defining directory
   return s as LocalCopy;
 }
 
 export function forgeInlineGenericInParentDir(s: string): UserId {
+  // @skjs-expect-error Cannot cast to branded type 'Brand<string, "UserId">' outside its defining directory
   return s as Brand<string, "UserId">;
 }
