@@ -21,7 +21,7 @@ Error messages are read by both agents and humans — keep them actionable:
 - **Every diagnostic carries an error code**, in priority order:
   1. Matching TypeScript code (`TS2322`, …)
   2. ESLint / typescript-eslint rule name (`no-var`, `@typescript-eslint/strict-boolean-expressions`, …)
-  3. `SKJS####` code (1xxx syntax, 2xxx semantic/type, 5xxx options, 9xxx not yet supported)
+  3. `SKJS####` code (1xxx syntax, 2xxx semantic/type, 5xxx options, 9xxx not yet supported). Whenever adding a new `SKJSCode`, allocate `max + 1` in its range and append it to [docs/error-codes.md](error-codes.md) in the same commit/PR (never backfill gaps) so concurrent PRs claiming the same code trigger a visible merge conflict rather than a silent collision.
 - **Sync on message changes**: Update test annotations (`UPDATE_EXPECT=2 make test-in-docker`, then review diff) and any quoted message in `skjs-rules.md` / `docs/error-format.md` in the same commit.
 
 ## TypeScript Subset & Keeping Docs in Sync

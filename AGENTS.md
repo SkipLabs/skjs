@@ -79,5 +79,6 @@ Read the relevant guide before starting a task:
 | [Testing](docs/testing.md) | Annotations, `UPDATE_EXPECT`, conformance tests, test rules |
 | [Commits and PRs](docs/commits-and-prs.md) | Commit ordering, versioning, AI disclosure, PR guidelines |
 | [Error Formats](docs/error-format.md) | `--error-format` (`default`, `indent`, `json`) schemas |
+| [Error Codes](docs/error-codes.md) | Canonical `SKJSCode(NNNN)` registry & allocation order (update when adding a new code) |
 | [Incremental](docs/incremental.md) | `--init` / `--data` / `--log-affected-files` |
 | [Releasing & CI](docs/releasing.md) | CircleCI change classification, binary cache, release tagging |
