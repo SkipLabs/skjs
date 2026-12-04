@@ -247,7 +247,31 @@ const checkArgs: Array<Cli.Arg> = Array[
     .long("conformance")
     .default(false)
     .about(
-      "Conformance mode: relax SKJS-specific restrictions so TypeScript files check verbatim (`var` declarations, top-level `let`/`var`). `var` hoisting is not modeled (SkipLabs/skjs#841). Turns on the tsconfig 'conformance' option",
+      "Conformance mode (umbrella): enable all conformance relaxations (`--allow-var`, `--allow-toplevel-let-var`, `--allow-toplevel-non-void`, `--allow-definite-assignment-assertion`) unless explicitly disabled in tsconfig.json. Turns on the tsconfig 'conformance' option",
+    ),
+  Cli.Arg::bool("allow-var")
+    .long("allow-var")
+    .default(false)
+    .about(
+      "Allow function-body `var` declarations instead of rejecting them with 'no-var'. Turns on the tsconfig 'allowVar' option",
+    ),
+  Cli.Arg::bool("allow-toplevel-let-var")
+    .long("allow-toplevel-let-var")
+    .default(false)
+    .about(
+      "Allow top-level `let`/`var` bindings. Turns on the tsconfig 'allowToplevelLetVar' option",
+    ),
+  Cli.Arg::bool("allow-toplevel-non-void")
+    .long("allow-toplevel-non-void")
+    .default(false)
+    .about(
+      "Allow non-void top-level expression statements. Turns on the tsconfig 'allowToplevelNonVoid' option",
+    ),
+  Cli.Arg::bool("allow-definite-assignment-assertion")
+    .long("allow-definite-assignment-assertion")
+    .default(false)
+    .about(
+      "Allow definite assignment assertions ('!') on class fields. Turns on the tsconfig 'allowDefiniteAssignmentAssertion' option",
     ),
   Cli.Arg::bool("user-literal-spelling")
     .long("user-literal-spelling")
@@ -465,12 +489,37 @@ fun execCheckWithStatus(args: Cli.ParseResults): Int {
       throw Exit(2)
     }
   };
-  // A CLI `--conformance` flag turns conformance mode on; it can only relax
-  // the tsconfig `conformance` option, never re-tighten it.
-  checkerCompilerOptions = if (args.getBool("conformance")) {
+  // CLI `--conformance` turns the conformance umbrella on; individual
+  // `--allow-*` flags enable their respective sub-option even if `conformance`
+  // is off or tsconfig explicitly set that sub-option to `false`.
+  conformanceOptions = if (args.getBool("conformance")) {
     truthinessOptions with {conformance => true}
   } else {
     truthinessOptions
+  };
+  checkerCompilerOptions = conformanceOptions with {
+    allowVar => if (args.getBool("allow-var")) {
+      Some(true)
+    } else {
+      conformanceOptions.allowVar
+    },
+    allowToplevelLetVar => if (args.getBool("allow-toplevel-let-var")) {
+      Some(true)
+    } else {
+      conformanceOptions.allowToplevelLetVar
+    },
+    allowToplevelNonVoid => if (args.getBool("allow-toplevel-non-void")) {
+      Some(true)
+    } else {
+      conformanceOptions.allowToplevelNonVoid
+    },
+    allowDefiniteAssignmentAssertion => if (
+      args.getBool("allow-definite-assignment-assertion")
+    ) {
+      Some(true)
+    } else {
+      conformanceOptions.allowDefiniteAssignmentAssertion
+    },
   };
   // A CLI `--user-literal-spelling` flag turns the tsconfig
   // `userLiteralSpelling` option on; it can only enable it, never disable it.

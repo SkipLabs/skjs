@@ -169,9 +169,9 @@ extension class TypeChecker {
       subst = Subst::createCheckingOwner(tcenvl);
       tcenv = TCEnv::mcreate(subst, CGNode::toplevel(def.pos.fileName));
       ty = this.expr(tcenv, e, true);
-      // Conformance mode: tsc allows any expression statement at the top
-      // level; SKJS's default requires it to be void.
-      if (!this.conformance) {
+      // `allowToplevelNonVoid` (or umbrella `conformance`): tsc allows any
+      // expression statement at the top level; SKJS's default requires void.
+      if (!this.allowToplevelNonVoid) {
         this.checkIsVoid(tcenv, e.pos, ty)
       };
       tcenv.validateHiddenEscapes()
@@ -676,8 +676,9 @@ extension class TypeChecker {
     for (varDef in varDefs) {
       if (kind is VDKConst()) {
         void
-      } else if (this.conformance) {
-        // Conformance mode: top-level let/var are real bindings, not rejected.
+      } else if (this.allowToplevelLetVar) {
+        // `allowToplevelLetVar` (or umbrella `conformance`): top-level let/var
+        // are real bindings, not rejected.
         void
       } else {
         tcenvl.notSupported(
@@ -701,7 +702,7 @@ extension class TypeChecker {
           SKJSCode(1010),
         )
       };
-      if (kind is VDKConst() || !this.conformance) {
+      if (kind is VDKConst() || !this.allowToplevelLetVar) {
         // Validate the const declaration
         this.validateToplevelConst(
           tcenvl,

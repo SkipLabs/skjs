@@ -436,7 +436,10 @@ extension class TypeChecker {
     for (fieldType in classFields) {
       fieldType match {
       | field @ ClassFieldValue _ ->
-        if (field.definiteAssignment && !this.conformance) {
+        if (
+          field.definiteAssignment &&
+          !this.allowDefiniteAssignmentAssertion
+        ) {
           tcenvl.error(
             Array[
               (

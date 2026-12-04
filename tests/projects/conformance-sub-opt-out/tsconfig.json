@@ -1,0 +1,11 @@
+{
+  "compilerOptions": {
+    "exactOptionalPropertyTypes": true,
+    "strict": true,
+    "target": "ES2020",
+    "conformance": true,
+    "allowVar": false,
+    "allowToplevelNonVoid": false
+  },
+  "include": ["src/**/*.ts"]
+}
