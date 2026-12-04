@@ -5503,29 +5503,28 @@ base class TEnv{
                       ),
                     )
                   };
-                  emittedNamed = mutable Set<String>[];
+                  emittedStrings = mutable Set<String>[];
                   for (litVal in stringLiterals) {
-                    if (emittedNamed.contains(litVal)) continue;
-                    emittedNamed.insert(litVal);
+                    if (!emittedStrings.maybeInsert(litVal)) continue;
                     srcMod = homomorphicMods
                       .map(m -> m.namedModifiers(litVal))
                       .default(HomomorphicMemberModifiers(false, false));
                     valTy = evalValueForKey(
                       TType::single(TPrimString::single(litVal, boundName.pos)),
                     );
-                    field = TField::create{
-                      pos => boundName.pos,
-                      name => litVal,
-                      isOptional => resolveOptional(srcMod.isOptional),
-                      isReadonly => resolveReadonly(srcMod.isReadonly),
-                      type => valTy,
-                      access => FAPublic(),
-                    };
-                    fieldsMap![field.name] = field
+                    key = FieldNameString(litVal);
+                    fieldsMap![key] = static::mergeMappedField(
+                      fieldsMap.maybeGet(key),
+                      boundName.pos,
+                      litVal,
+                      resolveOptional(srcMod.isOptional),
+                      resolveReadonly(srcMod.isReadonly),
+                      valTy,
+                    )
                   };
+                  emittedNumbers = mutable Set<String>[];
                   for (litVal in numberLiterals) {
-                    if (emittedNamed.contains(litVal)) continue;
-                    emittedNamed.insert(litVal);
+                    if (!emittedNumbers.maybeInsert(litVal)) continue;
                     srcMod = homomorphicMods
                       .map(m -> m.namedModifiers(litVal))
                       .default(HomomorphicMemberModifiers(false, false));
@@ -5534,15 +5533,15 @@ base class TEnv{
                         TPrimValue::single(TNum(), litVal, boundName.pos),
                       ),
                     );
-                    field = TField::create{
-                      pos => boundName.pos,
-                      name => litVal,
-                      isOptional => resolveOptional(srcMod.isOptional),
-                      isReadonly => resolveReadonly(srcMod.isReadonly),
-                      type => valTy,
-                      access => FAPublic(),
-                    };
-                    fieldsMap![field.name] = field
+                    key = FieldNameString(litVal);
+                    fieldsMap![key] = static::mergeMappedField(
+                      fieldsMap.maybeGet(key),
+                      boundName.pos,
+                      litVal,
+                      resolveOptional(srcMod.isOptional),
+                      resolveReadonly(srcMod.isReadonly),
+                      valTy,
+                    )
                   };
                   for (uniqueId in symbolLiterals) {
                     srcMod = homomorphicMods
