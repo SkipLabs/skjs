@@ -44,9 +44,13 @@ const chainConstruct2: bigint = BigInt(BigInt("42").toString());
 const chainConstruct3: boolean = BigInt("123").valueOf() > BigInt("100");
 
 // Test type consistency
+// @skjs-expect-warning This comparison is always true because 'typeof' always returns 'bigint' here
 const typeTest1: boolean = typeof BigInt(42) === "bigint";
+// @skjs-expect-warning This comparison is always true because 'typeof' always returns 'bigint' here
 const typeTest2: boolean = typeof BigInt("42") === "bigint";
+// @skjs-expect-warning This comparison is always true because 'typeof' always returns 'bigint' here
 const typeTest3: boolean = typeof BigInt(true) === "bigint";
+// @skjs-expect-warning This comparison is always true because 'typeof' always returns 'bigint' here
 const typeTest4: boolean = typeof BigInt(false) === "bigint";
 
 // Test BigInt in template literals

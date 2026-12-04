@@ -107,6 +107,7 @@ function validChecks(
 
 // `null` has typeof "object" at runtime
 function nullTypeof(x: null): boolean {
+  // @skjs-expect-warning This comparison is always true because 'typeof' always returns 'object' here
   const ok = typeof x === "object";
   // @skjs-expect-warning This comparison is always false because the operand types do not overlap
   const bad = typeof x === "undefined";
@@ -115,6 +116,7 @@ function nullTypeof(x: null): boolean {
 
 // Class instances are non-callable objects: typeof is "object", never "function" or primitive
 function classInstanceTypeof(c: BoxedClass): boolean {
+  // @skjs-expect-warning This comparison is always true because 'typeof' always returns 'object' here
   const okObj = typeof c === "object";
   // @skjs-expect-warning This comparison is always false because the operand types do not overlap
   const badFn = typeof c === "function";
@@ -132,6 +134,7 @@ function arrayAndLiteralTypeof(arr: number[]): boolean {
   const badArrStr = typeof arr === "string";
   // @skjs-expect-warning This comparison is always false because the operand types do not overlap
   const badObjFn = typeof obj === "function";
+  // @skjs-expect-warning This comparison is always true because 'typeof' always returns 'object' here
   const okArr = typeof arr === "object";
   return badArrFn && badArrStr && badObjFn && okArr;
 }
@@ -141,9 +144,11 @@ function callableAndCtorTypeof(
   fn: () => void,
   ctor: typeof BoxedClass,
 ): boolean {
+  // @skjs-expect-warning This comparison is always true because 'typeof' always returns 'function' here
   const okFn = typeof fn === "function";
   // @skjs-expect-warning This comparison is always false because the operand types do not overlap
   const badFnObj = typeof fn === "object";
+  // @skjs-expect-warning This comparison is always true because 'typeof' always returns 'function' here
   const okCtor = typeof ctor === "function";
   // @skjs-expect-warning This comparison is always false because the operand types do not overlap
   const badCtorObj = typeof ctor === "object";

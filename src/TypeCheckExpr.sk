@@ -2977,6 +2977,31 @@ extension class TypeChecker {
             SKJSCode(2040),
           )
         } else if (
+          this.isSameSingletonValue(stypes1, stypes2) &&
+          ((e1, e2) match {
+          | (Expr(_, TypeOf(subExpr)), Expr(_, EString(tag)))
+          | (Expr(_, EString(tag)), Expr(_, TypeOf(subExpr))) ->
+            if (!this.isNarrowedTypeofOperand(tcenv, subst, subExpr)) {
+              alwaysResult = op_ match {
+              | BOStrictEquality() -> "true"
+              | BOStrictInequality() -> "false"
+              };
+              tcenv.warning(
+                Array[
+                  (
+                    pos,
+                    `This comparison is always ${alwaysResult} because 'typeof' always returns '${tag}' here`,
+                  ),
+                ],
+                ESLintCode("@typescript-eslint/no-unnecessary-condition"),
+              )
+            };
+            true
+          | _ -> false
+          })
+        ) {
+          void
+        } else if (
           // Comparing against a literal is exempt. When
           // `exemptConstantRechecks` is enabled, re-checking a narrowed
           // discriminant against a hoisted literal-initialized `const` or enum
@@ -3052,6 +3077,71 @@ extension class TypeChecker {
     ) if (this.directLiteralSType(key) is Some _) ->
       tcenv.scope.maybeGet(baseName) is None() &&
         this.defMap.getAll(tcenv, baseName).any(def -> def is Enum _)
+    | _ -> false
+    }
+  }
+
+  // Whether `subExpr` is a local binding (or direct field on one) whose
+  // declared type spans more than one runtime `typeof` tag — meaning its
+  // current single-tag `typeof` result came from flow narrowing (e.g.
+  // `if (typeof x === "number") {} else if (typeof x === "string") {}`).
+  private fun isNarrowedTypeofOperand(
+    tcenv: mutable TCEnv,
+    subst: mutable Subst,
+    e: Expr,
+  ): Bool {
+    e.value match {
+    | Var(name) ->
+      tcenv.scope.declaredType(name) match {
+      | Some(declTy) ->
+        this.typeofResultSTypes(subst, e.pos, declTy) match {
+        | Some(tags) -> !this.isSameSingletonValue(tags, tags)
+        | None() -> true
+        }
+      | None() -> false
+      }
+    | Dot(NormalDot(), Expr(_, Var(baseName)), Name(_, fieldName)) ->
+      tcenv.scope.declaredType(baseName) match {
+      | Some(declTy) ->
+        declTy.getSTypes(subst, this, Covariant()) match {
+        | Some(declStypes) ->
+          tagStypes: ?STypes = None();
+          for (sty in declStypes) {
+            sty match {
+            | obj @ TObject _ ->
+              for (tFields in obj.getAllFields()) {
+                tFields.maybeGetType(
+                  subst,
+                  this,
+                  fieldName,
+                  e.pos,
+                  false,
+                ) match {
+                | Some(fieldTy) ->
+                  this.typeofResultSTypes(subst, e.pos, fieldTy) match {
+                  | Some(ftags) ->
+                    !tagStypes = Some(
+                      tagStypes match {
+                      | None() -> ftags
+                      | Some(acc) -> STypes::union(acc, ftags)
+                      },
+                    )
+                  | None() -> return true
+                  }
+                | None() -> return true
+                }
+              }
+            | _ -> return true
+            }
+          };
+          tagStypes match {
+          | Some(tags) -> !this.isSameSingletonValue(tags, tags)
+          | None() -> true
+          }
+        | None() -> true
+        }
+      | None() -> false
+      }
     | _ -> false
     }
   }
