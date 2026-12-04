@@ -12,15 +12,25 @@ type Pair = [string, number];
 ///////////////////////////////////////////////////////////////////////////////
 
 function mutateMethods(...args: number[]): void {
+  // @skjs-expect-warning Mutating rest parameter 'args' is discouraged; copy it first (e.g. '[...args]') or mark it 'readonly'
   args.push(1);
+  // @skjs-expect-warning Mutating rest parameter 'args' is discouraged; copy it first (e.g. '[...args]') or mark it 'readonly'
   const _popped = args.pop();
+  // @skjs-expect-warning Mutating rest parameter 'args' is discouraged; copy it first (e.g. '[...args]') or mark it 'readonly'
   const _shifted = args.shift();
+  // @skjs-expect-warning Mutating rest parameter 'args' is discouraged; copy it first (e.g. '[...args]') or mark it 'readonly'
   const _unshifted = args.unshift(0);
+  // @skjs-expect-warning Mutating rest parameter 'args' is discouraged; copy it first (e.g. '[...args]') or mark it 'readonly'
   const _spliced = args.splice(0, 1);
+  // @skjs-expect-warning Mutating rest parameter 'args' is discouraged; copy it first (e.g. '[...args]') or mark it 'readonly'
   const _rev = args.reverse();
+  // @skjs-expect-warning Mutating rest parameter 'args' is discouraged; copy it first (e.g. '[...args]') or mark it 'readonly'
   const _filled = args.fill(0);
+  // @skjs-expect-warning Mutating rest parameter 'args' is discouraged; copy it first (e.g. '[...args]') or mark it 'readonly'
   const _copied = args.copyWithin(0, 1);
+  // @skjs-expect-warning Mutating rest parameter 'args' is discouraged; copy it first (e.g. '[...args]') or mark it 'readonly'
   const _sorted = args.sort();
+  // @skjs-expect-warning Mutating rest parameter 'args' is discouraged; copy it first (e.g. '[...args]') or mark it 'readonly'
   args["push"](2);
 }
 
@@ -29,30 +39,40 @@ function mutateMethods(...args: number[]): void {
 ///////////////////////////////////////////////////////////////////////////////
 
 function mutateIndexAndLength(...args: number[]): void {
+  // @skjs-expect-warning Mutating rest parameter 'args' is discouraged; copy it first (e.g. '[...args]') or mark it 'readonly'
   args[0] = 1;
+  // @skjs-expect-warning Mutating rest parameter 'args' is discouraged; copy it first (e.g. '[...args]') or mark it 'readonly'
   args.length = 0;
+  // @skjs-expect-warning Mutating rest parameter 'args' is discouraged; copy it first (e.g. '[...args]') or mark it 'readonly'
   [args[0]] = [42];
 }
 
 function mutateTupleCompoundAndUpdate(...args: [number, number]): void {
+  // @skjs-expect-warning Mutating rest parameter 'args' is discouraged; copy it first (e.g. '[...args]') or mark it 'readonly'
   args[0] += 1;
+  // @skjs-expect-warning Mutating rest parameter 'args' is discouraged; copy it first (e.g. '[...args]') or mark it 'readonly'
   args[0]++;
+  // @skjs-expect-warning Mutating rest parameter 'args' is discouraged; copy it first (e.g. '[...args]') or mark it 'readonly'
   args[0]--;
 }
 
 function mutateLogicalAssign(...args: (number | undefined)[]): void {
+  // @skjs-expect-warning Mutating rest parameter 'args' is discouraged; copy it first (e.g. '[...args]') or mark it 'readonly'
   args[0] ??= 1;
 }
 
 function mutateTuple(...args: [string, number]): void {
+  // @skjs-expect-warning Mutating rest parameter 'args' is discouraged; copy it first (e.g. '[...args]') or mark it 'readonly'
   args[0] = "y";
 }
 
 function mutateAliases(...nums: Nums): void {
+  // @skjs-expect-warning Mutating rest parameter 'nums' is discouraged; copy it first (e.g. '[...nums]') or mark it 'readonly'
   nums.push(1);
 }
 
 function mutateTupleAlias(...pair: Pair): void {
+  // @skjs-expect-warning Mutating rest parameter 'pair' is discouraged; copy it first (e.g. '[...pair]') or mark it 'readonly'
   pair[0] = "z";
 }
 
@@ -62,6 +82,7 @@ function mutateTupleAlias(...pair: Pair): void {
 
 function testArrowAndClosure(): void {
   const arrow = (...args: number[]): void => {
+    // @skjs-expect-warning Mutating rest parameter 'args' is discouraged; copy it first (e.g. '[...args]') or mark it 'readonly'
     args.push(1);
   };
   arrow(1, 2);
@@ -69,24 +90,29 @@ function testArrowAndClosure(): void {
 
 function captureAndMutate(...args: number[]): () => void {
   return (): void => {
+    // @skjs-expect-warning Mutating rest parameter 'args' is discouraged; copy it first (e.g. '[...args]') or mark it 'readonly'
     args.push(1);
   };
 }
 
 class RestWarnCtor {
   constructor(...args: number[]) {
+    // @skjs-expect-warning Mutating rest parameter 'args' is discouraged; copy it first (e.g. '[...args]') or mark it 'readonly'
     args.push(1);
   }
 }
 
 class RestWarnMethod {
   m(...args: number[]): void {
+    // @skjs-expect-warning Mutating rest parameter 'args' is discouraged; copy it first (e.g. '[...args]') or mark it 'readonly'
     args[0] = 1;
   }
 }
 
 function mutateThroughWrappers(...args: number[]): void {
+  // @skjs-expect-warning Mutating rest parameter 'args' is discouraged; copy it first (e.g. '[...args]') or mark it 'readonly'
   (args as number[]).push(1);
+  // @skjs-expect-warning Mutating rest parameter 'args' is discouraged; copy it first (e.g. '[...args]') or mark it 'readonly'
   (args satisfies number[]).push(2);
 }
 
@@ -94,6 +120,7 @@ function conditionalReassign(cond: boolean, ...args: number[]): void {
   if (cond) {
     args = [...args];
   }
+  // @skjs-expect-warning Mutating rest parameter 'args' is discouraged; copy it first (e.g. '[...args]') or mark it 'readonly'
   args.push(1);
 }
 

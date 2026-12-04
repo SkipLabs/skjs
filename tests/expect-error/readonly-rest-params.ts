@@ -29,6 +29,7 @@ function readElement(...items: string[]): string | undefined {
 }
 
 function allowsMutation(...items: string[]): void {
+  // @skjs-expect-warning Mutating rest parameter 'items' is discouraged; copy it first (e.g. '[...items]') or mark it 'readonly'
   items.push("x");
 }
 
@@ -66,6 +67,7 @@ function testSubtyping(): void {
 ///////////////////////////////////////////////////////////////////////////////
 
 function tupleMutation(...args: [string, number]): void {
+  // @skjs-expect-warning Mutating rest parameter 'args' is discouraged; copy it first (e.g. '[...args]') or mark it 'readonly'
   args[0] = "x";
 }
 
@@ -93,6 +95,7 @@ function genericRestMutation<T extends ReadonlyArray<number>>(
 type Numbers = number[];
 
 function aliasRest(...nums: Numbers): ReadonlyArray<number> {
+  // @skjs-expect-warning Mutating rest parameter 'nums' is discouraged; copy it first (e.g. '[...nums]') or mark it 'readonly'
   nums.push(42);
   return nums;
 }
@@ -213,6 +216,7 @@ function explicitReadonlyTupleAliasMutation(...args: ROPair): void {
 // Arrow function, class method, and constructor with mutable rest params
 function testArrowRestMutate(): void {
   const arrowRestMutate = (...nums: number[]): Array<number> => {
+    // @skjs-expect-warning Mutating rest parameter 'nums' is discouraged; copy it first (e.g. '[...nums]') or mark it 'readonly'
     nums.push(1);
     return nums;
   };
@@ -227,12 +231,14 @@ function testArrowReadonlyRest(): void {
 
 class RestCtorContainer {
   constructor(...nums: number[]) {
+    // @skjs-expect-warning Mutating rest parameter 'nums' is discouraged; copy it first (e.g. '[...nums]') or mark it 'readonly'
     nums.push(1);
   }
 }
 
 class RestMethodContainer {
   mutateRest(...nums: number[]): Array<number> {
+    // @skjs-expect-warning Mutating rest parameter 'nums' is discouraged; copy it first (e.g. '[...nums]') or mark it 'readonly'
     nums.push(1);
     return nums;
   }

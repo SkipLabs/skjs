@@ -74,6 +74,7 @@ value class LocalRef(
   // `unknown \ string`.
   excludedTypes: Array<TType> = Array[],
   immutableReason: ?ImmutableReason = None(),
+  isRestParam: Bool = false,
 ) {
   // Only a binding carrying transient field facts needs contract projection.
   fun stableContentsType(
@@ -544,6 +545,17 @@ mutable class Scope{
     }
   }
 
+  mutable fun markRestParam(name: Name): void {
+    this.maybeGetRef(name.value) match {
+    | Some((_, ref)) -> this.!refs[name.value] = ref with {isRestParam => true}
+    | None() -> void
+    }
+  }
+
+  readonly fun isRestParam(name: Name): Bool {
+    this.maybeGetRef(name.value).map(pair -> pair.i1.isRestParam).default(false)
+  }
+
   // Record a type proven NOT to be inhabited by `name` on the current path.
   // Only records when `name` is in local scope (matches `setLocalFilterMap`).
   mutable fun addExcludedType(name: Name, excluded: TType): void {
@@ -950,6 +962,7 @@ mutable class Scope{
       if (runtimeWrite) false else upRef.provenTruthy,
       if (runtimeWrite) Array[] else upRef.excludedTypes,
       upRef.immutableReason,
+      if (runtimeWrite) false else upRef.isRestParam,
     );
   }
 
@@ -1052,6 +1065,7 @@ mutable class Scope{
           curRef.excludedTypes,
         ),
         curRef.immutableReason,
+        curRef.isRestParam || nameRef.ref.isRestParam,
       )
     }
   }
@@ -1244,6 +1258,7 @@ mutable class Scope{
           curRef.excludedTypes,
         ),
         curRef.immutableReason,
+        curRef.isRestParam || edgeRef.isRestParam,
       )
     };
     // The edge speaks for every binding, not only the ones it mentions: one it
@@ -1260,7 +1275,8 @@ mutable class Scope{
       if (
         (nameRef.ref.isInitialized ||
           nameRef.ref.provenTruthy ||
-          !nameRef.ref.excludedTypes.isEmpty()) &&
+          !nameRef.ref.excludedTypes.isEmpty() ||
+          !nameRef.ref.isRestParam) &&
         !snap.containsKey(ownerPos)
       ) {
         this.up.fromSome().maybeGetRef(nameRef.name) match {
@@ -1269,7 +1285,8 @@ mutable class Scope{
         ) if (
           (nameRef.ref.isInitialized && !upRef.isInitialized) ||
           (nameRef.ref.provenTruthy && !upRef.provenTruthy) ||
-          nameRef.ref.excludedTypes != upRef.excludedTypes
+          nameRef.ref.excludedTypes != upRef.excludedTypes ||
+          (!nameRef.ref.isRestParam && upRef.isRestParam)
         ) ->
           this.!refs[nameRef.name] = LocalRef(
             nameRef.ref.type,
@@ -1286,6 +1303,7 @@ mutable class Scope{
               upRef.excludedTypes,
             ),
             nameRef.ref.immutableReason,
+            nameRef.ref.isRestParam || upRef.isRestParam,
           )
         | _ -> void
         }
@@ -1319,6 +1337,7 @@ mutable class Scope{
           false,
           Array[],
           cur.immutableReason,
+          cur.isRestParam,
         )
       | None() -> void
       }
@@ -1368,6 +1387,7 @@ mutable class Scope{
             nameRef.ref.excludedTypes,
           ),
           cur.immutableReason,
+          cur.isRestParam || nameRef.ref.isRestParam,
         ),
       )
     }
@@ -1425,6 +1445,7 @@ mutable class Scope{
       invalidation: ?NarrowingInvalidation = None();
       provenTruthy = true;
       excludedOpt: ?Array<TType> = None();
+      isRestParam = false;
       for (scope in scopes) {
         scope.escapingRef(name) match {
         | Some(ref) ->
@@ -1452,7 +1473,8 @@ mutable class Scope{
             | Some(acc) ->
               static::intersectExcludedTypes(acc, ref.excludedTypes)
             },
-          )
+          );
+          !isRestParam = isRestParam || ref.isRestParam
         | None() -> !untouched = true
         }
       };
@@ -1472,7 +1494,8 @@ mutable class Scope{
         !excludedTypes = static::intersectExcludedTypes(
           excludedTypes,
           upRef.excludedTypes,
-        )
+        );
+        !isRestParam = isRestParam || upRef.isRestParam
       };
       this.!refs[name] = LocalRef(
         ty,
@@ -1486,6 +1509,7 @@ mutable class Scope{
         provenTruthy,
         excludedTypes,
         upRef.immutableReason,
+        isRestParam,
       )
     }
   }
@@ -1529,6 +1553,7 @@ mutable class Scope{
             nameRef.ref.excludedTypes,
           ),
           upRef.immutableReason,
+          upRef.isRestParam || nameRef.ref.isRestParam,
         )
       | Both(nameRef1, nameRef2) ->
         // Value contracts belong to the binding. Copy provenance may have
@@ -1560,6 +1585,7 @@ mutable class Scope{
             nameRef2.ref.excludedTypes,
           ),
           upRef.immutableReason,
+          nameRef1.ref.isRestParam || nameRef2.ref.isRestParam,
         )
       }
     })
@@ -1594,6 +1620,7 @@ mutable class Scope{
           nameRef.ref.excludedTypes,
         ),
         upRef.immutableReason,
+        upRef.isRestParam || nameRef.ref.isRestParam,
       )
     }
   }

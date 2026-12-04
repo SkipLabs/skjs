@@ -797,7 +797,10 @@ extension class TypeChecker {
           // invocation's initial flow type reflects the default's result.
           tcenv.scope.initializeReservedBinding(name, paramTypes[i]);
           tcenv.!pendingBindings = tcenv.pendingBindings.remove(name.pos);
-          tcenv.scope.set(name, initialType, (_, _) -> void)
+          tcenv.scope.set(name, initialType, (_, _) -> void);
+          if (param.isRest is Some _) {
+            tcenv.scope.markRestParam(name)
+          }
         | PArray _
         | PObject _ ->
           this.bind(
