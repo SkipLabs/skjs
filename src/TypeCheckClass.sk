@@ -433,6 +433,8 @@ extension class TypeChecker {
       }
     };
     hasConstructor = false;
+    ctorCalledPrivates = mutable Map<String, PosRange>[];
+    privateMethods = mutable Map<String, ClassFieldMethod>[];
     for (fieldType in classFields) {
       fieldType match {
       | field @ ClassFieldValue _ ->
@@ -548,12 +550,22 @@ extension class TypeChecker {
             // initialized instance (only fields with initializers declared
             // before this one, mirroring the constructor's partialThisType)
             // so a read of a not-yet-initialized field stays rejected.
+            // Mark `inConstruction` and construction-time method access so
+            // overridable and private methods cannot be called (and `this`
+            // cannot escape) before all fields are initialized.
+            tcenv.!inConstruction = Some(c.name);
             fieldPos = field.pos;
             tcenv.scope.bind(
               tcenv,
               Name(field.pos, "this"),
-              this.new(subst, c.name, targs.targs, ft ~>
-                (ft.value is Some _ && ft.pos < fieldPos)
+              TType::forConstruction(
+                subst,
+                this,
+                this.new(subst, c.name, targs.targs, ft ~>
+                  (ft.value is Some _ && ft.pos < fieldPos)
+                ),
+                c.name,
+                true,
               ),
               true,
               true,
@@ -612,8 +624,26 @@ extension class TypeChecker {
             Some(c.name),
             methods,
             allowMissing,
+            false,
+            Some(ctorCalledPrivates),
           )
         } else {
+          if (
+            !fd.isStatic() &&
+            fd.hasBody &&
+            fd.modifiers.modifiers.any(m -> m is ModPrivate _)
+          ) {
+            methodKeyOpt = fd.name match {
+            | FNNormal(n) -> Some(n.value)
+            | FNEmpty _ -> None()
+            | FNComputed(keyExpr) ->
+              this.resolveComputedKeyFieldKey(tcenvl, keyExpr) match {
+              | FKSymbol(_, uniqueId) -> Some(uniqueId)
+              | FKName(n, _) -> Some(n.value)
+              }
+            };
+            methodKeyOpt.each(k -> privateMethods![k] = fd)
+          };
           cgNode = CGNode::create(Method(fd.name, c.name, fd.isStatic()));
           implKey = if (fd.isStatic()) {
             `static:${fd.name.getName()}`
@@ -636,6 +666,70 @@ extension class TypeChecker {
           tcenvl.collectErrors(() -> {
             this.funDef(subst, thisTypeOpt, fd, cgNode)
           })
+        }
+      }
+    };
+    if (c.kind is CKClass() && !ctorCalledPrivates.isEmpty()) {
+      // Transitively re-check own private methods invoked during construction
+      // under construction-mode `this` so indirect virtual dispatch or `this`
+      // escape (e.g. constructor -> private helper -> this.overridable()) is
+      // rejected even though normal calls to the helper remain valid.
+      visited = mutable Set<String>[];
+      queue = mutable Vector<(String, PosRange)>[];
+      for (k => p in ctorCalledPrivates) {
+        queue.push((k, p))
+      };
+      ctorMethodThisType = TType::forConstruction(
+        subst,
+        this,
+        thisType,
+        c.name,
+        false,
+      );
+      qIdx = 0;
+      while (qIdx < queue.size()) {
+        (mName, callPos) = queue[qIdx];
+        !qIdx = qIdx + 1;
+        if (!visited.maybeInsert(mName)) continue;
+        privateMethods.maybeGet(mName) match {
+        | None() -> void
+        | Some(privFd) ->
+          nextCalledPrivates = mutable Map<String, PosRange>[];
+          trialResults = TCResultsAcc::mcreate{errorHandling => EHKeepGoing()};
+          trialEnvl = mutable TCEnvLight{
+            context => tcenvl.context,
+            results => trialResults,
+          };
+          trialSubst = Subst::createCheckingOwner(trialEnvl);
+          cgNode = CGNode::create(Method(privFd.name, c.name, false));
+          exnOpt = catchError(() ->
+            this.funDef(
+              trialSubst,
+              Some((c.kind, ctorMethodThisType)),
+              privFd,
+              cgNode,
+              false,
+              Some(c.name),
+              Some(nextCalledPrivates),
+            )
+          );
+          exnOpt.each(e -> trialResults.errors.push(e));
+          for (err in trialResults.errors) {
+            err match {
+            | NamingError(messages, code @ SKJSCode(2089))
+            | NamingError(messages, code @ SKJSCode(2090)) ->
+              withNote = messages.concat(
+                Array[(callPos, "Called during construction here")],
+              );
+              tcenvl.error(withNote, code)
+            | _ -> void
+            }
+          };
+          for (nextName => nextPos in nextCalledPrivates) {
+            if (!visited.contains(nextName)) {
+              queue.push((nextName, nextPos))
+            }
+          }
         }
       }
     };
@@ -1110,6 +1204,7 @@ extension class TypeChecker {
     methods: SortedSet<String>,
     allowMissingBody: Bool = false,
     inOverloadTrial: Bool = false,
+    ctorCalledPrivates: ?mutable Map<String, PosRange> = None(),
   ): void {
     cstrSig = this.getFunSig(subst.context, fd);
     if (cstrSig.retType.i1 is Some _) {
@@ -1152,11 +1247,25 @@ extension class TypeChecker {
       | None() -> AnonymousFunDef(fd)
       },
     );
+    ctorPartialThis = className match {
+    | Some(cname) ->
+      TType::forConstruction(subst, this, partialThisType, cname, false)
+    | None() -> partialThisType
+    };
+    fullType = static::filterMethods(
+      TType::withoutClassIdentity(subst, this, thisType),
+      subst,
+      this,
+      methods,
+    );
     (!this, tcenv, typedParams) = this.funDefSetup(
       subst,
-      Some(partialThisType),
+      Some(ctorPartialThis),
       fd,
       cgNode,
+      className,
+      if (inOverloadTrial) None() else ctorCalledPrivates,
+      if (className is Some _) Some((fullType, methods)) else None(),
     );
     tcenv.!inOverloadTrial = inOverloadTrial;
     // `this` is bound in funDefSetup as `Name(fdPos, "this")`, so its
@@ -1184,12 +1293,11 @@ extension class TypeChecker {
       (blockScope, _) = this.block(tcenv, body);
       blockThisType = blockScope.get(Name(fdPos, "this"));
       objType = static::filterMethods(
-        blockThisType,
+        TType::finishConstruction(tcenv.subst, this, blockThisType),
         tcenv.subst,
         this,
         methods,
       );
-      fullType = static::filterMethods(thisType, tcenv.subst, this, methods);
       this.checkSubType(
         tcenv,
         fdPos,

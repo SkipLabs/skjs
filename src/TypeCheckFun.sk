@@ -6,6 +6,9 @@ extension class TypeChecker {
     thisTypeOpt: ?TType,
     fd: FunDef<FunDefName>,
     callingContext: CGNode,
+    inConstruction: ?Name = None(),
+    ctorPrivateCalls: ?mutable Map<String, PosRange> = None(),
+    ctorRequiredThis: ?(TType, SortedSet<String>) = None(),
   ): (this, mutable TCEnv, Array<(Pattern, TType)>) {
     sig = this.getFunSig(subst.context, fd);
     static::checkTypeParams(subst, sig.tparams, OptionalTypeParamsForbidden());
@@ -13,6 +16,9 @@ extension class TypeChecker {
     // a param scope: in JS the parameter list and the body's top-level block
     // share one lexical scope (SkipLabs/skjs#1090).
     tcenv = TCEnv::mcreate(subst, callingContext, true);
+    tcenv.!inConstruction = inConstruction;
+    tcenv.!ctorPrivateCalls = ctorPrivateCalls;
+    tcenv.!ctorRequiredThis = ctorRequiredThis;
     writes = mutable CaptureWrites{};
     writes.params(sig.params);
     this.getFunBody(subst.context, fd) match {
@@ -23,12 +29,21 @@ extension class TypeChecker {
     fdPos = fd.name.getPos();
     !this = this.addTParams(subst, sig.tparams);
     // An explicit `this: T` as the first parameter overrides the enclosing
-    // class's implicit this type for the body.
+    // class's implicit this type for the body. During construction-mode
+    // re-checking of a private helper, preserve construction method flags on
+    // any explicit `this` annotation as well.
     explicitThisOpt = if (
       sig.params.size() > 0 &&
       sig.params[0].isThisParam()
     ) {
-      sig.params[0].type.map(ty -> this.normalize(tcenv.subst, ty))
+      sig.params[0].type.map(ty -> {
+        normTy = this.normalize(tcenv.subst, ty);
+        inConstruction match {
+        | Some(owner) ->
+          TType::forConstruction(tcenv.subst, this, normTy, owner, false)
+        | None() -> normTy
+        }
+      })
     } else {
       None()
     };
@@ -826,6 +841,8 @@ extension class TypeChecker {
     fd: FunDefWithModifiers<FunDefName>,
     cgNode: CGNode,
     inOverloadTrial: Bool = false,
+    inConstruction: ?Name = None(),
+    ctorPrivateCalls: ?mutable Map<String, PosRange> = None(),
   ): void {
     for (modifier in fd.modifiers.modifiers) {
       modifier match {
@@ -853,6 +870,8 @@ extension class TypeChecker {
       thisTypeOpt.map(x -> x.i1),
       fd,
       cgNode,
+      inConstruction,
+      ctorPrivateCalls,
     );
     tcenv.!inOverloadTrial = inOverloadTrial;
     funSig = this.getFunSig(subst.context, fd);

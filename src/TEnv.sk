@@ -4370,7 +4370,7 @@ base class TEnv{
   }
 
   // Resolve a computed key expression to a FieldKey.
-  private fun resolveComputedKeyFieldKey(
+  protected fun resolveComputedKeyFieldKey(
     tcenvb: mutable TCEnvBase,
     keyExpr: Expr,
   ): FieldKey {

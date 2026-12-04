@@ -835,7 +835,7 @@ export class Derived extends Base {
 }
 ```
 
-**Test:** no pin · **SKJS:** also accepts — SKJS shares this hole
+**Test:** [tests/expect-error/constructor-virtual-dispatch.ts](../tests/expect-error/constructor-virtual-dispatch.ts) · **SKJS:** rejects — `error: Cannot access overridable method 'init' on 'this' during construction of class 'Base'; a subclass override may run before its fields are initialized` (SKJS2089); SKJS forbids accessing overridable methods on `this` during construction (constructors, field initializers, and transitively through own `private` helpers), forbids calling any method in field initializers or before all own/inherited fields are initialized, and forbids standalone `this` escape during construction (SKJS2090) ([skjs-rules.md](../skjs-rules.md) rule 41)
 
 ### `new this()` in a static method ignores subclass constructor signatures
 
