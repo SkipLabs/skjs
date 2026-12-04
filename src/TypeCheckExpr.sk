@@ -4749,9 +4749,18 @@ extension class TypeChecker {
             Expr(_, Var(keyName)),
           ) if (
             keyName.value == ctx.keyVar &&
-            ForInContext::exprToKey(objExpr) == Some(ctx.iterableKey)
+            tcenv.scope.bindingPos(keyName) == ctx.keyBindingPos
           ) ->
-            Some(ctx)
+            ForInContext::exprToKeyWithRoot(objExpr) match {
+            | Some(
+              (rootName, key),
+            ) if (
+              key == ctx.iterableKey &&
+              tcenv.scope.bindingPos(rootName) == ctx.iterableRootPos
+            ) ->
+              Some(ctx)
+            | _ -> None()
+            }
           | _ -> None()
           }
         });
@@ -4974,9 +4983,23 @@ extension class TypeChecker {
           );
           if (isValid) {
             forInMatch match {
-            | Some(ctx @ ForInContext{impureCall => Some(callPos)}) ->
-              // Unsafe: v[k]! after side effects in for-in loop
-              tcenv.error(
+            | Some(
+              ctx @ ForInContext{impureCall => Some(callPos), iterableRebound},
+            ) ->
+              // Unsafe: v[k]! after side effects or when iterable may be
+              // rebound across iterations
+              notes = if (iterableRebound) {
+                Array[
+                  (
+                    pos,
+                    "The non-null assertion operator '!' is not allowed here",
+                  ),
+                  (
+                    callPos,
+                    "This could replace the iterated object between iterations",
+                  ),
+                ]
+              } else {
                 Array[
                   (
                     pos,
@@ -4989,7 +5012,10 @@ extension class TypeChecker {
                       .collect(Array)
                       .join(".")}[${ctx.keyVar}]!`,
                   ),
-                ],
+                ]
+              };
+              tcenv.error(
+                notes,
                 ESLintCode("@typescript-eslint/no-non-null-assertion"),
               )
             | _ ->
@@ -5099,6 +5125,10 @@ extension class TypeChecker {
       )
     | Await(ae) ->
       aeType = this.expr(tcenv, ae, mostPrecise);
+      // `await` suspends execution and allows concurrent mutations of any
+      // enclosing for-in iterable; mark after evaluating `ae` so `await v[k]!`
+      // still evaluates `v[k]!` before suspending.
+      tcenv.markForInImpure(pos);
       // Mixed thenable/non-thenable results retain projected object shapes.
       // Establish literal representations before those shapes lose their identity.
       ArrayLitTyping::establishLiteralForms(
@@ -5767,10 +5797,15 @@ extension class TypeChecker {
     // A jump target cannot cross a function boundary, so the lambda body
     // starts with no catchers: a break/continue inside it must find its own
     // loop or switch, never an enclosing function's (see `recordBreak`).
+    // Likewise, a closure may execute later after an enclosing for-in loop's
+    // collection has been mutated, and calls inside an uncalled closure body
+    // must not taint an enclosing for-in loop.
     savedJumpCatchers = tcenv.jumpCatchers;
     savedPendingFinallyEffectDepth = tcenv.pendingFinallyEffectDepth;
+    savedForInContext = tcenv.forInContext;
     tcenv.!jumpCatchers = mutable Vector[];
     tcenv.!pendingFinallyEffectDepth = 0;
+    tcenv.!forInContext = None();
     tcenv.!scope = tcenv.mcreateSubScope{
       isLoop => false,
       isFunction => true,
@@ -5782,85 +5817,92 @@ extension class TypeChecker {
     writes.params(params);
     writes.body(body);
     tcenv.scope.setCaptureWrites(writes.result(), writes.capturedNames());
-    paramTypes = this.processParams(
-      tcenv,
-      params,
-      tparams,
-      false,
-      expectedParamTypes,
-    );
+    (paramTypes, retType) = try {
+      pTypes = this.processParams(
+        tcenv,
+        params,
+        tparams,
+        false,
+        expectedParamTypes,
+      );
 
-    retType = retTypeAstOpt match {
-    | None() ->
-      body match {
-      | CBExpr(e) ->
-        inferredType = this.returnExprType(tcenv, e);
-        isAsync match {
-        | None() -> inferredType
-        | Some(asyncPos) ->
-          // An async body settles to its awaited type: `async () => p`
-          // has type () => Promise<number> for p: Promise<number>.
-          payload = inferredType.maybeAwaited(
-            tcenv.subst,
-            this,
-            asyncPos,
-          ) match {
-          | Some(awaited) -> awaited
-          | None() ->
-            this.errorSelfReferentialThenable(tcenv, pos);
-            inferredType
-          };
-          TType::promise(asyncPos, payload)
-        }
-      | CBBlock(bl) ->
-        if (isAsync is Some _) !this.isAsync = true;
-        tvar = isAsync match {
-        | None() -> this.newTVar(tcenv, pos, FromLambdaReturn(pos))
-        | Some(asyncPos) ->
-          TType::promise(
-            asyncPos,
-            this.newTVar(tcenv, pos, FromLambdaReturn(pos)),
-          )
-        };
-        !this.retType = Some(tvar);
-        _ = this.block(tcenv, bl);
-        tvar
-      }
-    | Some(annotatedTypeAst) ->
-      annotatedType = this.normalize(tcenv, annotatedTypeAst);
-      tcenv.collectErrors(() ->
+      rType = retTypeAstOpt match {
+      | None() ->
         body match {
         | CBExpr(e) ->
           inferredType = this.returnExprType(tcenv, e);
-          this.checkSubType(
-            tcenv,
-            e.pos,
-            "Type of the callback's returned value is not assignable to the expected return type",
-            isAsync match {
-            | None() -> inferredType
-            | Some(asyncPos) ->
-              payload = inferredType.maybeAwaited(
-                tcenv.subst,
-                this,
-                asyncPos,
-              ) match {
-              | Some(awaited) -> awaited
-              | None() ->
-                this.errorSelfReferentialThenable(tcenv, pos);
-                inferredType
-              };
-              TType::promise(asyncPos, payload)
-            },
-            annotatedType,
-            TSCode(2322),
-          )
+          isAsync match {
+          | None() -> inferredType
+          | Some(asyncPos) ->
+            // An async body settles to its awaited type: `async () => p`
+            // has type () => Promise<number> for p: Promise<number>.
+            payload = inferredType.maybeAwaited(
+              tcenv.subst,
+              this,
+              asyncPos,
+            ) match {
+            | Some(awaited) -> awaited
+            | None() ->
+              this.errorSelfReferentialThenable(tcenv, pos);
+              inferredType
+            };
+            TType::promise(asyncPos, payload)
+          }
         | CBBlock(bl) ->
           if (isAsync is Some _) !this.isAsync = true;
-          !this.retType = Some(annotatedType);
-          _ = this.block(tcenv, bl)
+          tvar = isAsync match {
+          | None() -> this.newTVar(tcenv, pos, FromLambdaReturn(pos))
+          | Some(asyncPos) ->
+            TType::promise(
+              asyncPos,
+              this.newTVar(tcenv, pos, FromLambdaReturn(pos)),
+            )
+          };
+          !this.retType = Some(tvar);
+          _ = this.block(tcenv, bl);
+          tvar
         }
-      );
-      annotatedType
+      | Some(annotatedTypeAst) ->
+        annotatedType = this.normalize(tcenv, annotatedTypeAst);
+        tcenv.collectErrors(() ->
+          body match {
+          | CBExpr(e) ->
+            inferredType = this.returnExprType(tcenv, e);
+            this.checkSubType(
+              tcenv,
+              e.pos,
+              "Type of the callback's returned value is not assignable to the expected return type",
+              isAsync match {
+              | None() -> inferredType
+              | Some(asyncPos) ->
+                payload = inferredType.maybeAwaited(
+                  tcenv.subst,
+                  this,
+                  asyncPos,
+                ) match {
+                | Some(awaited) -> awaited
+                | None() ->
+                  this.errorSelfReferentialThenable(tcenv, pos);
+                  inferredType
+                };
+                TType::promise(asyncPos, payload)
+              },
+              annotatedType,
+              TSCode(2322),
+            )
+          | CBBlock(bl) ->
+            if (isAsync is Some _) !this.isAsync = true;
+            !this.retType = Some(annotatedType);
+            _ = this.block(tcenv, bl)
+          }
+        );
+        annotatedType
+      };
+      (pTypes, rType)
+    } catch {
+    | exn ->
+      tcenv.!forInContext = savedForInContext;
+      throw exn
     };
 
     if (tcenv.subst.skolemCheckpoint() > firstLocalSkolem) {
@@ -5871,6 +5913,7 @@ extension class TypeChecker {
     tcenv.!callingContext = savedCallingContext;
     tcenv.!jumpCatchers = savedJumpCatchers;
     tcenv.!pendingFinallyEffectDepth = savedPendingFinallyEffectDepth;
+    tcenv.!forInContext = savedForInContext;
 
     // Build a CFG for the lambda body, keyed by its AnonymousLambda node, just
     // like funDef does for named functions and methods. An expression body

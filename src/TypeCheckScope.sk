@@ -260,6 +260,15 @@ mutable class Scope{
     }
   }
 
+  // Whether `name` is a mutable local binding that may be written inside its
+  // enclosing function (and could therefore be rebound by a call). Returns
+  // `None()` when `name` is not a local binding in this scope chain.
+  readonly fun isLocalMutableAndWritten(name: Name): ?Bool {
+    this.maybeGetRef(name.value).map(pair ->
+      pair.i1.isMutable && !this.captureNeverWritten(name.value)
+    )
+  }
+
   readonly private fun functionCaptures(): ?SortedSet<String> {
     if (this.hasCaptureSummary) {
       this.capturedNames

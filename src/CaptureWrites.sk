@@ -7,6 +7,8 @@ module SKJS;
 // Unknown targets/bodies disable the optimization rather than assume no writes.
 mutable class CaptureWrites{
   mutable names: SortedSet<String> = SortedSet[],
+  namePos: mutable Map<String, PosRange> = mutable Map[],
+  mutable firstNameWritePos: ?PosRange = None(),
   mutable unknown: Bool = false,
   mutable unknownPos: ?PosRange = None(),
   mutable captures: SortedSet<String> = SortedSet[],
@@ -39,9 +41,28 @@ mutable class CaptureWrites{
     if (this.unknownCaptures) None() else Some(this.captures)
   }
 
+  readonly fun firstEffectPos(): ?PosRange {
+    this.callEffectPos match {
+    | Some _ -> this.callEffectPos
+    | None() ->
+      this.unknownPos match {
+      | Some _ -> this.unknownPos
+      | None() -> this.firstNameWritePos
+      }
+    }
+  }
+
   mutable fun target(e: Expr, writePos: ?PosRange = None()): void {
     e.value match {
-    | Var(n) -> this.!names = this.names.set(n.value)
+    | Var(n) ->
+      pos = writePos.default(e.pos);
+      this.!names = this.names.set(n.value);
+      if (!this.namePos.containsKey(n.value)) {
+        this.namePos.set(n.value, pos)
+      };
+      if (this.firstNameWritePos.isNone()) {
+        this.!firstNameWritePos = Some(pos)
+      }
     | EArray(elements) ->
       pos = writePos.default(e.pos);
       this.markCallEffect(pos);
