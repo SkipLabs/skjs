@@ -68,15 +68,90 @@ interface Unann {
 declare const Unann = 3;
 
 declare class UsesTypeofUnann {
-  // FIXME: tsc accepts (Unann has a value binding); SKJS does not resolve an
-  // unannotated const in this typeof position
-  // @skjs-expect-error Cannot find name 'Unann'
   f: typeof Unann;
 }
 
 function readsUnannField(c: UsesTypeofUnann): number {
   return c.f;
 }
+
+function readsUnannFieldExact(c: UsesTypeofUnann): 3 {
+  return c.f;
+}
+
+function readsUnannFieldWrong(c: UsesTypeofUnann): 4 {
+  // @ts-expect-error Type of returned value is not assignable to the function's return type
+  return c.f;
+}
+
+type UnannAlias = typeof Unann;
+
+function paramTypeofUnann(x: typeof Unann): 3 {
+  return x;
+}
+
+function bothNamespacesUnann(i: Unann, v: typeof Unann): number {
+  return i.a + v;
+}
+
+// Merged type alias + unannotated const
+type MergedTypeUnann = { a: number };
+const MergedTypeUnann = "ok";
+
+type MergedTypeUnannAlias = typeof MergedTypeUnann;
+
+class UsesMergedTypeUnann {
+  t: MergedTypeUnann = { a: 1 };
+  v: typeof MergedTypeUnann = "ok";
+}
+
+function paramMergedTypeUnann(x: typeof MergedTypeUnann): "ok" {
+  return x;
+}
+
+// Standalone unannotated const with computed expression
+const UnannSum = 1 + 2;
+
+type UnannSumAlias = typeof UnannSum;
+
+function paramUnannSum(x: typeof UnannSum): number {
+  return x;
+}
+
+function paramUnannSumWrong(x: typeof UnannSum): string {
+  // @ts-expect-error Type of returned value is not assignable to the function's return type
+  return x;
+}
+
+// Unannotated const referencing another unannotated const
+const UnannCopy = Unann;
+
+type UnannCopyAlias = typeof UnannCopy;
+
+function paramUnannCopyWrong(x: typeof UnannCopy): 4 {
+  // @ts-expect-error Type of returned value is not assignable to the function's return type
+  return x;
+}
+
+// Circular unannotated consts must be rejected without looping
+// @ts-expect-error 'CircSelf' is referenced directly or indirectly in its own initializer
+const CircSelf = CircSelf;
+type CircSelfType = typeof CircSelf;
+
+// @ts-expect-error 'CircB' is referenced directly or indirectly in its own initializer
+const CircA = CircB;
+// @ts-expect-error 'CircA' is referenced directly or indirectly in its own initializer
+const CircB = CircA;
+type CircAType = typeof CircA;
+
+// @ts-expect-error 'CircCast' is referenced directly or indirectly in its own initializer
+// @skjs-expect-error This 'as' cast is unsound: the source type is not assignable to the target type
+const CircCast = 3 as typeof CircCast;
+type CircCastType = typeof CircCast;
+
+// Unmerged interface in type alias typeof must still be rejected (TS2693)
+// @ts-expect-error 'Local' only refers to a type, but is being used as a value here
+type TypeofLocalAlias = typeof Local;
 
 // @ts-expect-error Cannot extend an interface 'Local'. Did you mean 'implements'?
 class Sub extends Local {

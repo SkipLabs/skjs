@@ -3737,7 +3737,7 @@ base class TEnv{
             // v's type is `typeof v`, directly or through other values — it
             // refers to itself, so it denotes nothing. Report it and stop,
             // rather than resolve it forever.
-            tcenvb.error(
+            tcenvb.typeofCycleError(
               Array[
                 (
                   varName.pos,
@@ -3769,6 +3769,23 @@ base class TEnv{
           )
         | TypeDef _ -> !sawTypeAlias = true
         | en @ Enum _ -> return this.enumStatic(tcenvb, en)
+        | FDVar(kind, declName, None(), Some(init)) ->
+          if (this.typeofValues.contains(varName.value)) {
+            tcenvb.typeofCycleError(
+              Array[
+                (
+                  varName.pos,
+                  `'${
+                    varName.value
+                  }' is referenced directly or indirectly in its own initializer`,
+                ),
+              ],
+              TSCode(7022),
+            );
+            return TType::bottom(varName.pos)
+          };
+          !this.typeofValues = this.typeofValues.set(varName.value);
+          return this.unannotatedVarType(tcenvb, kind, varName, declName, init)
         | FDVar _ -> !sawValueDef = true
         // EnumMemberDef is only synthesized in type position, never returned
         // by a value-position (typeOnly=false) lookup.
@@ -3816,6 +3833,84 @@ base class TEnv{
         ],
         SKJSCode(2052),
       )
+    }
+  }
+
+  // Resolve the type of an unannotated top-level binding (`const x = init`,
+  // or conformance-mode `let`/`var x = init`) for `typeof x` in a type
+  // position or value-position lookup of non-literal initializers. Direct
+  // literals fold without creating a scratch checker env; general expressions
+  // are evaluated in an isolated scratch TCEnv (carrying `this.typeofValues`
+  // so circular references are caught and reported).
+  protected fun unannotatedVarType(
+    tcenvb: mutable TCEnvBase,
+    kind: VarDefKind,
+    varName: Name,
+    declName: Name,
+    init: Expr,
+  ): TType {
+    isConst = kind is VDKConst _;
+    if (isConst) {
+      this.pureConstInitType(init) match {
+      | Some(ty) -> return ty
+      | None() -> void
+      }
+    };
+    this match {
+    | tc @ TypeChecker _ ->
+      results = TCResultsAcc::mcreate{errorHandling => EHKeepGoing()};
+      tcenvl = mutable TCEnvLight{context => tcenvb.context, results};
+      subst = Subst::createCheckingOwner(tcenvl);
+      scratch = TCEnv::mcreate(subst, CGNode::toplevel(declName.pos.fileName));
+      cell = SubstReadCell<TType>::mcreate();
+      _ = catchError(() -> {
+        ty = tc.expr(scratch, init, isConst);
+        !cell.value = Some(ty.expandTVarsForPp(subst, tc))
+      });
+      // Propagate any typeof/initializer cycles detected while typing `init`
+      // back to the caller so `typeof Circ` is not silently accepted.
+      if (!results.typeofCycles.isEmpty()) {
+        for (cycle in results.typeofCycles) {
+          tcenvb.typeofCycleError(cycle.messages, cycle.code)
+        };
+        TType::bottom(varName.pos)
+      } else {
+        cell.value match {
+        | Some(ty) if (!typeContainsTVar(ty)) -> ty
+        | _ -> TType::top(varName.pos)
+        }
+      }
+    }
+  }
+
+  // Pure (diagnostic-free) constant-literal folding for unannotated `const`
+  // initializers in type positions. Covers primitive literals, `null`,
+  // `undefined`, `as const` wrappers around them, and `!` / unary `+`/`-` on
+  // literals. Returns None for anything requiring full expression typing.
+  private fun pureConstInitType(e: Expr): ?TType {
+    pos = e.pos;
+    e.value match {
+    | AsConst(sub) -> this.pureConstInitType(sub)
+    | Var(Name(_, "null")) -> Some(TType::single(TPrimUnit(TNull(), pos)))
+    | Var(Name(_, "undefined")) ->
+      Some(TType::single(TPrimUnit(TUndefined(), pos)))
+    | Unop(UOExclamationMark(), subE) ->
+      this.pureConstInitType(subE).flatMap(ty ->
+        ty.getSingleConstant() match {
+        | Some(TPrimValue(TBool(), Some(lits), _)) ->
+          lits.singleElt().flatMap(lit ->
+            lit.val match {
+            | "true" ->
+              Some(TType::single(TPrimValue::single(TBool(), "false", pos)))
+            | "false" ->
+              Some(TType::single(TPrimValue::single(TBool(), "true", pos)))
+            | _ -> None()
+            }
+          )
+        | _ -> None()
+        }
+      )
+    | _ -> this.directLiteralSType(e).map(TType::single)
     }
   }
 
