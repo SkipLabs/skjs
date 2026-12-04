@@ -103,7 +103,7 @@ extension class TypeChecker {
     trailingMessages: Array<(PosRange, String)> = Array[],
   ): void {
     TType::isSub(tcenv.subst, this, ty1, ty2) match {
-    | STOk() -> void
+    | STOk() -> this.checkMisusedPromiseReturn(tcenv, pos, ty1, ty2)
     | err @ STErrorOnTType _ ->
       tcenv.subtypingError(
         tcenv.subst,
@@ -420,6 +420,531 @@ extension class TypeChecker {
       this.checkAssignmentReceiver(tcenvb, receiver)
     | _ -> void
     }
+  }
+}
+
+extension base class TEnv {
+  // Warn when a Promise/thenable-returning function flows into a pure `void`
+  // return position (`@typescript-eslint/no-misused-promises`, issue #1229).
+  // Runs only after a committed subtype proof succeeds and never mutates
+  // solver state. Emits at most one warning per checked site.
+  fun checkMisusedPromiseReturn(
+    tcenv: mutable TCEnv,
+    pos: PosRange,
+    source: TType,
+    target: TType,
+  ): void {
+    if (source == target) return void;
+    if (this.isTriviallyNonFunctionContainer(target)) return void;
+    visited = mutable Set<(TType, TType)>[];
+    _ = this.checkMisusedPromiseReturnRec(
+      tcenv,
+      pos,
+      source,
+      target,
+      visited,
+      0,
+    )
+  }
+
+  private fun isTriviallyNonFunctionContainer(ty: TType): Bool {
+    if (!ty.insts.isEmpty()) return false;
+    for (clause in ty.clauses) {
+      clause.stypes match {
+      | None() -> return false
+      | Some(stypes) -> if (stypes.any(st -> st is TObject _)) return false
+      }
+    };
+    true
+  }
+
+  private fun expandForMisusedPromiseCheck(
+    subst: mutable Subst,
+    ty: TType,
+    followOpenTVars: Bool,
+  ): TType {
+    ty.expandWith((inst, useSitePos) ->
+      inst match {
+      | TSInst(name, targs) -> Some(this.expandNamed(subst, name, targs))
+      | tInter @ TInter _ -> Some(tInter.expand(subst, this))
+      | TClosed(closedPos, inner) ->
+        Some(this.closeObjectType(subst, useSitePos.default(closedPos), inner))
+      | tv @ TVar _ ->
+        if (followOpenTVars || subst.isClosed(tv)) {
+          subst.peekRaw(tv)
+        } else {
+          None()
+        }
+      | arrLit @ TArrayLit _ ->
+        // Preserve the literal's original element types on the source side:
+        // once `TType::isSub` commits `arrLit.selector` to the target tuple or
+        // array type, `ArrayLitTyping::expand` would return the target type
+        // and hide Promise-returning elements.
+        Some(
+          if (followOpenTVars) {
+            TType::tuple(arrLit.selector.pos(), arrLit.tupleElts, false)
+          } else {
+            ArrayLitTyping::expand(subst, this, arrLit)
+          },
+        )
+      }
+    )
+  }
+
+  private fun isSubReadOnly(
+    subst: mutable Subst,
+    left: TType,
+    right: TType,
+  ): Bool {
+    saved = subst.save();
+    res = try {
+      TType::isSub(subst, this, left, right) is STOk()
+    } catch {
+    | exn ->
+      subst.restore(saved);
+      throw exn
+    };
+    subst.restore(saved);
+    res
+  }
+
+  private fun fieldsIsThenable(
+    subst: mutable Subst,
+    fields: TFields,
+    pos: PosRange,
+  ): Bool {
+    if (fields.maybeFieldOrIndex("then").isNone()) return false;
+    saved = subst.save();
+    res = try {
+      fields.getAwaitedType(subst, this, pos).isSome()
+    } catch {
+    | exn ->
+      subst.restore(saved);
+      throw exn
+    };
+    subst.restore(saved);
+    res
+  }
+
+  private fun retTypeContainsThenable(
+    subst: mutable Subst,
+    ty: TType,
+    pos: PosRange,
+  ): Bool {
+    expanded = this.expandForMisusedPromiseCheck(subst, ty, true);
+    if (expanded.isTop()) return false;
+    for (clause in expanded.clauses) {
+      clause.stypes match {
+      | None() -> void
+      | Some(stypes) ->
+        for (st in stypes) {
+          st match {
+          | obj @ TObject _ ->
+            for (fields in obj.getBranches()) {
+              if (this.fieldsIsThenable(subst, fields, pos)) {
+                return true
+              }
+            }
+          | _ -> void
+          }
+        }
+      }
+    };
+    false
+  }
+
+  private fun singleFunTType(f: TFun, pos: PosRange): TType {
+    TType::single(
+      TObject::createSingleBranch(
+        TFields::create{call => CPresent(TFuns::singleFun(f, pos))},
+        None(),
+        pos,
+      ),
+    )
+  }
+
+  private fun collectObjectBranches(ty: TType): Vector<TFields> {
+    branches = mutable Vector<TFields>[];
+    for (clause in ty.clauses) {
+      clause.stypes match {
+      | None() -> void
+      | Some(stypes) ->
+        for (st in stypes) {
+          st match {
+          | obj @ TObject _ -> branches.extend(obj.getBranches())
+          | _ -> void
+          }
+        }
+      }
+    };
+    branches.chill()
+  }
+
+  private fun checkMisusedPromiseReturnRec(
+    tcenv: mutable TCEnv,
+    pos: PosRange,
+    source: TType,
+    target: TType,
+    visited: mutable Set<(TType, TType)>,
+    depth: Int,
+  ): Bool {
+    if (depth > 8 || source == target) return false;
+    if (this.isTriviallyNonFunctionContainer(target)) return false;
+
+    // Fast path for Array / ReadonlyArray containers so we inspect elements
+    // directly without expanding the full Array prototype on every assignment.
+    if (target.clauses.isEmpty()) {
+      target.insts.getUnique() match {
+      | Some(
+        TSInst(Name(_, tgtName), TArgs(tgtArgs)),
+      ) if (
+        (tgtName == "Array" || tgtName == "ReadonlyArray") &&
+        tgtArgs.size() == 1
+      ) ->
+        tgtElt = tgtArgs[0];
+        if (source.clauses.isEmpty()) {
+          source.insts.getUnique() match {
+          | Some(
+            TSInst(Name(_, srcName), TArgs(srcArgs)),
+          ) if (
+            (srcName == "Array" || srcName == "ReadonlyArray") &&
+            srcArgs.size() == 1
+          ) ->
+            return this.checkMisusedPromiseReturnRec(
+              tcenv,
+              pos,
+              srcArgs[0],
+              tgtElt,
+              visited,
+              depth + 1,
+            )
+          | Some(arrLit @ TArrayLit _) ->
+            for (elt in arrLit.tupleElts) {
+              if (
+                this.checkMisusedPromiseReturnRec(
+                  tcenv,
+                  pos,
+                  elt,
+                  tgtElt,
+                  visited,
+                  depth + 1,
+                )
+              ) {
+                return true
+              }
+            };
+            return false
+          | _ -> void
+          }
+        }
+      | _ -> void
+      }
+    };
+
+    key = (source, target);
+    if (visited.contains(key)) return false;
+    visited.insert(key);
+
+    srcExp = this.expandForMisusedPromiseCheck(tcenv.subst, source, true);
+    tgtExp = this.expandForMisusedPromiseCheck(tcenv.subst, target, false);
+    if (tgtExp.isTop() || this.isTriviallyNonFunctionContainer(tgtExp)) {
+      return false
+    };
+
+    srcBranches = this.collectObjectBranches(srcExp);
+    tgtBranches = this.collectObjectBranches(tgtExp);
+    if (srcBranches.isEmpty() || tgtBranches.isEmpty()) return false;
+
+    // 1. Direct callable check: does any source branch return a thenable
+    // into a pure-void target branch without being accepted by a non-void
+    // callable union branch?
+    pureVoidTargetFuns = mutable Vector<TFun>[];
+    for (b2 in tgtBranches) {
+      b2.call match {
+      | CPresent(tFuns2) ->
+        for (f2 in tFuns2.allFuns()) {
+          if (TType::isPureVoidReturn(tcenv.subst, this, f2.retType)) {
+            pureVoidTargetFuns.push(f2)
+          }
+        }
+      | _ -> void
+      }
+    };
+
+    if (!pureVoidTargetFuns.isEmpty()) {
+      for (b1 in srcBranches) {
+        b1.call match {
+        | CPresent(tFuns1) ->
+          funs1 = tFuns1.allFuns();
+          hasThenable = funs1.any(f1 ->
+            this.retTypeContainsThenable(tcenv.subst, f1.retType, pos)
+          );
+          if (!hasThenable) continue;
+
+          // If any non-void callable branch of `target` already accepts `b1`,
+          // the target explicitly handles the returned Promise (e.g.
+          // `(() => void) | (() => Promise<T>)`) — do not warn.
+          b1Ty = TType::single(TObject::createSingleBranch(b1, None(), pos));
+          acceptedByNonVoidBranch = tgtBranches.any(b2 ->
+            b2.call match {
+            | CPresent(tFuns2) ->
+              !tFuns2.allFuns().any(f2 ->
+                TType::isPureVoidReturn(tcenv.subst, this, f2.retType)
+              ) &&
+                this.isSubReadOnly(
+                  tcenv.subst,
+                  b1Ty,
+                  TType::single(TObject::createSingleBranch(b2, None(), pos)),
+                )
+            | _ -> false
+            }
+          );
+          if (acceptedByNonVoidBranch) continue;
+
+          // Match each pure-void target signature against `b1`'s overloads.
+          for (f2 in pureVoidTargetFuns) {
+            f2Ty = this.singleFunTType(f2, pos);
+            matchedRetTy: ?TType = if (funs1.size() == 1) {
+              f1 = funs1[0];
+              if (
+                this.retTypeContainsThenable(tcenv.subst, f1.retType, pos) &&
+                (tgtBranches.size() == 1 ||
+                  this.isSubReadOnly(
+                    tcenv.subst,
+                    this.singleFunTType(f1, pos),
+                    f2Ty,
+                  ))
+              ) {
+                Some(f1.retType)
+              } else {
+                None()
+              }
+            } else {
+              // Overloaded source: if any non-thenable overload already
+              // satisfies `f2`, no Promise is discarded.
+              hasNonThenableMatch = funs1.any(f1 ->
+                !this.retTypeContainsThenable(tcenv.subst, f1.retType, pos) &&
+                  this.isSubReadOnly(
+                    tcenv.subst,
+                    this.singleFunTType(f1, pos),
+                    f2Ty,
+                  )
+              );
+              if (hasNonThenableMatch) {
+                None()
+              } else {
+                found: ?TType = None();
+                for (f1 in funs1) {
+                  if (
+                    this.retTypeContainsThenable(
+                      tcenv.subst,
+                      f1.retType,
+                      pos,
+                    ) &&
+                    this.isSubReadOnly(
+                      tcenv.subst,
+                      this.singleFunTType(f1, pos),
+                      f2Ty,
+                    )
+                  ) {
+                    !found = Some(f1.retType);
+                    break void
+                  }
+                };
+                found
+              }
+            };
+            matchedRetTy match {
+            | Some(promiseRetTy) ->
+              tcenv.warning(
+                Array[
+                  (
+                    pos,
+                    "Promise-returning function provided where a 'void' return was expected",
+                  ),
+                  (
+                    promiseRetTy.pos,
+                    `This function returns type ${this.ppType(
+                      tcenv,
+                      promiseRetTy,
+                    )}`,
+                  ),
+                ],
+                ESLintCode("@typescript-eslint/no-misused-promises"),
+              );
+              return true
+            | None() -> void
+            }
+          }
+        | _ -> void
+        }
+      }
+    };
+
+    // 2. Covariant object field & index recursion (covers `{ onClick: async ... }`,
+    // `Record<string, () => void>`, tuples, and `class C implements/extends ...`).
+    if (tgtBranches.size() == 1) {
+      b2 = tgtBranches[0];
+      for (b1 in srcBranches) {
+        for (field2 in b2.fields.toArray()) {
+          if (this.isTriviallyNonFunctionContainer(field2.get)) continue;
+          b1.maybeFieldOrIndex(field2.name.value) match {
+          | Some(field1) ->
+            if (
+              this.checkMisusedPromiseReturnRec(
+                tcenv,
+                pos,
+                field1.get,
+                field2.get,
+                visited,
+                depth + 1,
+              )
+            ) {
+              return true
+            }
+          | None() -> void
+          }
+        };
+        for (symField2 in b2.symbolFields.toArray()) {
+          if (this.isTriviallyNonFunctionContainer(symField2.get)) continue;
+          b1.maybeGetSymbol(symField2.name.value) match {
+          | Some(symField1) ->
+            if (
+              this.checkMisusedPromiseReturnRec(
+                tcenv,
+                pos,
+                symField1.get,
+                symField2.get,
+                visited,
+                depth + 1,
+              )
+            ) {
+              return true
+            }
+          | None() -> void
+          }
+        };
+        b2.stringIndex match {
+        | Some(
+          idx2,
+        ) if (
+          !idx2.get.isBottom() &&
+          !this.isTriviallyNonFunctionContainer(idx2.get)
+        ) ->
+          b1.stringIndex match {
+          | Some(idx1) ->
+            if (
+              this.checkMisusedPromiseReturnRec(
+                tcenv,
+                pos,
+                idx1.get,
+                idx2.get,
+                visited,
+                depth + 1,
+              )
+            ) {
+              return true
+            }
+          | None() -> void
+          };
+          for (field1 in b1.fields.toArray()) {
+            if (
+              this.checkMisusedPromiseReturnRec(
+                tcenv,
+                pos,
+                field1.get,
+                idx2.get,
+                visited,
+                depth + 1,
+              )
+            ) {
+              return true
+            }
+          }
+        | _ -> void
+        };
+        b2.numberIndex match {
+        | Some(
+          idx2,
+        ) if (
+          !idx2.get.isBottom() &&
+          !this.isTriviallyNonFunctionContainer(idx2.get)
+        ) ->
+          b1.numberIndex match {
+          | Some(idx1) ->
+            if (
+              this.checkMisusedPromiseReturnRec(
+                tcenv,
+                pos,
+                idx1.get,
+                idx2.get,
+                visited,
+                depth + 1,
+              )
+            ) {
+              return true
+            }
+          | None() -> void
+          };
+          for (field1 in b1.fields.toArray()) {
+            if (
+              isJSNumericString(field1.name.value) &&
+              this.checkMisusedPromiseReturnRec(
+                tcenv,
+                pos,
+                field1.get,
+                idx2.get,
+                visited,
+                depth + 1,
+              )
+            ) {
+              return true
+            }
+          }
+        | _ -> void
+        };
+        b2.symbolIndex match {
+        | Some(
+          idx2,
+        ) if (
+          !idx2.get.isBottom() &&
+          !this.isTriviallyNonFunctionContainer(idx2.get)
+        ) ->
+          b1.symbolIndex match {
+          | Some(idx1) ->
+            if (
+              this.checkMisusedPromiseReturnRec(
+                tcenv,
+                pos,
+                idx1.get,
+                idx2.get,
+                visited,
+                depth + 1,
+              )
+            ) {
+              return true
+            }
+          | None() -> void
+          };
+          for (symField1 in b1.symbolFields.toArray()) {
+            if (
+              this.checkMisusedPromiseReturnRec(
+                tcenv,
+                pos,
+                symField1.get,
+                idx2.get,
+                visited,
+                depth + 1,
+              )
+            ) {
+              return true
+            }
+          }
+        | _ -> void
+        }
+      }
+    };
+    false
   }
 }
 

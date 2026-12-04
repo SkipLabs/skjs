@@ -183,6 +183,7 @@ function testNonVoidToVoidEdgeCases(arr: number[], cn: CtorReturnsNum): void {
   arr.forEach((x: number) => x + 1);
   const viaAlias: () => VoidAlias = returnsNumber;
   const viaInter: () => void & void = returnsNumber;
+  // @skjs-expect-warning Promise-returning function provided where a 'void' return was expected
   const asyncToVoid: () => void = async () => 42;
   const genericId: <T>(x: T) => T = <T>(x: T) => x;
   const genericVoid: <T>(x: T) => void = genericId;
