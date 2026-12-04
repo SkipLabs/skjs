@@ -85,19 +85,20 @@ function stringifySafe(x: unknown): number {
 // Object.assign
 ///////////////////////////////////////////////////////////////////////////////
 
-// Object.assign is omitted (disallowed) in SKJS because in-place mutation of
+// Object.assign is marked SKJS_Unsound in SKJS because in-place mutation of
 // target breaks soundness: it can overwrite target properties with wrong types,
 // mutate readonly fields, and copy hidden extra properties from open sources.
 function assignOverwriteType(): number {
   const o = { a: 1 };
-  // @skjs-expect-error Property 'assign' does not exist on this type
+  // @skjs-expect-error This function is marked unsound in SKJS: Object.assign mutates target in place (ignoring readonly, existing field types, and open-source excess properties)
   Object.assign(o, { a: "not a number" });
+  // @skjs-expect-error Unreachable code detected
   return o.a;
 }
 
 // Object.assign ignores readonly modifiers on the target.
 function assignMutateReadonly(o: { readonly a: number }): void {
-  // @skjs-expect-error Property 'assign' does not exist on this type
+  // @skjs-expect-error This function is marked unsound in SKJS: Object.assign mutates target in place (ignoring readonly, existing field types, and open-source excess properties)
   Object.assign(o, { a: 2 });
 }
 
@@ -107,7 +108,8 @@ function assignOpenSourceOverflow(
   target: { a: number },
   source: { b: string },
 ): number {
-  // @skjs-expect-error Property 'assign' does not exist on this type
+  // @skjs-expect-error This function is marked unsound in SKJS: Object.assign mutates target in place (ignoring readonly, existing field types, and open-source excess properties)
   Object.assign(target, source);
+  // @skjs-expect-error Unreachable code detected
   return target.a;
 }
