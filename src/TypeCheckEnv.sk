@@ -172,64 +172,50 @@ mutable class JumpCatcher{
   > = mutable Vector[],
 }
 
-mutable class TCEnv private {
-  subst: mutable Subst,
-  mutable scope: mutable Scope,
-  mutable callingContext: CGNode,
+// Pure-value snapshot of TCEnv's rollbackable checking state. Grouping these
+// fields into an immutable class makes trial snapshot/restore O(1)
+// (`saved = this.state` / `this.!state = saved`) and ensures any new field
+// added here is automatically rolled back on failed overload trials.
+class TCEnvState{
+  callingContext: CGNode,
   // Reserved bindings still in their temporal dead zone while initializers run.
   // Unlike ordinary uninitialized locals, they cannot be assigned yet either.
-  mutable pendingBindings: SortedSet<PosRange> = SortedSet[],
+  pendingBindings: SortedSet<PosRange> = SortedSet[],
   // exprTypes cache is keyed on (pos, mostPrecise, isLValue) triples.
   // i.e. the args of TypeChecker.expr, so that it can be used both for CFG
   // construction and as a generic cache for expression typechecking
-  mutable exprTypes: SortedMap<(PosRange, Bool, Bool), TType> = SortedMap[],
-  // Successful escape checks remain obligations on later inference growth.
-  mutable hiddenEscapeChecks: mutable Vector<
-    HiddenEscapeCheck,
-  > = mutable Vector[],
+  exprTypes: SortedMap<(PosRange, Bool, Bool), TType> = SortedMap[],
   // Observation order prevents condition replay from restoring pre-call facts.
-  mutable effectEpoch: Int = 0,
-  mutable exprEffectEpochs: SortedMap<PosRange, Int> = SortedMap[],
+  effectEpoch: Int = 0,
+  exprEffectEpochs: SortedMap<PosRange, Int> = SortedMap[],
   // For each `e1 && e2` / `e1 || e2` expression (keyed by its PosRange),
   // records `(e1EndEpoch, totalEndEpoch)`: the effect epoch immediately after
   // `e1` and after the whole expression. On a short-circuit path (`e1` false
   // for `&&`, `e1` true for `||`), `e2` never ran, so if no later effect ran
-  // after this logical expression (`tcenv.effectEpoch == totalEndEpoch`),
+  // after this logical expression (`tcenv.state.effectEpoch == totalEndEpoch`),
   // condition replay may temporarily check `e1` against `e1EndEpoch`.
-  mutable shortCircuitEpochs: SortedMap<PosRange, (Int, Int)> = SortedMap[],
+  shortCircuitEpochs: SortedMap<PosRange, (Int, Int)> = SortedMap[],
   // Instantiated assertion predicates recorded at validated call sites (keyed
   // by call expression position), consumed by StmtExpr narrowing. None() marks
   // a union-distributed call whose branches disagreed on the assertion (or
   // where any branch had none), suppressing narrowing.
-  mutable callAssertPredicates: SortedMap<PosRange, ?AssertPred> = SortedMap[],
+  callAssertPredicates: SortedMap<PosRange, ?AssertPred> = SortedMap[],
   // Instantiated type predicates recorded at validated call sites (keyed by
   // call expression position), consumed by evalStableCond for narrowing.
   // None() marks a union-distributed call whose branches disagreed on the
   // predicate (or where any branch had no predicate), suppressing narrowing.
-  mutable callPredicates: SortedMap<PosRange, ?TypePred> = SortedMap[],
+  callPredicates: SortedMap<PosRange, ?TypePred> = SortedMap[],
   // Composed alias contracts captured while branch scopes are still available.
   // Key by occurrence and its current type, so different precision modes do
   // not confuse results. These are symbolic types, not subtype-result caches.
-  mutable stableExprTypes: SortedMap<(PosRange, TType), TType> = SortedMap[],
-  mutable stmtTerminations: SortedMap<PosRange, StmtTermination> = SortedMap[],
+  stableExprTypes: SortedMap<(PosRange, TType), TType> = SortedMap[],
+  stmtTerminations: SortedMap<PosRange, StmtTermination> = SortedMap[],
   // Depth of enclosing `try`/`catch` blocks that have a `finally` clause whose
   // statements may perform field writes or calls. A `return` inside such a
   // `try`/`catch` cannot rely on transient field refinements on an assertion's
   // or type predicate's subject, because `finally` runs before the function
   // returns and may mutate mutable fields (e.g. `this.value = null`).
-  mutable pendingFinallyEffectDepth: Int = 0,
-  // Enclosing class whose instance is currently under construction (in a field
-  // initializer, constructor body, or private helper re-checked during
-  // construction). Standalone uses of `this` are rejected while this is set.
-  mutable inConstruction: ?Name = None(),
-  // Own private methods accessed on `this` during construction, mapped to the
-  // first access position, for transitive construction-mode re-checking.
-  mutable ctorPrivateCalls: ?mutable Map<String, PosRange> = None(),
-  // In a constructor body, the data-field contract (`fullType` and own method
-  // names) that `this` must already satisfy before invoking an own private
-  // method on `this`. None() outside constructors (including transitive private
-  // helpers, whose caller has already proved all fields initialized).
-  mutable ctorRequiredThis: ?(TType, SortedSet<String>) = None(),
+  pendingFinallyEffectDepth: Int = 0,
   /*
    * Tracks local objects: object literals bound to variables that can grow.
    *
@@ -261,17 +247,42 @@ mutable class TCEnv private {
   // Keyed by the binding's DECLARATION position (Scope::bindingPos), not by
   // name: a name can be reused by distinct bindings in sibling/sequential (and,
   // later, shadowing) scopes, which must not share growth state.
-  localObjects: mutable Map<PosRange, LocalObjectState> = mutable Map[],
+  localObjects: SortedMap<PosRange, LocalObjectState> = SortedMap[],
   // First-use contents contracts survive child scopes and callback checking.
   // Their symbolic field types remain dependencies of the live substitution.
-  localObjectContracts: mutable Map<PosRange, TType> = mutable Map[],
-  mutable forInContext: ?ForInContext = None(),
+  localObjectContracts: SortedMap<PosRange, TType> = SortedMap[],
+  forInContext: ?ForInContext = None(),
   // Target type for an immediately-enclosed `v[k]!` inside a clean `for..in`
   // loop when the target does not narrow the binding/result to the stripped
   // type (annotated `const`/`let` bindings and annotated `return` statements).
   // Keyed by the `v[k]!` expression's exact PosRange so nested expressions
   // never match.
-  mutable forInExclTarget: ?(PosRange, TType) = None(),
+  forInExclTarget: ?(PosRange, TType) = None(),
+}
+
+// Full trial snapshot of `TCEnv` (pure-value `state` plus the remaining
+// mutable containers and subst/publication checkpoints). Errors and warnings
+// are left untouched by `restore` so callers can inspect trial diagnostics
+// before popping them.
+mutable class SavedTCEnv{
+  subst: SavedSubst,
+  publication: TypePublicationState,
+  state: TCEnvState,
+  scope: mutable Scope,
+  jumpCatchers: mutable Vector<mutable JumpCatcher>,
+  hiddenEscapeChecks: mutable Vector<HiddenEscapeCheck>,
+  tryWriteLogs: mutable Vector<mutable Map<String, TType>>,
+  loopWriteBounds: mutable Vector<mutable Map<String, TType>>,
+}
+
+mutable class TCEnv private {
+  subst: mutable Subst,
+  mutable state: TCEnvState,
+  mutable scope: mutable Scope,
+  // Successful escape checks remain obligations on later inference growth.
+  mutable hiddenEscapeChecks: mutable Vector<
+    HiddenEscapeCheck,
+  > = mutable Vector[],
   // Stack of enclosing loops/switches, innermost last; see `JumpCatcher`.
   mutable jumpCatchers: mutable Vector<mutable JumpCatcher> = mutable Vector[],
   // One write-log per `try` being checked, innermost last: the running union
@@ -288,6 +299,18 @@ mutable class TCEnv private {
   mutable loopWriteBounds: mutable Vector<
     mutable Map<String, TType>,
   > = mutable Vector[],
+  // Enclosing class whose instance is currently under construction (in a field
+  // initializer, constructor body, or private helper re-checked during
+  // construction). Standalone uses of `this` are rejected while this is set.
+  mutable inConstruction: ?Name = None(),
+  // Own private methods accessed on `this` during construction, mapped to the
+  // first access position, for transitive construction-mode re-checking.
+  mutable ctorPrivateCalls: ?mutable Map<String, PosRange> = None(),
+  // In a constructor body, the data-field contract (`fullType` and own method
+  // names) that `this` must already satisfy before invoking an own private
+  // method on `this`. None() outside constructors (including transitive private
+  // helpers, whose caller has already proved all fields initialized).
+  mutable ctorRequiredThis: ?(TType, SortedSet<String>) = None(),
   private mutable counter: Int = 0,
 } extends TCEnvBase {
   static fun mcreate(
@@ -298,7 +321,102 @@ mutable class TCEnv private {
     context = subst.context;
     results = subst.results;
     scope = Scope::mcreateToplevel{isParamScope => isParamScope};
-    mutable static{context, subst, scope, callingContext, results}
+    state = TCEnvState{callingContext};
+    mutable static{context, subst, state, scope, results}
+  }
+
+  mutable fun save(): mutable SavedTCEnv {
+    mutable SavedTCEnv{
+      subst => this.subst.save(),
+      publication => this.results.savePublication(),
+      state => this.state,
+      scope => this.scope,
+      jumpCatchers => this.jumpCatchers,
+      hiddenEscapeChecks => this.hiddenEscapeChecks.clone(),
+      tryWriteLogs => Vector::mcreateFromIterator(
+        this.tryWriteLogs.values().map(m -> m.clone()),
+      ),
+      loopWriteBounds => Vector::mcreateFromIterator(
+        this.loopWriteBounds.values().map(m -> m.clone()),
+      ),
+    }
+  }
+
+  mutable fun restore(saved: mutable SavedTCEnv): void {
+    this.subst.restore(saved.subst);
+    this.results.restorePublication(saved.publication);
+    this.!state = saved.state;
+    this.!scope = saved.scope;
+    this.!jumpCatchers = saved.jumpCatchers;
+    this.!hiddenEscapeChecks = saved.hiddenEscapeChecks;
+    this.!tryWriteLogs = saved.tryWriteLogs;
+    this.!loopWriteBounds = saved.loopWriteBounds
+  }
+
+  mutable fun setCallingContext(callingContext: CGNode): void {
+    this.!state = this.state with {callingContext}
+  }
+
+  mutable fun setPendingBindings(pendingBindings: SortedSet<PosRange>): void {
+    this.!state = this.state with {pendingBindings}
+  }
+
+  mutable fun addPendingBinding(pos: PosRange): void {
+    this.!state = this.state with {
+      pendingBindings => this.state.pendingBindings.set(pos),
+    }
+  }
+
+  mutable fun removePendingBinding(pos: PosRange): void {
+    this.!state = this.state with {
+      pendingBindings => this.state.pendingBindings.remove(pos),
+    }
+  }
+
+  mutable fun setExprType(key: (PosRange, Bool, Bool), ty: TType): void {
+    this.!state = this.state with {
+      exprTypes => this.state.exprTypes.set(key, ty),
+    }
+  }
+
+  mutable fun setExprEffectEpoch(pos: PosRange, epoch: Int): void {
+    this.!state = this.state with {
+      exprEffectEpochs => this.state.exprEffectEpochs.set(pos, epoch),
+    }
+  }
+
+  mutable fun setShortCircuitEpoch(pos: PosRange, epochs: (Int, Int)): void {
+    this.!state = this.state with {
+      shortCircuitEpochs => this.state.shortCircuitEpochs.set(pos, epochs),
+    }
+  }
+
+  mutable fun setStableExprType(key: (PosRange, TType), ty: TType): void {
+    this.!state = this.state with {
+      stableExprTypes => this.state.stableExprTypes.set(key, ty),
+    }
+  }
+
+  mutable fun setStmtTermination(pos: PosRange, term: StmtTermination): void {
+    this.!state = this.state with {
+      stmtTerminations => this.state.stmtTerminations.set(pos, term),
+    }
+  }
+
+  mutable fun setEffectEpoch(effectEpoch: Int): void {
+    this.!state = this.state with {effectEpoch}
+  }
+
+  mutable fun setPendingFinallyEffectDepth(
+    pendingFinallyEffectDepth: Int,
+  ): void {
+    this.!state = this.state with {pendingFinallyEffectDepth}
+  }
+
+  mutable fun setLocalObject(pos: PosRange, objState: LocalObjectState): void {
+    this.!state = this.state with {
+      localObjects => this.state.localObjects.set(pos, objState),
+    }
   }
 
   mutable fun registerHiddenEscape(check: HiddenEscapeCheck): void {
@@ -370,7 +488,9 @@ mutable class TCEnv private {
   // accessors hide that keying. Growth state of the in-scope binding of
   // `local`, or None if it is not a tracked growable local object.
   readonly fun localObjectState(local: Name): ?LocalObjectState {
-    this.scope.bindingPos(local).flatMap(p -> this.localObjects.maybeGet(p))
+    this.scope.bindingPos(local).flatMap(p ->
+      this.state.localObjects.maybeGet(p)
+    )
   }
 
   // Growth records initialization, not a refinement of an established object
@@ -414,14 +534,14 @@ mutable class TCEnv private {
     tenv: TEnv,
     causePos: ?PosRange = None(),
   ): void {
-    this.!effectEpoch = this.effectEpoch + 1;
+    this.setEffectEpoch(this.state.effectEpoch + 1);
     reassignInvalidation = causePos.map(pos -> NICallReassign(pos));
     for (entry in this.scope.callWriteBounds().items()) {
       name = Name(entry.i1.pos, entry.i0);
       // A call cannot initialize a binding whose declaration is still pending.
       if (
         !this.scope.bindingPos(name)
-          .map(p -> this.pendingBindings.contains(p))
+          .map(p -> this.state.pendingBindings.contains(p))
           .default(false)
       ) {
         this.updateLocalType(
@@ -446,15 +566,20 @@ mutable class TCEnv private {
   // recorded prior views).
   mutable fun markLocalObjectUsed(local: Name): void {
     this.scope.bindingPos(local) match {
-    | Some(p) if (this.localObjects.containsKey(p)) ->
-      contract = this.localObjectContracts.maybeGet(p) match {
+    | Some(p) if (this.state.localObjects.containsKey(p)) ->
+      contract = this.state.localObjectContracts.maybeGet(p) match {
       | Some(ty) -> ty
       | None() -> this.scope.objectContentsContract(local)
       };
-      this.localObjectContracts![p] = contract;
+      this.!state = this.state with {
+        localObjectContracts => this.state.localObjectContracts.set(
+          p,
+          contract,
+        ),
+      };
       this.scope.establishObjectContract(local, contract);
-      if (!(this.localObjects[p] is LOUsed _)) {
-        this.localObjects![p] = LOUsed(local.pos)
+      if (!(this.state.localObjects[p] is LOUsed _)) {
+        this.setLocalObject(p, LOUsed(local.pos))
       }
     | _ -> void
     }
@@ -465,10 +590,10 @@ mutable class TCEnv private {
   mutable fun recordLocalObjectView(local: Name, viewType: TType): void {
     this.scope.bindingPos(local) match {
     | Some(p) ->
-      this.localObjects.maybeGet(p) match {
+      this.state.localObjects.maybeGet(p) match {
       | Some(LOUsed(usedPos, views)) ->
         if (!views.contains(viewType)) {
-          this.localObjects![p] = LOUsed(usedPos, views.concat(Array[viewType]))
+          this.setLocalObject(p, LOUsed(usedPos, views.concat(Array[viewType])))
         }
       | _ -> void
       }
@@ -514,7 +639,7 @@ mutable class TCEnv private {
     isSubType: (TType, TType) -> void,
   ): void {
     this.scope.bindingPos(name).each(pos -> {
-      if (this.pendingBindings.contains(pos)) _ = this.scope.get(name)
+      if (this.state.pendingBindings.contains(pos)) _ = this.scope.get(name)
     });
     this.scope.checkWritable(name);
     this.updateLocalType(tenv, name, ty, isSubType, true)
@@ -544,7 +669,7 @@ mutable class TCEnv private {
     // Its write is an observable use even if no value has been read yet.
     if (this.scope.isThroughFunction(name)) this.markLocalObjectUsed(name);
     this.scope.bindingPos(name)
-      .flatMap(p -> this.localObjectContracts.maybeGet(p))
+      .flatMap(p -> this.state.localObjectContracts.maybeGet(p))
       .each(contract -> this.scope.establishObjectContract(name, contract));
     this.recordTryWrite(tenv, name, ty);
     for (bounds in this.loopWriteBounds) {
@@ -742,7 +867,11 @@ mutable class TCEnv private {
   /* For-in context for safe v[k]! detection */
 
   readonly fun getForInContext(): ?ForInContext {
-    this.forInContext
+    this.state.forInContext
+  }
+
+  mutable fun setForInContext(forInContext: ?ForInContext): void {
+    this.!state = this.state with {forInContext}
   }
 
   mutable fun withForIn<T>(
@@ -753,17 +882,19 @@ mutable class TCEnv private {
     initialImpure: ?PosRange,
     f: () -> T,
   ): T {
-    this.!forInContext = Some(
-      ForInContext{
-        keyVar,
-        keyBindingPos,
-        iterableKey,
-        iterableRootPos,
-        impureCall => initialImpure,
-        iterableRebound => initialImpure.isSome(),
-        outer => this.forInContext,
-      },
-    );
+    this.!state = this.state with {
+      forInContext => Some(
+        ForInContext{
+          keyVar,
+          keyBindingPos,
+          iterableKey,
+          iterableRootPos,
+          impureCall => initialImpure,
+          iterableRebound => initialImpure.isSome(),
+          outer => this.state.forInContext,
+        },
+      ),
+    };
     try {
       res = f();
       this.popForIn();
@@ -776,7 +907,7 @@ mutable class TCEnv private {
   }
 
   private mutable fun popForIn(): void {
-    this.forInContext match {
+    next = this.state.forInContext match {
     | None() -> internal_error("Exiting empty for-in context")
     | Some(
       ForInContext{
@@ -784,15 +915,18 @@ mutable class TCEnv private {
         impureCall => impureCall @ Some _,
       },
     ) ->
-      this.!forInContext = Some(outer with {impureCall})
-    | Some(ForInContext{outer}) -> this.!forInContext = outer
-    }
+      Some(outer with {impureCall})
+    | Some(ForInContext{outer}) -> outer
+    };
+    this.!state = this.state with {forInContext => next}
   }
 
   mutable fun markForInImpure(pos: PosRange): void {
-    this.forInContext.each(ctx -> {
+    this.state.forInContext.each(ctx -> {
       if (ctx.impureCall is None()) {
-        this.!forInContext = Some(ctx with {impureCall => Some(pos)})
+        this.!state = this.state with {
+          forInContext => Some(ctx with {impureCall => Some(pos)}),
+        }
       }
     })
   }
@@ -801,15 +935,15 @@ mutable class TCEnv private {
     target: ?(PosRange, TType),
     f: () -> T,
   ): T {
-    prev = this.forInExclTarget;
-    this.!forInExclTarget = target;
+    prev = this.state.forInExclTarget;
+    this.!state = this.state with {forInExclTarget => target};
     try {
       res = f();
-      this.!forInExclTarget = prev;
+      this.!state = this.state with {forInExclTarget => prev};
       res
     } catch {
     | exn ->
-      this.!forInExclTarget = prev;
+      this.!state = this.state with {forInExclTarget => prev};
       throw exn
     }
   }
@@ -823,14 +957,16 @@ mutable class TCEnv private {
     pos: PosRange,
     pred: ?AssertPred,
   ): void {
-    this.callAssertPredicates.maybeGet(pos) match {
-    | None() -> this.!callAssertPredicates[pos] = pred
+    merged = this.state.callAssertPredicates.maybeGet(pos) match {
+    | None() -> pred
     | Some(existing) ->
-      merged = (existing, pred) match {
+      (existing, pred) match {
       | (Some(p1), Some(p2)) if (p1 == p2) -> Some(p1)
       | _ -> None()
-      };
-      this.!callAssertPredicates[pos] = merged
+      }
+    };
+    this.!state = this.state with {
+      callAssertPredicates => this.state.callAssertPredicates.set(pos, merged),
     }
   }
 
@@ -840,20 +976,22 @@ mutable class TCEnv private {
   // branch produces the exact same subject and target, otherwise suppress it
   // (None) so narrowing cannot over-narrow one branch using another's claim.
   mutable fun recordCallPredicate(pos: PosRange, pred: ?TypePred): void {
-    this.callPredicates.maybeGet(pos) match {
-    | None() -> this.!callPredicates[pos] = pred
+    merged = this.state.callPredicates.maybeGet(pos) match {
+    | None() -> pred
     | Some(existing) ->
-      merged = (existing, pred) match {
+      (existing, pred) match {
       | (Some(p1), Some(p2)) if (p1 == p2) -> Some(p1)
       | _ -> None()
-      };
-      this.!callPredicates[pos] = merged
+      }
+    };
+    this.!state = this.state with {
+      callPredicates => this.state.callPredicates.set(pos, merged),
     }
   }
 
   /* On results */
   mutable fun recordCalls(newCallees: CGNodes): void {
-    caller = this.callingContext;
+    caller = this.state.callingContext;
     this.results.recordCalls(caller, newCallees)
   }
 }

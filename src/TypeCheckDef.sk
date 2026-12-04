@@ -108,8 +108,8 @@ extension class TypeChecker {
       Array[],
       TType::single(TPrimUnit(TVoid(), pos)),
       stmts,
-      tcenv.exprTypes,
-      tcenv.stmtTerminations,
+      tcenv.state.exprTypes,
+      tcenv.state.stmtTerminations,
     );
     cfgAcc = TCResultsAcc::mcreate{errorHandling => this.errorHandling};
     cfgAcc.!cfgs = cfgAcc.cfgs.set(cgNode, cfg);

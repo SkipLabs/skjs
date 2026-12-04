@@ -872,9 +872,9 @@ extension class TypeChecker {
       if (isLocalObject && !tcenv.scope.isThroughLoop(local)) {
         // Key by this binding's own declaration position; distinct same-name
         // bindings get distinct entries (no stale reuse).
-        tcenv.localObjects![local.pos] = LOCanGrow(None())
+        tcenv.setLocalObject(local.pos, LOCanGrow(None()))
       };
-      if (tcenv.pendingBindings.contains(local.pos)) {
+      if (tcenv.state.pendingBindings.contains(local.pos)) {
         tcenv.scope.initializeReservedBinding(
           local,
           type,
@@ -882,7 +882,7 @@ extension class TypeChecker {
           isInitialized,
           isLiteralConst,
         );
-        tcenv.!pendingBindings = tcenv.pendingBindings.remove(local.pos)
+        tcenv.removePendingBinding(local.pos)
       } else {
         tcenv.scope.bind(
           tcenv,
@@ -1451,7 +1451,7 @@ extension class TypeChecker {
       };
       type match {
       | None() ->
-        (tcenv.stableExprTypes.maybeGet((e.pos, ty)).default(ty), true)
+        (tcenv.state.stableExprTypes.maybeGet((e.pos, ty)).default(ty), true)
       | Some(annotAst) ->
         annot = preNormalizedAnnot match {
         | Some(a) -> a
@@ -3344,7 +3344,7 @@ extension class TypeChecker {
     typeQuery: Bool = false,
   ): TType {
     key = (e.pos, mostPrecise, isLValue);
-    tcenv.exprTypes.maybeGet(key) match {
+    tcenv.state.exprTypes.maybeGet(key) match {
     | Some(_ty) ->
       internal_error(
         "already type checked expression " +
@@ -3368,17 +3368,17 @@ extension class TypeChecker {
       | _ -> void
       };
       tcenv.validateHiddenEscapes();
-      tcenv.!exprEffectEpochs[e.pos] = tcenv.effectEpoch;
-      tcenv.!exprTypes[key] = ty;
+      tcenv.setExprEffectEpoch(e.pos, tcenv.state.effectEpoch);
+      tcenv.setExprType(key, ty);
       ty
     };
   }
 
   fun lookupExprType(tcenv: mutable TCEnv, e: Expr): TType {
-    tcenv.exprTypes.maybeGet((e.pos, true, false)) match {
+    tcenv.state.exprTypes.maybeGet((e.pos, true, false)) match {
     | Some(ty) -> ty
     | None() ->
-      tcenv.exprTypes.maybeGet((e.pos, false, false)) match {
+      tcenv.state.exprTypes.maybeGet((e.pos, false, false)) match {
       | Some(ty) -> ty
       // Not yet typechecked -- can't lookup.
       // Currently treating this as a loud internal failure, but could equally
@@ -4494,10 +4494,9 @@ extension class TypeChecker {
         // The assignment expression returns its RHS, independently of the
         // target's contract. Preserve that value's stable alias type before
         // a property write invalidates the scope's transient field facts.
-        tcenv.!stableExprTypes[(pos, ty)] = this.stableAliasExprType(
-          tcenv,
-          e2,
-          this.lookupExprType(tcenv, e2),
+        tcenv.setStableExprType(
+          (pos, ty),
+          this.stableAliasExprType(tcenv, e2, this.lookupExprType(tcenv, e2)),
         );
         e1.value match {
         | Dot _
@@ -4510,7 +4509,7 @@ extension class TypeChecker {
         // this is the only place their lvalue type is recorded (the CFG builder
         // looks it up by `(e1.pos, _, true)`). A plain map write, not an
         // `expr` call, so it doesn't count as a second typecheck.
-        tcenv.!exprTypes[(e1.pos, mostPrecise, true)] = ty;
+        tcenv.setExprType((e1.pos, mostPrecise, true), ty);
         ty
       | op_ @ BOStrictComparison() ->
         ty1 = this.nonVoidExpr(pos, tcenv, e1, true);
@@ -4537,7 +4536,7 @@ extension class TypeChecker {
         };
         ty1 = this.expr(tcenv, e1, true);
         stable1 = this.stableAliasExprType(tcenv, e1, ty1);
-        e1EndEpoch = tcenv.effectEpoch;
+        e1EndEpoch = tcenv.state.effectEpoch;
         // The left operand is truthiness-tested, so it is checked per the
         // truthiness mode.
         this.checkCondition(
@@ -4554,7 +4553,7 @@ extension class TypeChecker {
         stable2 = this.stableAliasExprType(tcenv, e2, ty2);
         tcenv.!scope = savedScope;
         tcenv.popScope(this, branch2);
-        tcenv.!shortCircuitEpochs[pos] = (e1EndEpoch, tcenv.effectEpoch);
+        tcenv.setShortCircuitEpoch(pos, (e1EndEpoch, tcenv.state.effectEpoch));
         // In `boolean` mode the operator must produce a boolean, so the right
         // operand is required to be boolean too. In the relaxed/javascript modes
         // `&&`/`||` are value-returning, so the right operand's value flows
@@ -4996,8 +4995,8 @@ extension class TypeChecker {
               idxType,
               rawResult,
             );
-            tcenv.!exprEffectEpochs[subExpr.pos] = tcenv.effectEpoch;
-            tcenv.!exprTypes[(subExpr.pos, mostPrecise, false)] = presentType;
+            tcenv.setExprEffectEpoch(subExpr.pos, tcenv.state.effectEpoch);
+            tcenv.setExprType((subExpr.pos, mostPrecise, false), presentType);
             hasVoid = false;
             hasNull = false;
             hasUndefined = false;
@@ -5046,10 +5045,10 @@ extension class TypeChecker {
             isTop = presentWithoutNullish.isTop();
             dropsNull = hasNull || isTop;
             dropsUndefined = hasUndefined || isTop;
-            stablePresentType = tcenv.stableExprTypes
+            stablePresentType = tcenv.state.stableExprTypes
               .maybeGet((subExpr.pos, presentType))
               .default(presentType);
-            targetOpt = tcenv.forInExclTarget.flatMap(entry ->
+            targetOpt = tcenv.state.forInExclTarget.flatMap(entry ->
               if (entry.i0 == pos) Some(entry.i1) else None()
             );
             normalType = TType::unionUndefined(
@@ -5150,23 +5149,26 @@ extension class TypeChecker {
             };
             // Preserve the stable alias contract produced by `propertyReadType`,
             // applying the same nullish removal only when `!` stripped nullish.
-            tcenv.stableExprTypes
+            tcenv.state.stableExprTypes
               .maybeGet((subExpr.pos, presentType))
               .each(stableTy ->
-                tcenv.!stableExprTypes[(pos, resultType)] = if (!stripped) {
-                  stableTy
-                } else if (isTop) {
-                  resultType
-                } else {
-                  stableTy.mapSTypes(
-                    tcenv.subst,
-                    this,
-                    Some(Covariant()),
-                    stypes ->
-                      stypes.map(ss -> ss.filterSTypes(st -> !st.isNullish()))
-                    ,
-                  )
-                }
+                tcenv.setStableExprType(
+                  (pos, resultType),
+                  if (!stripped) {
+                    stableTy
+                  } else if (isTop) {
+                    resultType
+                  } else {
+                    stableTy.mapSTypes(
+                      tcenv.subst,
+                      this,
+                      Some(Covariant()),
+                      stypes ->
+                        stypes.map(ss -> ss.filterSTypes(st -> !st.isNullish()))
+                      ,
+                    )
+                  },
+                )
               );
             resultType
           | _ -> invariant_violation("forInMatch matched non-Get expression")
@@ -5237,13 +5239,16 @@ extension class TypeChecker {
             subExpr,
             this.lookupExprType(tcenv, subExpr),
           );
-          tcenv.!stableExprTypes[
+          tcenv.setStableExprType(
             (pos, tyWithoutNullish),
-          ] = stableOperand.mapSTypes(
-            tcenv.subst,
-            this,
-            Some(Covariant()),
-            stypes -> stypes.map(ss -> ss.filterSTypes(st -> !st.isNullish())),
+            stableOperand.mapSTypes(
+              tcenv.subst,
+              this,
+              Some(Covariant()),
+              stypes ->
+                stypes.map(ss -> ss.filterSTypes(st -> !st.isNullish()))
+              ,
+            ),
           );
           tyWithoutNullish
         }
@@ -5326,10 +5331,9 @@ extension class TypeChecker {
       );
       // satisfies returns the same value, including its stable contents
       // contract when that value is aliased.
-      tcenv.!stableExprTypes[(pos, inferredTy)] = this.stableAliasExprType(
-        tcenv,
-        subExpr,
-        inferredTy,
+      tcenv.setStableExprType(
+        (pos, inferredTy),
+        this.stableAliasExprType(tcenv, subExpr, inferredTy),
       );
       inferredTy
     | Async _ ->
@@ -5423,10 +5427,13 @@ extension class TypeChecker {
       if (stableOperand != aeType) {
         // Await can pass an object through unchanged. Flatten the stable
         // contract too, so an alias cannot retain transient field facts.
-        tcenv.!stableExprTypes[(pos, awaitedType)] = stableOperand
-          .expand(tcenv.subst, this, Some(Covariant()))
-          .maybeAwaited(tcenv.subst, this, pos)
-          .default(TType::top(pos))
+        tcenv.setStableExprType(
+          (pos, awaitedType),
+          stableOperand
+            .expand(tcenv.subst, this, Some(Covariant()))
+            .maybeAwaited(tcenv.subst, this, pos)
+            .default(TType::top(pos)),
+        )
       };
       awaitedType
     | EIf(e1, e2, e3) ->
@@ -5446,7 +5453,7 @@ extension class TypeChecker {
       // arm's path and must not suppress its guard narrowing (#970). After the
       // ternary, a call from either arm may have run, so the epoch advances to
       // the arms' maximum.
-      guardEpoch = tcenv.effectEpoch;
+      guardEpoch = tcenv.state.effectEpoch;
 
       // True branch - evaluate e2 with refinements from e1 being true
       trueScope = tcenv.mcreateSubScope{isLoop => false};
@@ -5455,18 +5462,18 @@ extension class TypeChecker {
       left = this.expr(tcenv, e2, mostPrecise);
       stableLeft = this.stableAliasExprType(tcenv, e2, left);
       tcenv.!scope = scopeCopy;
-      thenEpoch = tcenv.effectEpoch;
+      thenEpoch = tcenv.state.effectEpoch;
 
       // False branch - evaluate e3 with refinements from e1 being false
-      tcenv.!effectEpoch = guardEpoch;
+      tcenv.setEffectEpoch(guardEpoch);
       falseScope = tcenv.mcreateSubScope{isLoop => false};
       tcenv.!scope = falseScope;
       this.evalCond(tcenv, e1, false);
       right = this.expr(tcenv, e3, mostPrecise);
       stableRight = this.stableAliasExprType(tcenv, e3, right);
       tcenv.!scope = scopeCopy;
-      elseEpoch = tcenv.effectEpoch;
-      tcenv.!effectEpoch = if (thenEpoch > elseEpoch) thenEpoch else elseEpoch;
+      elseEpoch = tcenv.state.effectEpoch;
+      tcenv.setEffectEpoch(if (thenEpoch > elseEpoch) thenEpoch else elseEpoch);
 
       // Exactly one branch runs. Retain either branch's writes and establish
       // definite assignment only when both branches establish it.
@@ -5818,7 +5825,7 @@ extension class TypeChecker {
     results = TCResultsAcc::mcreate{errorHandling => EHKeepGoing()};
     tcenvl = mutable TCEnvLight{context => tcenv.context, results => results};
     subst = Subst::createCheckingOwner(tcenvl);
-    scratch = TCEnv::mcreate(subst, tcenv.callingContext);
+    scratch = TCEnv::mcreate(subst, tcenv.state.callingContext);
     cell = SubstReadCell<TType>::mcreate();
     _ = catchError(() -> {
       !cell.value = Some(this.expr(scratch, e, false))
@@ -6003,7 +6010,7 @@ extension class TypeChecker {
     // Register a dependency from parent context on this lambda
     tcenv.recordCalls(CGNodes::singleton(callingContext));
     savedScope = tcenv.scope;
-    savedCallingContext = tcenv.callingContext;
+    savedCallingContext = tcenv.state.callingContext;
     // A nested closure must not inherit an enclosing assertion or type
     // predicate function's postcondition obligation.
     !this.activeAssert = None();
@@ -6015,14 +6022,14 @@ extension class TypeChecker {
     // collection has been mutated, and calls inside an uncalled closure body
     // must not taint an enclosing for-in loop.
     savedJumpCatchers = tcenv.jumpCatchers;
-    savedPendingFinallyEffectDepth = tcenv.pendingFinallyEffectDepth;
-    savedForInContext = tcenv.forInContext;
+    savedPendingFinallyEffectDepth = tcenv.state.pendingFinallyEffectDepth;
+    savedForInContext = tcenv.state.forInContext;
     savedInConstruction = tcenv.inConstruction;
     savedCtorPrivateCalls = tcenv.ctorPrivateCalls;
     savedCtorRequiredThis = tcenv.ctorRequiredThis;
     tcenv.!jumpCatchers = mutable Vector[];
-    tcenv.!pendingFinallyEffectDepth = 0;
-    tcenv.!forInContext = None();
+    tcenv.setPendingFinallyEffectDepth(0);
+    tcenv.setForInContext(None());
     if (params.size() > 0 && params[0].isThisParam()) {
       tcenv.!inConstruction = None();
       tcenv.!ctorPrivateCalls = None();
@@ -6033,7 +6040,7 @@ extension class TypeChecker {
       isFunction => true,
       isParamScope => true,
     };
-    tcenv.!callingContext = callingContext;
+    tcenv.setCallingContext(callingContext);
 
     writes = mutable CaptureWrites{};
     writes.params(params);
@@ -6129,7 +6136,7 @@ extension class TypeChecker {
       (pTypes, rType)
     } catch {
     | exn ->
-      tcenv.!forInContext = savedForInContext;
+      tcenv.setForInContext(savedForInContext);
       throw exn
     };
 
@@ -6138,10 +6145,10 @@ extension class TypeChecker {
     };
 
     tcenv.!scope = savedScope;
-    tcenv.!callingContext = savedCallingContext;
+    tcenv.setCallingContext(savedCallingContext);
     tcenv.!jumpCatchers = savedJumpCatchers;
-    tcenv.!pendingFinallyEffectDepth = savedPendingFinallyEffectDepth;
-    tcenv.!forInContext = savedForInContext;
+    tcenv.setPendingFinallyEffectDepth(savedPendingFinallyEffectDepth);
+    tcenv.setForInContext(savedForInContext);
     tcenv.!inConstruction = savedInConstruction;
     tcenv.!ctorPrivateCalls = savedCtorPrivateCalls;
     tcenv.!ctorRequiredThis = savedCtorRequiredThis;
@@ -6163,8 +6170,8 @@ extension class TypeChecker {
         typedParams,
         retType,
         cfgBody,
-        tcenv.exprTypes,
-        tcenv.stmtTerminations,
+        tcenv.state.exprTypes,
+        tcenv.state.stmtTerminations,
       );
       tcenv.results.!cfgs[callingContext] = cfg
     };
@@ -6303,11 +6310,9 @@ extension class TypeChecker {
     stableRight: TType,
   ): TType {
     result = TType::union(tcenv.subst, this, left, right);
-    tcenv.!stableExprTypes[(pos, result)] = TType::union(
-      tcenv.subst,
-      this,
-      stableLeft,
-      stableRight,
+    tcenv.setStableExprType(
+      (pos, result),
+      TType::union(tcenv.subst, this, stableLeft, stableRight),
     );
     result
   }
@@ -6497,11 +6502,9 @@ extension class TypeChecker {
         tcenv.subst,
         this.propertyContentsContract(tcenv, stableReceiver, index),
       );
-      tcenv.!stableExprTypes[(pos, result)] = result.withStableContents(
-        tcenv.subst,
-        this,
-        contract,
-        true,
+      tcenv.setStableExprType(
+        (pos, result),
+        result.withStableContents(tcenv.subst, this, contract, true),
       )
     };
     result
@@ -6520,7 +6523,9 @@ extension class TypeChecker {
         .stableAliasType(source, currentType, tcenv.subst, this)
         .default(currentType)
     | _ ->
-      tcenv.stableExprTypes.maybeGet((e.pos, currentType)).default(currentType)
+      tcenv.state.stableExprTypes
+        .maybeGet((e.pos, currentType))
+        .default(currentType)
     }
   }
 
@@ -6541,7 +6546,9 @@ extension class TypeChecker {
         // binding's type instead of going through writeVar.
         this.assignToplevelVar(tcenv, pos, n, e2, ty2)
       } else {
-        storedType = tcenv.stableExprTypes.maybeGet((e2.pos, ty2)).default(ty2);
+        storedType = tcenv.state.stableExprTypes
+          .maybeGet((e2.pos, ty2))
+          .default(ty2);
         tcenv.writeVar(this, n, storedType, (x, y) ->
           this.checkSubType(
             tcenv,
@@ -8071,69 +8078,9 @@ extension class TypeChecker {
     pos: PosRange,
     f: () -> TType,
   ): (Bool, TType, Array<(PosRange, String)>) {
-    saved = tcenv.subst.save();
-    publication = tcenv.results.savePublication();
-    savedCallAssertPredicates = tcenv.callAssertPredicates;
-    savedCallPredicates = tcenv.callPredicates;
+    saved = tcenv.save();
     entryErrors = tcenv.results.errors.size();
     entryWarnings = tcenv.results.warnings.size();
-    entryHiddenChecks = tcenv.hiddenEscapeChecks.size();
-    // Snapshot expression-checking state that deferred closures may touch
-    // (including scope/context pointers in case anonFunction throws ErrorExn
-    // before restoring them).
-    savedScope = tcenv.scope;
-    savedCallingContext = tcenv.callingContext;
-    savedJumpCatchers = tcenv.jumpCatchers;
-    savedExprTypes = tcenv.exprTypes;
-    savedExprEffectEpochs = tcenv.exprEffectEpochs;
-    savedStableExprTypes = tcenv.stableExprTypes;
-    savedStmtTerminations = tcenv.stmtTerminations;
-    savedEffectEpoch = tcenv.effectEpoch;
-    savedPendingBindings = tcenv.pendingBindings;
-    savedForInContext = tcenv.forInContext;
-    savedLocalObjects = tcenv.localObjects.clone();
-    savedLocalObjectContracts = tcenv.localObjectContracts.clone();
-    savedTryWriteLogs = tcenv.tryWriteLogs.map(m -> m.clone());
-    savedLoopWriteBounds = tcenv.loopWriteBounds.map(m -> m.clone());
-    restoreEnv = () -> {
-      tcenv.subst.restore(saved);
-      tcenv.results.restorePublication(publication);
-      tcenv.!callAssertPredicates = savedCallAssertPredicates;
-      tcenv.!callPredicates = savedCallPredicates;
-      tcenv.!scope = savedScope;
-      tcenv.!callingContext = savedCallingContext;
-      tcenv.!jumpCatchers = savedJumpCatchers;
-      tcenv.!exprTypes = savedExprTypes;
-      tcenv.!exprEffectEpochs = savedExprEffectEpochs;
-      tcenv.!stableExprTypes = savedStableExprTypes;
-      tcenv.!stmtTerminations = savedStmtTerminations;
-      tcenv.!effectEpoch = savedEffectEpoch;
-      tcenv.!pendingBindings = savedPendingBindings;
-      tcenv.!forInContext = savedForInContext;
-      tcenv.localObjects.clear();
-      for (kv in savedLocalObjects.items()) {
-        tcenv.localObjects![kv.i0] = kv.i1
-      };
-      tcenv.localObjectContracts.clear();
-      for (kv in savedLocalObjectContracts.items()) {
-        tcenv.localObjectContracts![kv.i0] = kv.i1
-      };
-      for (i in Range(0, savedTryWriteLogs.size())) {
-        tcenv.tryWriteLogs[i].clear();
-        for (kv in savedTryWriteLogs[i].items()) {
-          tcenv.tryWriteLogs[i]![kv.i0] = kv.i1
-        }
-      };
-      for (i in Range(0, savedLoopWriteBounds.size())) {
-        tcenv.loopWriteBounds[i].clear();
-        for (kv in savedLoopWriteBounds[i].items()) {
-          tcenv.loopWriteBounds[i]![kv.i0] = kv.i1
-        }
-      };
-      while (tcenv.hiddenEscapeChecks.size() > entryHiddenChecks) {
-        _ = tcenv.hiddenEscapeChecks.pop()
-      }
-    };
     exnMsgs: ?Array<(PosRange, String)> = None();
     result: ?TType = None();
     try {
@@ -8141,7 +8088,7 @@ extension class TypeChecker {
     } catch {
     | ErrorExn(err) -> !exnMsgs = Some(this.trialErrorMessages(tcenv, err))
     | exn ->
-      restoreEnv();
+      tcenv.restore(saved);
       throw exn
     };
     accepted = result.isSome() && tcenv.results.errors.size() == entryErrors;
@@ -8156,7 +8103,7 @@ extension class TypeChecker {
       }
     };
     msgs = exnMsgs.default(trialMsgs.toArray());
-    restoreEnv();
+    tcenv.restore(saved);
     while (tcenv.results.errors.size() > entryErrors) {
       _ = tcenv.results.errors.pop()
     };
@@ -8201,8 +8148,7 @@ extension class TypeChecker {
   ): TType {
     saved = tcenv.subst.save();
     publication = tcenv.results.savePublication();
-    savedCallAssertPredicates = tcenv.callAssertPredicates;
-    savedCallPredicates = tcenv.callPredicates;
+    savedState = tcenv.state;
     entryErrors = tcenv.results.errors.size();
     result = try {
       this.proposeAndValidateCall(
@@ -8222,15 +8168,13 @@ extension class TypeChecker {
     | exn ->
       tcenv.subst.restore(saved);
       tcenv.results.restorePublication(publication);
-      tcenv.!callAssertPredicates = savedCallAssertPredicates;
-      tcenv.!callPredicates = savedCallPredicates;
+      tcenv.!state = savedState;
       throw exn
     };
     if (tcenv.results.errors.size() != entryErrors) {
       tcenv.subst.restore(saved);
       tcenv.results.restorePublication(publication);
-      tcenv.!callAssertPredicates = savedCallAssertPredicates;
-      tcenv.!callPredicates = savedCallPredicates
+      tcenv.!state = savedState
     } else {
       tfun.unsoundReason.each(reason ->
         this.reportUnsoundCall(tcenv, pos, fPos, reason)
