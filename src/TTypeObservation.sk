@@ -383,6 +383,8 @@ mutable class TypeReadContext private {
       Some(this.closedObject(useSitePos.default(closedPos), inner))
     | TWritablePatch(patchPos, inner) ->
       Some(this.writablePatch(useSitePos.default(patchPos), inner))
+    | TAssignMerge(mergePos, target, sources) ->
+      Some(this.assignMerge(useSitePos.default(mergePos), target, sources))
     | tv @ TVar _ ->
       variance.map(_ -> {
         this.constrainRead(tv, this.peekRaw(tv).fromSome())
@@ -703,6 +705,7 @@ mutable class TypeReadContext private {
       | TInter _ -> None()
       | TClosed _ -> None()
       | TWritablePatch _ -> None()
+      | TAssignMerge _ -> None()
       | tv @ TVar _ ->
         Some(argContext.constrainRead(tv, argContext.peekRaw(tv).fromSome()))
       | arrLit @ TArrayLit _ -> Some(argContext.literalSelection(arrLit))
@@ -726,6 +729,17 @@ mutable class TypeReadContext private {
       pos,
       this.expand(type, Some(Covariant())),
       (left, right) -> this.intersection(left, right, false),
+    )
+  }
+
+  mutable fun assignMerge(pos: PosRange, target: TType, sources: TType): TType {
+    this.lifetime.checkActive();
+    this.tenv.assignMergeFrom(
+      this.scratch,
+      pos,
+      this.expand(target, Some(Covariant())),
+      this.expand(sources, Some(Covariant())),
+      ty -> this.expand(ty, Some(Covariant())),
     )
   }
 

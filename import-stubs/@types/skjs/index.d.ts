@@ -311,6 +311,13 @@ type Closed<T> = SKJS_Closed<T>;
 //   type SKJS_WritablePatch<T> = Partial<T>;
 type WritablePatch<T> = SKJS_WritablePatch<T>;
 
+// SKJS_Fresh<T>, SKJS_AssignSource<T>, and SKJS_AssignMerge<T, S> are
+// checker-intercepted markers used to type fresh-target Object.assign calls
+// soundly. For tsc compatibility, declare in a tsc-only .d.ts:
+//   type SKJS_Fresh<T> = T;
+//   type SKJS_AssignSource<T> = object;
+//   type SKJS_AssignMerge<T, S extends ReadonlyArray<unknown>> = unknown;
+
 declare class Object {
   // Existing methods
   static keys(obj: object): Array<string>;
@@ -321,6 +328,32 @@ declare class Object {
   // object types, whose never index cannot absorb writes).
   static values<T>(obj: { readonly [s: string]: T }): Array<T>;
   static entries<T>(obj: { readonly [s: string]: T }): Array<[string, T]>;
+  // Sound fresh-target Object.assign overloads: merge closed objects and no-op
+  // primitives onto a fresh object literal or fresh arrow function target.
+  static assign<
+    T extends object,
+    S extends ReadonlyArray<
+      | SKJS_AssignSource<"object">
+      | null
+      | undefined
+      | boolean
+      | number
+      | bigint
+      | symbol
+    >,
+  >(target: SKJS_Fresh<T, "object">, ...sources: S): SKJS_AssignMerge<T, S>;
+  static assign<
+    T extends Function,
+    S extends ReadonlyArray<
+      | SKJS_AssignSource<"function">
+      | null
+      | undefined
+      | boolean
+      | number
+      | bigint
+      | symbol
+    >,
+  >(target: SKJS_Fresh<T, "function">, ...sources: S): SKJS_AssignMerge<T, S>;
   // Sound in-place Object.assign overload: every source must be a no-op
   // primitive or a closed writable-compatible patch for `target`. Unsound
   // calls fall through to the SKJS_Unsound overloads below (reporting SKJS2085).

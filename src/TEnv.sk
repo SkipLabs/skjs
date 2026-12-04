@@ -975,8 +975,9 @@ base class TEnv{
     // operators, not declared TypeDefs, so walk their operand directly:
     // `type R = SKJS_Closed<R>` is circular just like `type R = Closed<R>`.
     | TAInst(Name(_, "SKJS_Closed"), targs)
+    | TAInst(Name(_, "SKJS_WritablePatch"), targs)
     | TAInst(
-      Name(_, "SKJS_WritablePatch"),
+      Name(_, "SKJS_AssignSource"),
       targs,
     ) if (targs.size() == 1) ->
       this.requiresTypeDef(
@@ -987,6 +988,35 @@ base class TEnv{
         visited,
         typeofVisited,
       )
+    | TAInst(
+      Name(_, "SKJS_Fresh"),
+      targs,
+    ) if (targs.size() == 1 || targs.size() == 2) ->
+      this.requiresTypeDef(
+        context,
+        target,
+        targs[0],
+        shadowed,
+        visited,
+        typeofVisited,
+      )
+    | TAInst(Name(_, "SKJS_AssignMerge"), targs) if (targs.size() == 2) ->
+      this.requiresTypeDef(
+        context,
+        target,
+        targs[0],
+        shadowed,
+        visited,
+        typeofVisited,
+      ) ||
+        this.requiresTypeDef(
+          context,
+          target,
+          targs[1],
+          shadowed,
+          visited,
+          typeofVisited,
+        )
     | TAInst(n, targs) ->
       if (shadowed.contains(n.value)) {
         // A type parameter of the alias being walked, not the alias itself.
@@ -1728,6 +1758,30 @@ base class TEnv{
       };
       (targs[0], Some(reason))
     | _ -> (rty, None())
+    }
+  }
+
+  // Unwrap a top-level `SKJS_Fresh<ParamTy>` or `SKJS_Fresh<ParamTy, Kind>`
+  // parameter marker (`Kind` = `"object"` | `"function"` | `"array"`).
+  // Transparent to `tsc` (`type SKJS_Fresh<T, _Kind extends string = ""> = T`).
+  static fun unwrapFreshParamType(pty: Type): (Type, ?FreshParamKind) {
+    pty.value match {
+    | TAInst(
+      Name(_, "SKJS_Fresh"),
+      targs,
+    ) if (targs.size() == 1 || targs.size() == 2) ->
+      kind = if (targs.size() == 2) {
+        targs[1].value match {
+        | TAStringLiteral("object") -> FPKObject()
+        | TAStringLiteral("function") -> FPKFunction()
+        | TAStringLiteral("array") -> FPKArray()
+        | _ -> FPKAny()
+        }
+      } else {
+        FPKAny()
+      };
+      (targs[0], Some(kind))
+    | _ -> (pty, None())
     }
   }
 
@@ -3111,6 +3165,32 @@ base class TEnv{
       inner = this.normalize(tcenvb, targs[0]);
       errPos = this.instantiateAt.default(patchPos);
       TType::writablePatch(errPos, inner)
+    | TAInst(Name(srcPos, "SKJS_AssignSource"), targs) if (targs.size() == 1) ->
+      // SKJS_AssignSource<"object" | "function">: static closed-object
+      // supertype accepting any closed object with public fields and no
+      // forbidden keys (`"__proto__"`, plus function keys for `"function"`).
+      errPos = this.instantiateAt.default(srcPos);
+      forbidFnKeys = targs[0].value match {
+      | TAStringLiteral("function") -> true
+      | _ -> false
+      };
+      static::buildAssignSourceType(errPos, forbidFnKeys)
+    | TAInst(
+      Name(mergePos, "SKJS_AssignMerge"),
+      targs,
+    ) if (targs.size() == 2) ->
+      // SKJS_AssignMerge<T, S>: sound object-spread merge of closed/no-op
+      // source tuple S onto fresh object or arrow-function target T.
+      target = this.normalize(tcenvb, targs[0]);
+      sources = this.normalize(tcenvb, targs[1]);
+      errPos = this.instantiateAt.default(mergePos);
+      TType::assignMerge(errPos, target, sources)
+    | TAInst(
+      Name(_, "SKJS_Fresh"),
+      targs,
+    ) if (targs.size() == 1 || targs.size() == 2) ->
+      // Outside a parameter list, SKJS_Fresh<T, Kind?> is transparent (= T).
+      this.normalize(tcenvb, targs[0])
     | TAInst(n, targs) ->
       // Resolve via lexical bindings (see `bindings` field doc).
       this.bindings.maybeGet(n.value) match {
@@ -4203,11 +4283,14 @@ base class TEnv{
       );
       normalParams = mutable Vector[];
       optionalParams = mutable Vector[];
+      freshParams = mutable Vector<(Int, FreshParamKind)>[];
       optionalWitness: ?PosRange = None();
       spreadParam: ?TType = None();
       thisParam: ?TType = None();
       for (i => param in params) {
-        paramTypeAst = param.requiredType();
+        (paramTypeAst, freshKindOpt) = static::unwrapFreshParamType(
+          param.requiredType(),
+        );
         paramType = paramsEnv.normalize(tcenvb, paramTypeAst);
         param.name.value match {
         | PVar(Name(thisPos, "this")) ->
@@ -4298,6 +4381,9 @@ base class TEnv{
               TSCode(1016),
             )
           };
+          freshKindOpt.each(kind ->
+            freshParams.push((normalParams.size(), kind))
+          );
           normalParams.push(paramType)
         | Some(wpos) ->
           !optionalWitness = Some(wpos);
@@ -4360,6 +4446,7 @@ base class TEnv{
         assertPred,
         typePred,
         unsoundReason,
+        freshParams.toArray(),
       );
       if (isMethod) {
         TFuns::singleMethod(tfun, pos)
@@ -5971,6 +6058,238 @@ base class TEnv{
     }
   }
 
+  // Build the static closed-object supertype for `SKJS_AssignSource<"object" |
+  // "function">`: accepts any closed object with public fields and no
+  // forbidden keys (`"__proto__"`, plus function keys when `forbidFnKeys`).
+  static fun buildAssignSourceType(
+    errPos: PosRange,
+    forbidFnKeys: Bool,
+  ): TType {
+    forbiddenFields = mutable Map<FieldNameString, TField>[];
+    addForbidden = (k: String) -> {
+      forbiddenFields![FieldNameString(k)] = TField::create{
+        pos => errPos,
+        name => k,
+        isOptional => true,
+        isReadonly => Some(errPos),
+        type => TType::bottom(errPos),
+        access => FAPublic(),
+      }
+    };
+    addForbidden("__proto__");
+    if (forbidFnKeys) {
+      addForbidden("length");
+      addForbidden("name");
+      addForbidden("arguments");
+      addForbidden("caller");
+      addForbidden("prototype");
+      addForbidden("call");
+      addForbidden("apply");
+      addForbidden("bind")
+    };
+    TType::single(
+      TObject::createSingleBranch(
+        TFields::create{
+          fields => forbiddenFields,
+          tIndexes => TIndexes{
+            stringIndex => Some(TField::createNeverIndex("k", errPos)),
+            numberIndex => None(),
+            symbolIndex => Some(TField::createNeverIndex("s", errPos)),
+          },
+          call => CUnknown(),
+          new => CUnknown(),
+          acceptsAnyClosedNamedField => true,
+        },
+        None(),
+        errPos,
+      ),
+    )
+  }
+
+  // Expand `SKJS_AssignMerge<target, sources>` by merging each source element
+  // of tuple `sources` onto fresh object / arrow-function `target` using sound
+  // object-spread semantics.
+  fun assignMergeType(
+    tcenvb: mutable TCEnvBase,
+    mergePos: PosRange,
+    target: TType,
+    sources: TType,
+  ): TType {
+    this.materializeReadContext<TType>(
+      tcenvb,
+      this.instantiateAt.default(mergePos),
+      context -> context.assignMerge(mergePos, target, sources),
+      (scratch, readEnv) ->
+        readEnv.assignMergeFrom(
+          scratch,
+          mergePos,
+          target.expand(scratch, readEnv, Some(Covariant())),
+          sources.expand(scratch, readEnv, Some(Covariant())),
+          ty -> ty.expand(scratch, readEnv, Some(Covariant())),
+        )
+      ,
+    )
+  }
+
+  fun assignMergeFrom(
+    subst: mutable Subst,
+    mergePos: PosRange,
+    expandedTarget: TType,
+    expandedSources: TType,
+    expandType: TType -> TType,
+  ): TType {
+    errPos = this.instantiateAt.default(mergePos);
+    if (expandedTarget.isBottom() || expandedSources.isBottom()) {
+      return TType::bottom(errPos)
+    };
+    fallbackObj = () -> TType::single(TObject::createEmpty(errPos));
+    if (
+      expandedTarget.isTop() ||
+      expandedTarget.clauses.any(clause -> !clause.vars.isEmpty())
+    ) {
+      return fallbackObj()
+    };
+    targetObj = expandedTarget.clauses.getObject() match {
+    | Some(
+      obj,
+    ) if (
+      !obj.getBranches().isEmpty() &&
+      obj.getBranches().all(b -> b.isArray != Some(true))
+    ) ->
+      obj
+    | _ -> return fallbackObj()
+    };
+    targetBranches = targetObj.getBranches();
+    targetCall = targetBranches[0].call;
+    states = mutable Vector<ObjectSpreadState>[];
+    for (tb in targetBranches) {
+      states.push(ObjectSpreadState::fromTFields(tb))
+    };
+    tupleElts = expandedSources.clauses.getObject().flatMap(obj -> {
+      branches = obj.getBranches();
+      if (branches.size() != 1) return None();
+      b = branches[0];
+      if (b.isArray != Some(true)) return None();
+      lenField = b.maybeGet("length") match {
+      | Some(f) -> f
+      | None() -> return None()
+      };
+      len = expandType(lenField.get).getSingleConstant() match {
+      | Some(TPrimValue(TNum(), Some(lits), _)) ->
+        lits.singleElt() match {
+        | Some(PrimLiteral(_, v, _)) -> v.toIntOption()
+        | None() -> None()
+        }
+      | _ -> None()
+      } match {
+      | Some(n) if (n >= 0) -> n
+      | _ -> return None()
+      };
+      elts = mutable Vector<TType>[];
+      for (i in Range(0, len)) {
+        b.maybeGet(i.toString()) match {
+        | Some(f) -> elts.push(f.get)
+        | None() -> return None()
+        }
+      };
+      Some(elts.toArray())
+    }) match {
+    | Some(elts) -> elts
+    | None() -> return fallbackObj()
+    };
+    for (srcTy in tupleElts) {
+      expSrc = expandType(srcTy);
+      if (expSrc.isBottom()) return TType::bottom(errPos);
+      if (expSrc.isTop() || expSrc.clauses.any(c -> !c.vars.isEmpty())) {
+        return fallbackObj()
+      };
+      sTypes = expSrc.clauses.getSTypes() match {
+      | Some(st) -> st
+      | None() -> return fallbackObj()
+      };
+      sourceBranches = mutable Vector<TFields>[];
+      sawNoopPrimitive = false;
+      for (stype in sTypes.values()) {
+        stype match {
+        | obj @ TObject _ ->
+          for (b in obj.getBranches()) {
+            // An abstract SKJS_AssignSource may carry arbitrary unknown fields
+            // that overwrite target properties; degrade soundly to open `{}`.
+            if (b.acceptsAnyClosedNamedField) return fallbackObj();
+            sourceBranches.push(
+              b.filterFields(f -> !(f.isOptional && f.get.isBottom())),
+            )
+          }
+        | TPrimUnit(TVoid(), _)
+        | TPrimString(_, _) ->
+          return fallbackObj()
+        | TPrimValue _
+        | TPrimUnit _ ->
+          !sawNoopPrimitive = true
+        }
+      };
+      if (sourceBranches.isEmpty() && sawNoopPrimitive) continue;
+      if (sourceBranches.isEmpty()) return fallbackObj();
+      newStates = mutable Vector[];
+      seenByHash = mutable Map<UInt64, mutable Vector<ObjectSpreadState>>[];
+      overflow = false;
+      pushState = candidate -> {
+        bucket = seenByHash.getOrAdd(candidate.xxhash().value, () ->
+          mutable Vector[]
+        );
+        if (bucket.all(seen -> !seen.dedupEquals(candidate))) {
+          bucket.push(candidate);
+          newStates.push(candidate);
+          newStates.size() > kMaxObjectBranches
+        } else {
+          false
+        }
+      };
+      for (state in states) {
+        for (branch in sourceBranches) {
+          if (
+            pushState(
+              ObjectSpreadState::merge(subst, this, state, branch, errPos),
+            )
+          ) {
+            !overflow = true;
+            break void
+          }
+        };
+        if (overflow) break void;
+        if (sawNoopPrimitive && pushState(state)) {
+          !overflow = true;
+          break void
+        }
+      };
+      if (overflow) {
+        !states = mutable Vector[
+          ObjectSpreadState::degrade(
+            subst,
+            this,
+            states,
+            sourceBranches,
+            sawNoopPrimitive,
+            errPos,
+          ),
+        ]
+      } else {
+        !states = newStates
+      }
+    };
+    branches = mutable Vector<TFields>[];
+    for (state in states) {
+      branches.push(state.toClosedTFields(errPos, targetCall))
+    };
+    TType::single(
+      if (branches.size() == 1) {
+        TObject::createSingleBranch(branches[0], None(), errPos)
+      } else {
+        TObject::createFromBranches(branches, errPos)
+      },
+    )
+  }
+
   // A type alias may defer a projection until instantiated, but a generic
   // body must not validate against an approximation that its callers later
   // specialize. Known shapes with symbolic field/element types remain valid.
@@ -6402,6 +6721,7 @@ base class TEnv{
           | TInter _ -> None()
           | TClosed _ -> None()
           | TWritablePatch _ -> None()
+          | TAssignMerge _ -> None()
           | tvar @ TVar _ -> Some(scratch.get(argEnv, tvar, Covariant()))
           | arrLit @ TArrayLit _ ->
             Some(ArrayLitTyping::expand(scratch, argEnv, arrLit))
