@@ -69,7 +69,9 @@ function testClassInheritance(): void {
   console.log("Derived class 2:", derived2.getInfo());
 
   // Test that inheritance works properly
+  // @skjs-expect-warning This condition is always true
   console.log("derived1 instanceof BaseClass:", derived1 instanceof BaseClass);
+  // @skjs-expect-warning This condition is always true
   console.log("derived2 instanceof BaseClass:", derived2 instanceof BaseClass);
 }
 
