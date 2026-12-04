@@ -34,12 +34,20 @@ base class SymbolicPos uses Orderable, Hashable, XXHashable {
   | SPSynthetic(base, id) -> `synthetic(${base}#${id})`
 }
 
+fun isInternalIdentifier(name: String): Bool {
+  name.startsWith("SKJS_") || name.startsWith("__SKJS_")
+}
+
 mutable class Lexer private {
   mutable currentSymbol: SymbolicPos = SPTopLevel(),
   mutable currentSymbolPos: Int = -1,
 
   // Track unique symbol locations encountered during parsing
   symbolLocations: mutable Map<SymbolicPos, Int> = mutable Map[],
+
+  // Track SKJS-internal identifiers (`SKJS_*`, `__SKJS_*`) encountered during
+  // lexing, keyed by start offset so lookahead/backtracking never duplicates.
+  internalIdents: mutable Map<Int, (PosRange, String)> = mutable Map[],
 
   // The name of the file that we are lexing
   fileName: FPath,
@@ -709,8 +717,25 @@ mutable class Lexer private {
     | None() -> tokOpt
     | Some(tok) ->
       this.!pos = tok.posEnd.value;
+      if (tok.kind is TKVar()) {
+        start = tok.posStart.value;
+        c = this.contents[start];
+        if (c == 'S' || c == '_' || c == '\\') {
+          name = decodeIdentifierName(this.getTokenRawStringContent(tok));
+          if (isInternalIdentifier(name)) {
+            this.internalIdents.set(start, (this.posRange(tok), name))
+          }
+        }
+      };
       tokOpt
     }
+  }
+
+  readonly fun getInternalIdents(): Array<(PosRange, String)> {
+    this.internalIdents.items()
+      .collect(Array)
+      .sortedBy(entry ~> entry.i0)
+      .map(entry -> entry.i1)
   }
 
   // Record a symbol location for tracking - only stores first occurrence

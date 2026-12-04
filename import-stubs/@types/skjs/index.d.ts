@@ -614,12 +614,6 @@ declare class Error {
   constructor(cause?: string);
 }
 
-// Awaited<T>: recursively unwraps thenables (`Promise` / `PromiseLike` /
-// any object with a callable `then` whose first parameter is a callable).
-// SKJS_Awaited is a reserved name the checker gives awaited semantics;
-// Awaited is a plain alias for it (matching TypeScript's lib.es5 Awaited<T>).
-type Awaited<T> = SKJS_Awaited<T>;
-
 // The minimal thenable shape, as in lib.es5. Callbacks return
 // `U | PromiseLike<U>` (not `U | Promise<U>`) both here and in Promise so
 // that Promise<T> <: PromiseLike<T> holds.
@@ -641,9 +635,7 @@ declare class Promise<T> {
   then<U>(onfulfilled: (value: T) => U | PromiseLike<U>): Promise<U>;
   catch<U>(onrejected: (reason: unknown) => U | PromiseLike<U>): Promise<T | U>;
   finally(onfinally: () => void): Promise<T>;
-  static resolve(): Promise<void>;
-  static resolve<T>(value: T): Promise<Awaited<T>>;
-  static resolve<T>(value: T | PromiseLike<T>): Promise<Awaited<T>>;
+  static resolve<T>(value: T): Promise<T>;
   static reject(reason: unknown): Promise<never>;
   static all<T>(values: ReadonlyArray<Promise<T>>): Promise<Array<T>>;
 }

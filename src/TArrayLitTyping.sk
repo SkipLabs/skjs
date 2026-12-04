@@ -137,22 +137,6 @@ class ArrayLitTyping() {
     TType::inst(Name(arrLit.selector.pos(), "Array"), TArgs(Array[eltType]))
   }
 
-  // Materialize an array literal escaping an isolated scratch `Subst` (e.g.
-  // `TEnv::unannotatedVarType`): preserve an already-committed representation
-  // (such as a contextual tuple), and otherwise materialize uncommitted
-  // literals as `Array<U>` (matching `tsc` and sound under subsequent
-  // mutations like `.push()`).
-  static fun materializeForScratch(
-    subst: mutable Subst,
-    tenv: TEnv,
-    arrLit: TArrayLit,
-  ): TType {
-    ArrayLitTyping::arrayLitCommittedType(subst, tenv, arrLit) match {
-    | Some(ty) -> ty
-    | None() -> ArrayLitTyping::arrayLitToArrayTType(subst, tenv, arrLit)
-    }
-  }
-
   // Seals the representation choice until the enclosing transaction rolls back.
   static private fun arrayLitCommitType(
     subst: mutable Subst,
@@ -375,8 +359,7 @@ class ArrayLitTyping() {
           todo.extend(part.insts)
         };
         TType::bottom(type.pos)
-      | TClosed(_, inner)
-      | TAwaited(_, inner) ->
+      | TClosed(_, inner) ->
         todo.extend(inner.insts);
         TType::bottom(type.pos)
       | literal @ TArrayLit _ ->
