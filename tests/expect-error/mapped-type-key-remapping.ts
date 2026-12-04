@@ -433,28 +433,31 @@ type BadInferAs = {
 };
 
 // 19. Nested abstract type parameters in mapped-type `as` conditionals
-//     currently escape `expandedHasAbstract` and silently collapse to the false
-//     branch instead of reporting SKJS9020 (SkipLabs/skjs#76).
+//     are detected as abstract and rejected with SKJS9020 outside alias
+//     validation rather than silently evaluating to the false branch (SkipLabs/skjs#76).
 function nestedAbstractObjAs<T>(x: {
+  // @skjs-expect-error Conditional types with abstract operands in a mapped type 'as' clause are not yet supported by SKJS
   [K in "a" as { readonly v: T } extends { readonly v: string }
     ? K
     : never]: number;
 }): void {
-  __SKJS_show_expanded(x, "{}");
+  void x;
 }
 
 function nestedAbstractArrAs<T>(x: {
+  // @skjs-expect-error Conditional types with abstract operands in a mapped type 'as' clause are not yet supported by SKJS
   [K in "a" as T[] extends string[] ? never : K]: number;
 }): void {
-  __SKJS_show_expanded(x, "{ a: number; }");
+  void x;
 }
 
 function nestedAbstractFnAs<T>(x: {
+  // @skjs-expect-error Conditional types with abstract operands in a mapped type 'as' clause are not yet supported by SKJS
   [K in "a" as ((v: T) => void) extends (v: string) => void
     ? K
     : never]: number;
 }): void {
-  __SKJS_show_expanded(x, "{}");
+  void x;
 }
 
 // Generic function type `<U>(x: U) => U` has only a *bound* type parameter `U`

@@ -4791,8 +4791,14 @@ base class TEnv{
     expanded match {
     | None() -> false
     | Some((insts, clauses)) ->
-      !insts.isEmpty() ||
+      if (
+        !insts.isEmpty() ||
         clauses.any(c -> !c.vars.isEmpty() || c.stypes is None())
+      ) {
+        return true
+      };
+      scan = mutable AbstractTypeScan{};
+      clauses.any(c -> scan.scanClause(c))
     }
   }
 
