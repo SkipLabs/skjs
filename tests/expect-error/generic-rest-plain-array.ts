@@ -13,23 +13,26 @@ function makeRest<T extends readonly string[]>(...args: T): T {
   return args;
 }
 
-// PINNED SOUNDNESS HOLE: `makeRest<MyArray>("a", "b")` returns a plain Array,
-// not a `MyArray`, so `r1.tag` is `undefined` at runtime despite being typed `number`.
+// `makeRest<MyArray>("a", "b")` returns a plain Array at runtime, not a
+// `MyArray`, so it must be rejected.
 function testArraySubclass(): number {
+  // @skjs-expect-error Rest arguments are always a plain Array at runtime and cannot satisfy this rest parameter type
   const r1: MyArray = makeRest<MyArray>("a", "b");
   return r1.tag;
 }
 
-// PINNED SOUNDNESS HOLE: `makeRest<TaggedArray>("a", "b")` returns a plain Array
-// without `.tag`, so `r2.tag` is `undefined` at runtime.
+// `makeRest<TaggedArray>("a", "b")` returns a plain Array without `.tag`, so
+// it must be rejected.
 function testTaggedArray(): number {
+  // @skjs-expect-error Rest arguments are always a plain Array at runtime and cannot satisfy this rest parameter type
   const r2: TaggedArray = makeRest<TaggedArray>("a", "b");
   return r2.tag;
 }
 
-// PINNED SOUNDNESS HOLE: `makeRest<TaggedTuple>("a", "b")` returns a plain Array
-// without `.tag`, so `r3.tag` is `undefined` at runtime.
+// `makeRest<TaggedTuple>("a", "b")` returns a plain Array without `.tag`, so
+// it must be rejected.
 function testTaggedTuple(): number {
+  // @skjs-expect-error Rest arguments are always a plain Array at runtime and cannot satisfy this rest parameter type
   const r3: TaggedTuple = makeRest<TaggedTuple>("a", "b");
   return r3.tag;
 }
