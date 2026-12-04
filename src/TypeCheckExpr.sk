@@ -3135,7 +3135,7 @@ extension class TypeChecker {
       } else {
         this.defMap.getAll(tcenv, name).any(def ->
           def match {
-          | FDVar(VDKConst(), _, _, Some(init)) ->
+          | FDVar(VDKConst(), _, _, Some(init), _) ->
             init.value match {
             | AsConst(sub) -> sub.isLiteral()
             | _ -> init.isLiteral()
@@ -3502,7 +3502,7 @@ extension class TypeChecker {
             // EnumMemberDef is only synthesized in type position, never
             // returned by a value-position (typeOnly=false) lookup.
             | EnumMemberDef _ -> void
-            | FDVar(kind, name, type, value) ->
+            | FDVar(kind, name, type, value, isAmbient) ->
               if (!(kind is VDKConst _) && !this.allowToplevelLetVar) {
                 tcenv.error(
                   Array[
@@ -3516,7 +3516,9 @@ extension class TypeChecker {
               };
               break type match {
               | None() ->
-                if (this.allowToplevelLetVar && !(kind is VDKConst _)) {
+                if (isAmbient && kind is VDKConst() && value is None()) {
+                  TType::ambientConstantPlaceholder(pos, name)
+                } else if (this.allowToplevelLetVar && !(kind is VDKConst _)) {
                   // `allowToplevelLetVar`: a top-level let/var reference reads
                   // at its (widened) initializer's type.
                   value match {
@@ -6649,7 +6651,7 @@ extension class TypeChecker {
   ): void {
     for (def in this.defMap.getAll(tcenv, n, false, false)) {
       def match {
-      | FDVar(kind, _, type, value) ->
+      | FDVar(kind, _, type, value, _) ->
         target = type match {
         | Some(t) ->
           (this with {suppressTypeWarnings => true}).normalize(

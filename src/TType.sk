@@ -495,6 +495,25 @@ class TType private {
     )
   }
 
+  // Purely symbolic opaque type for an ambient constant declared with no type
+  // annotation and no initializer (`declare const X;` or `.d.ts` `export const
+  // X;`). Like `missingAnnotationPlaceholder`, it is a subtype of nothing but
+  // itself and `unknown`, and nothing concrete is a subtype of it. Its
+  // identity is keyed on the declaration's own name and defining file, so
+  // re-exports and import aliases share one atom while same-named ambient
+  // constants in different modules remain distinct.
+  static fun ambientConstantPlaceholder(pos: PosRange, declName: Name): TType {
+    placeholderName = `${kAmbientConstantPlaceholderPrefix}${declName.value}`;
+    TType::fromTParam(
+      pos,
+      TParam(
+        placeholderName,
+        declName.pos.fileName,
+        Id::createSynthetic(`${placeholderName}@${declName.pos.fileName}`),
+      ),
+    )
+  }
+
   // Abstract `keyof` placeholder: carries the abstract type parameter(s)
   // constrained to `string | number | symbol` (`PropertyKey`), so alias
   // validation and detached probes preserve abstractness while remaining
@@ -3223,21 +3242,32 @@ const kFunctionBrandFieldName: String = "__SKJS_isFunction";
 // identifiers and never contain '.', so the first '.' separates the two
 // (a quoted field name may itself contain '.').
 const kMissingTypeAnnotationPrefix: String = "Missing_type_annotation_for_";
+const kAmbientConstantPlaceholderPrefix: String = "Ambient_constant_without_type_";
 
 // If `name` is a synthetic missing-annotation placeholder (see
-// kMissingTypeAnnotationPrefix), returns an actionable noun phrase naming
-// the field and its class, e.g.
-// `field "x" of class "C" without a type annotation`. Diagnostics render
-// the placeholder through this instead of leaking the internal name
-// (#1094); the phrase is participial so it still reads grammatically
-// inside `Type '...' is not assignable to type '...'`.
+// kMissingTypeAnnotationPrefix and kAmbientConstantPlaceholderPrefix), returns
+// an actionable noun phrase naming the un-annotated field or ambient constant,
+// e.g. `field "x" of class "C" without a type annotation` or
+// `ambient constant "X" without a type annotation`. Diagnostics render the
+// placeholder through this instead of leaking the internal name (#1094); the
+// phrase is participial so it still reads grammatically inside
+// `Type '...' is not assignable to type '...'`.
 fun missingAnnotationPlaceholderDescription(name: String): ?String {
-  if (!name.startsWith(kMissingTypeAnnotationPrefix)) return None();
-  (className, fieldName) = name
-    .stripPrefix(kMissingTypeAnnotationPrefix)
-    .splitFirst(".");
-  if (fieldName == "") return None();
-  Some(`field "${fieldName}" of class "${className}" without a type annotation`)
+  if (name.startsWith(kMissingTypeAnnotationPrefix)) {
+    (className, fieldName) = name
+      .stripPrefix(kMissingTypeAnnotationPrefix)
+      .splitFirst(".");
+    if (fieldName == "") return None();
+    Some(
+      `field "${fieldName}" of class "${className}" without a type annotation`,
+    )
+  } else if (name.startsWith(kAmbientConstantPlaceholderPrefix)) {
+    constName = name.stripPrefix(kAmbientConstantPlaceholderPrefix);
+    if (constName == "") return None();
+    Some(`ambient constant "${constName}" without a type annotation`)
+  } else {
+    None()
+  }
 }
 // Synthetic index signatures on object literals.
 //

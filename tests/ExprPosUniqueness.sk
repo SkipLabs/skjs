@@ -262,7 +262,7 @@ mutable class ExprPosCollector{
     | SKJS.Global(ds)
     | SKJS.Namespace(_, ds) ->
       ds.each(x -> this.visitDef(x))
-    | SKJS.VarDefs(_, vds) ->
+    | SKJS.VarDefs(_, vds, _) ->
       for (vd in vds) {
         this.visitPattern(vd.pat);
         vd.type.each(t -> this.visitType(t));

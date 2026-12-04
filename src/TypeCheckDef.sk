@@ -124,8 +124,8 @@ extension class TypeChecker {
     defs.filterMap(def -> {
       def.value match {
       | e @ Expr _ -> Some(Stmt(e.pos, StmtExpr(e)))
-      | Export(VarDefs(kind, varDefs))
-      | VarDefs(kind, varDefs) ->
+      | Export(VarDefs(kind, varDefs, false))
+      | VarDefs(kind, varDefs, false) ->
         bindings = varDefs.map(vd -> Binding(vd.pat, vd.type, vd.value));
         bindingKind = kind match {
         | VDKConst() -> BKConst()
@@ -179,8 +179,8 @@ extension class TypeChecker {
       subst = Subst::createCheckingOwner(tcenvl);
       this.funDef(subst, None(), fd, fd.cgNode.fromSome());
       this.checkFunOverloadGroup(tcenvl, fd)
-    | Declare(VarDefs(_, varDefs))
-    | ExportDeclare(VarDefs(_, varDefs)) ->
+    | Declare(VarDefs(_, varDefs, _))
+    | ExportDeclare(VarDefs(_, varDefs, _)) ->
       for (varDef in varDefs) {
         varDef.type.each(t -> checkUniqueSymbolReadonly(tcenvl, t))
       }
@@ -253,7 +253,11 @@ extension class TypeChecker {
     | Import _ -> void
     | c @ Class _ -> this.class_(tcenvl, c)
     | en @ Enum _ -> this.checkEnum(tcenvl, en)
-    | VarDefs(kind, varDefs) -> this.varDefs(tcenvl, kind, varDefs)
+    | VarDefs(_, varDefs, true) ->
+      for (varDef in varDefs) {
+        varDef.type.each(t -> checkUniqueSymbolReadonly(tcenvl, t))
+      }
+    | VarDefs(kind, varDefs, false) -> this.varDefs(tcenvl, kind, varDefs)
     | td @ TypeDef _ -> this.typeDef(tcenvl, td)
     }
   }

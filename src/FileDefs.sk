@@ -563,7 +563,7 @@ base class FileDef {
     | TypeDef{name => n} -> Some(n.pos)
     | Class{name => n} -> Some(n.pos)
     | Enum(_, n, _, _) -> Some(n.pos)
-    | FDVar(_, n, _, _) -> Some(n.pos)
+    | FDVar(_, n, _, _, _) -> Some(n.pos)
     | FDNamespace(_, posOpt, _) -> posOpt
     | FDTypeOnlyEdge _ -> None()
     | EnumMemberDef(_, member) -> Some(member.pos)
@@ -581,6 +581,7 @@ class FDVar(
   name: Name,
   type: ?Type,
   value: ?Expr,
+  isAmbient: Bool = false,
 ) extends FileDefElt
 class FDNamespace(
   typeOnly: Bool,
@@ -1043,11 +1044,11 @@ mutable class FileDefsState private {
     | d @ TopLevelFunDef{name => FNNormal(fname)} ->
       this.pushDef(fname, d, isExport)
 
-    | VarDefs(k, varDefs) ->
+    | VarDefs(k, varDefs, isAmbient) ->
       for (varDef in varDefs) {
         varDef.pat.value match {
         | PVar(exportName) ->
-          d = FDVar(k, exportName, varDef.type, varDef.value);
+          d = FDVar(k, exportName, varDef.type, varDef.value, isAmbient);
           this.pushDef(exportName, d, isExport)
         | _ ->
           this.fileErrors.push(

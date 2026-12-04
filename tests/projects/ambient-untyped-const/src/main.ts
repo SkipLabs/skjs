@@ -13,7 +13,9 @@ function sameDeclaration(): void {
 // Distinct declarations with the same name in different modules are
 // incompatible.
 function distinctModules(): void {
-  // FIXME: should reject assigning SharedB (from b.ts) to typeof SharedA (from a.ts)
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  // @skjs-expect-error-line2 Type 'ambient constant "Shared" without a type annotation#2'
+  // @skjs-expect-error-line3 is not assignable to type 'ambient constant "Shared" without a type annotation#1'
   const x: typeof SharedA = SharedB;
   const _x = x;
 }
@@ -25,6 +27,8 @@ function implicitDtsOpaque(): unknown {
 }
 
 function implicitDtsIntoNumber(): number {
-  // FIXME: should reject assigning opaque .d.ts constant to number
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  // @skjs-expect-error-line2 Type 'ambient constant "Implicit" without a type annotation'
+  // @skjs-expect-error-line3 is not assignable to type 'number'
   return Implicit;
 }
