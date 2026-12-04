@@ -3468,6 +3468,22 @@ extension class TypeChecker {
     }
   }
 
+  private fun checkSelfCompare(
+    tcenv: mutable TCEnv,
+    pos: PosRange,
+    e1: Expr,
+    e2: Expr,
+  ): void {
+    (static::pureAccessPath(e1), static::pureAccessPath(e2)) match {
+    | (Some(p1), Some(p2)) if (p1 == p2) ->
+      tcenv.warning(
+        Array[(pos, "Comparing to itself is potentially pointless")],
+        ESLintCode("no-self-compare"),
+      )
+    | _ -> void
+    }
+  }
+
   // Both operands expand to their simple-type branches and the comparison is
   // flagged when no branch pair can overlap. getSTypes over-approximates the
   // operand types, so disjoint branch sets soundly imply disjoint types;
@@ -3570,7 +3586,8 @@ extension class TypeChecker {
               ),
             ],
             SKJSCode(2040),
-          )
+          );
+          return void
         } else if (
           // Comparing against a literal is exempt. When
           // `exemptConstantRechecks` is enabled, re-checking a narrowed
@@ -3597,12 +3614,14 @@ extension class TypeChecker {
               ),
             ],
             SKJSCode(2074),
-          )
+          );
+          return void
         }
       | _ -> void
       }
     | _ -> void
-    }
+    };
+    this.checkSelfCompare(tcenv, pos, e1, e2)
   }
 
   // Whether `target` is a binding (or field on a binding) whose declared type
@@ -5104,6 +5123,7 @@ extension class TypeChecker {
         _ = this.nonVoidExpr(pos, tcenv, e1, true);
         _ = this.nonVoidExpr(pos, tcenv, e2, true);
         this.checkNaNComparison(tcenv, pos, e1, e2);
+        this.checkSelfCompare(tcenv, pos, e1, e2);
         TType::single(TPrimValue::boolean(pos))
 
       | op_ @ LazyLogicalOperator() ->
@@ -5194,6 +5214,7 @@ extension class TypeChecker {
         kind1 = getExprPrimKind(e1);
         kind2 = getExprPrimKind(e2);
         this.checkNaNComparison(tcenv, pos, e1, e2);
+        this.checkSelfCompare(tcenv, pos, e1, e2);
         (kind1, kind2) match {
         | (Some(k1), Some(k2)) if (k1 != k2) ->
           tcenv.error(
