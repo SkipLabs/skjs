@@ -691,14 +691,16 @@ union/intersection member, or a reference's arguments) denotes nothing.
 
 ### 38. Builtin Stubs: `JSON.stringify` and `Object.assign` (Stricter than TypeScript)
 
-- **`JSON.stringify` returns `string | undefined`**:
-  - **Rule**: `JSON.stringify(value: unknown, replacer?: ((key: string, value: unknown) => unknown) | ReadonlyArray<string | number> | null, space?: string | number): string | undefined`.
-  - **TypeScript difference**: `lib.es5` types `JSON.stringify` as returning `string`, which is unsound because `JSON.stringify` returns `undefined` at runtime for `undefined`, functions, symbols, objects whose `toJSON()` returns `undefined`, or values omitted by a replacer. Callers must narrow the result (e.g. `if (s === undefined) ...` or `JSON.stringify(x) ?? ""`) before using string operations. The replacer callback's `value` parameter is `unknown` (matching recursive traversal of nested properties rather than only the root input type).
+- **`JSON.stringify` returns `string` on the provably safe domain and `string | undefined` otherwise**:
+  - **Rule**: `JSON.stringify` has two overloads in `import-stubs/@types/skjs/index.d.ts`:
+    1. Safe-domain overload returning `string`: `stringify(value: string | number | boolean | null | { toJSON(key: string): string | number | boolean | null }, replacer?: ReadonlyArray<string | number> | null, space?: string | number): string`.
+    2. General overload returning `string | undefined`: `stringify(value: unknown, replacer?: ((key: string, value: unknown) => unknown) | ReadonlyArray<string | number> | null, space?: string | number): string | undefined`.
+  - **TypeScript difference**: `lib.es5` types `JSON.stringify` as unconditionally returning `string`, which is unsound because `JSON.stringify` returns `undefined` at runtime for `undefined`, functions, symbols, objects (including `ReadonlyArray` subclasses or open objects) whose `toJSON()` returns `undefined`, or values omitted by a replacer function. SKJS returns `string` only when ECMA-262 guarantees a string result (JSON-serializable primitives `string | number | boolean | null` or objects with a `toJSON(key: string)` method returning one, without a function replacer); all other inputs return `string | undefined` so callers must narrow the result (e.g. `if (s === undefined) ...` or `JSON.stringify(x) ?? ""`) before using string operations. The replacer callback's `value` parameter is `unknown` (matching recursive traversal of nested properties rather than only the root input type).
 - **`Object.assign` is disallowed**:
   - **Rule**: `Object.assign` is omitted from `import-stubs/@types/skjs/index.d.ts` (alongside `Object.create`, `defineProperty`, `freeze`, `getPrototypeOf`, and `setPrototypeOf`), so calls report `Property 'assign' does not exist on this type`.
   - **TypeScript difference**: `lib.es5` declares `Object.assign<T extends object, U>(target: T, source: U): T & U`, which mutates `target` in place with unchecked properties from `source` — overwriting fields with incompatible types, mutating `readonly` fields, and copying hidden extra properties from open structural source types — while existing references to `target` keep type `T`.
   - **Workaround**: Create a fresh object using object spread (`{ ...a, ...b }`, rule 28) or assign individual mutable fields explicitly.
-- **Verified by**: `tests/expect-error/builtin-json-stringify-object-assign.ts`
+- **Verified by**: `tests/expect-error/builtin-json-stringify-object-assign.ts`, `tests/expect-error/json-stringify-safe-overload.ts`
 
 ### 39. Branded Primitive Types
 

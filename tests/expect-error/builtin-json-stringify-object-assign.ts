@@ -59,7 +59,7 @@ function stringifyWithNullReplacer(o: { a: number }): string | undefined {
 // property values (not only the root type), so assuming `v: { a: number }`
 // crashes at runtime when stringify visits `o.a` (a number).
 function stringifyTypedReplacerSoundness(o: { a: number }): string | undefined {
-  // @skjs-expect-error Argument is not assignable to the parameter's type
+  // @skjs-expect-error No overload matches this call
   return JSON.stringify(o, (_k: string, v: { a: number }) => ({
     a: v.a + 1,
   }));
