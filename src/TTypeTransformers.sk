@@ -400,6 +400,7 @@ mutable class MaterializeScratchType(
     | TSInst(name, targs) -> Success(TSInst(name, this.targs(env, targs)))
     | tInter @ TInter _ -> tInter.map(x -> this.type(env, x))
     | TClosed(pos, inner) -> Success(TClosed(pos, this.type(env, inner)))
+    | TAwaited(pos, inner) -> Success(TAwaited(pos, this.type(env, inner)))
     }
   }
 }
