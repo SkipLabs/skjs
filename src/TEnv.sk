@@ -4856,16 +4856,20 @@ base class TEnv{
     };
     nakedParam match {
     | Some(paramName) ->
-      checkShape = this.materializeReadContext<MappedKeyShape>(
+      this.materializeReadContext<?Array<TType>>(
         tcenvb,
         errPos,
-        context -> TEnv::mappedKeyFrom(context.expandVectors(checkTy, None())),
+        context ->
+          TEnv::concreteUnionMembersFrom(
+            context.expandVectors(checkTy, None()),
+          ),
         (scratch, readEnv) ->
-          TEnv::mappedKeyFrom(checkTy.expandToVectors(scratch, readEnv, None()))
+          TEnv::concreteUnionMembersFrom(
+            checkTy.expandToVectors(scratch, readEnv, None()),
+          )
         ,
-      );
-      if (checkShape.valid && !checkShape.isAbstract) {
-        atoms = TEnv::keyAtomsFromShape(checkShape, checkAst.pos);
+      ) match {
+      | Some(atoms) ->
         if (atoms.isEmpty()) {
           // `never extends U ? X : Y` distributes to `never`.
           return TType::bottom(pos)
@@ -4887,6 +4891,7 @@ base class TEnv{
           };
           return TType::unionStructuralN(pos, results)
         }
+      | None() -> void
       }
     | None() -> void
     };
@@ -4897,30 +4902,73 @@ base class TEnv{
     }
   }
 
-  private static fun keyAtomsFromShape(
-    shape: MappedKeyShape,
-    pos: PosRange,
-  ): Array<TType> {
-    atoms = mutable Vector<TType>[];
-    if (shape.hasString) {
-      atoms.push(TType::single(TPrimString::full(pos)))
-    };
-    if (shape.hasNumber) {
-      atoms.push(TType::single(TPrimValue::number(pos)))
-    };
-    if (shape.hasSymbol) {
-      atoms.push(TType::single(TPrimValue::symbol(pos)))
-    };
-    for (s in shape.stringLiterals) {
-      atoms.push(TType::single(TPrimString::single(s, pos)))
-    };
-    for (n in shape.numberLiterals) {
-      atoms.push(TType::single(TPrimValue::single(TNum(), n, pos)))
-    };
-    for (sym in shape.symbolLiterals) {
-      atoms.push(TType::single(TPrimValue::single(TSymbol(), sym, pos)))
-    };
-    atoms.toArray()
+  // Decompose a concrete expanded type into its individual union members for
+  // distributive conditional type evaluation (`T extends U ? X : Y` with a
+  // naked type parameter `T`). Splits finite literal sets, `boolean` into
+  // `false | true` (matching TypeScript), and multi-branch `TObject` unions
+  // into individual branches while preserving brands on each clause.
+  // Returns `None()` for `unknown` (top — not a union) and `Some(Array[])`
+  // for `never` (bottom — distributes to `never`).
+  private static fun concreteUnionMembersFrom(
+    expanded: ?(mutable Vector<TInst>, mutable Vector<Clause>),
+  ): ?Array<TType> {
+    expanded match {
+    | None() -> None()
+    | Some((insts, clauses)) ->
+      if (!insts.isEmpty()) return None();
+      members = mutable Vector<TType>[];
+      emitSType = (st: SType, brands: ArraySet<TBrandEntry>) -> {
+        if (brands.isEmpty()) {
+          members.push(TType::single(st))
+        } else {
+          Clause::create(
+            ArraySet::empty(),
+            Some(STypes::single(st)),
+            brands,
+          ).each(c ->
+            members.push(TType::ofClauses(st.pos, Clauses::singleClause(c)))
+          )
+        }
+      };
+      for (clause in clauses) {
+        clause.stypes match {
+        | None() -> return None()
+        | Some(stypes) ->
+          for (stype in stypes) {
+            stype match {
+            | TPrimValue(TBool(), None(), p) ->
+              emitSType(TPrimValue::single(TBool(), "false", p), clause.brands);
+              emitSType(TPrimValue::single(TBool(), "true", p), clause.brands)
+            | TPrimValue(kind, Some(lits), p) ->
+              for (lit in lits.values()) {
+                emitSType(
+                  TPrimValue::single(kind, lit.val, p, lit.userVal),
+                  clause.brands,
+                )
+              }
+            | TPrimString(Some(lits), p) ->
+              for (lit in lits.values()) {
+                emitSType(TPrimString::single(lit.val, p), clause.brands)
+              }
+            | obj @ TObject(_, _, p) ->
+              branches = obj.getBranches();
+              if (branches.size() == 1) {
+                emitSType(obj, clause.brands)
+              } else {
+                for (fields in branches) {
+                  emitSType(
+                    TObject::createSingleBranch(fields, None(), p),
+                    clause.brands,
+                  )
+                }
+              }
+            | _ -> emitSType(stype, clause.brands)
+            }
+          }
+        }
+      };
+      Some(members.toArray())
+    }
   }
 
   // Merge two mapped-type output fields colliding on the same output key.
