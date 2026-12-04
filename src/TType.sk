@@ -469,7 +469,9 @@ class TType private {
   //   - Object field defaults: (fieldType \ undefined) | default
   //   - Array destructuring defaults: same pattern
   //   - Constant-based refinement: `x.kind !== "foo"` narrows x.kind
-  // For TPrimUnit (undefined/null/void): drops the matching unit entirely.
+  // For TPrimUnit (undefined/null): drops the matching unit entirely (`void`
+  // is not a singleton constant — `() => T <: () => void` lets any runtime
+  // value inhabit `void`, so `void` is never removed as a constant).
   // For TPrimValue with literals: subtracts literals; drops if empty.
   // For TPrimValue full TBool (no literals): computes exact complement
   // (boolean - true = false) since the full set is {true, false}.
@@ -496,7 +498,11 @@ class TType private {
       stypesOpt.map(stypes ->
         stypes.filterMap(stype ->
           (stype, prim) match {
-          | (TPrimUnit(k1, _), TPrimUnit(k2, _)) if (k1 == k2) -> None()
+          | (
+            TPrimUnit(k1, _),
+            TPrimUnit(k2, _),
+          ) if (k1 == k2 && !(k1 is TVoid())) ->
+            None()
           | (
             TPrimValue(k1, Some(lits1), pos),
             TPrimValue(k2, Some(lits2), _),
@@ -986,9 +992,14 @@ class TType private {
       | Some(stypes) ->
         if (
           !stypes.all(stype ->
-            stype is TPrimUnit _ ||
-              stype is TPrimValue _ ||
-              stype is TPrimString _
+            stype match {
+            | TPrimUnit(TVoid(), _) -> false
+            | TPrimUnit _
+            | TPrimValue _
+            | TPrimString _ ->
+              true
+            | TObject _ -> false
+            }
           )
         ) {
           return false
@@ -2704,7 +2715,7 @@ base class TPrim extends SType {
 
   fun sameConstant(other: TPrim): Bool {
     (this, other) match {
-    | (TPrimUnit(k1, _), TPrimUnit(k2, _)) -> k1 == k2
+    | (TPrimUnit(k1, _), TPrimUnit(k2, _)) -> k1 == k2 && !(k1 is TVoid())
     | (TPrimValue(k1, Some(l1), _), TPrimValue(k2, Some(l2), _)) ->
       k1 == k2 && l1.size() == 1 && l1 == l2
     | (TPrimString(Some(l1), _), TPrimString(Some(l2), _)) ->
@@ -4196,7 +4207,9 @@ class STypes private (
       stype match {
       | prim @ TPrimValue(_, Some(lits), _) if (lits.size() == 1) -> Some(prim)
       | prim @ TPrimString(Some(lits), _) if (lits.size() == 1) -> Some(prim)
-      | prim @ TPrimUnit _ -> Some(prim)
+      | prim @ TPrimUnit(TNull(), _)
+      | prim @ TPrimUnit(TUndefined(), _) ->
+        Some(prim)
       | _ -> None()
       }
     )
