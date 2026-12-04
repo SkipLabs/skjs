@@ -28,3 +28,7 @@ Never mask AI assistance. When AI wrote or co-wrote a change:
 
 - Update `skjs-rules.md` (and `docs/typescript-soundness-holes.md` when relevant) in the same commit or PR when changing what SKJS accepts or rejects. Only document differences from standard TypeScript, with concrete examples.
 - Keep PR descriptions concise: summary and motivation only — don't enumerate every changed file.
+
+## Rebasing onto `main`
+
+- **Check for silent `SKJSCode(...)` collisions**: Whenever rebasing a PR that introduces a new `SKJSCode(NNNN)`, verify that `origin/main` has not claimed the same code in another file (`git grep "SKJSCode(NNNN)" origin/main -- src/`). Because two PRs often add diagnostics in different files, `git rebase` will not report a merge conflict; renumber the PR's code to the next unused number in the same range across `src/`, comments, tests, `skjs-rules.md`, and the commit message before pushing.

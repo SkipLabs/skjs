@@ -9,8 +9,9 @@
 #
 #   - MERGE_BOT_PATH_EST        skjs changed-paths CI heuristic (below)
 #   - MERGE_BOT_REFERENCES_DIR  this repo's .vibe/skills/merge-bot/references/
-#                               (only fix-ci.md differs from skip's; the rest
-#                               fall back to skip's bundled briefs)
+#                               (`fix-ci.md` and `fix-conflicts.md` differ from
+#                               skip's; the rest fall back to skip's bundled
+#                               briefs)
 #   - MERGE_BOT_STATE_DIR       ~/.cache/skjs-merge-bot (same value skip's bot
 #                               derives from the repo name; set explicitly so
 #                               this also works with a pre-reuse skip bot)
