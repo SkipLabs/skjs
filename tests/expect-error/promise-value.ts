@@ -565,28 +565,30 @@ function testAwaitedRecordUnknownPassesThrough(
   return x;
 }
 
-// --- Pinning tests for shared `visited` drop and generic rest-param freeze ---
+// --- Shared `visited` isolation and generic rest-param deferral ---
 
-// PIN: `visited` shared across `cstrParts` in `awaitedRec` causes the second
-// constrained type parameter `U` (sharing `number` in its awaited constraint)
-// to be silently dropped from `Awaited<T | U>`, unsoundly accepting return as `Awaited<T>`.
 function testAwaitedSharedVisitedDrop<
   T extends Promise<number>,
   U extends Promise<number>,
 >(x: Awaited<T | U>): Awaited<T> {
+  // @ts-expect-error Type of returned value is not assignable to the function's return type
   return x;
 }
 
-// PIN: `restParamToReadonlyWithSeen` eagerly expands `TAwaited(T | Promise<number[]>)`
-// and converts the concrete `number[]` arm, freezing the synthetic `awaited:` TParam
-// in the signature so `T = Promise<["a"]>` is never substituted at call sites.
 function acceptAwaitedUnionRest<T extends Promise<readonly string[]>>(
   ...args: Awaited<T | Promise<number[]>>
 ): number {
   return args.length;
 }
 
+function testCallAwaitedUnionRestValid(): number {
+  const a = acceptAwaitedUnionRest<Promise<["a"]>>("a");
+  const b = acceptAwaitedUnionRest<Promise<["a"]>>(1, 2);
+  return a + b;
+}
+
 function testCallAwaitedUnionRestFrozenTParamBad(): number {
+  // @ts-expect-error Argument is not assignable to the parameter's type
   return acceptAwaitedUnionRest<Promise<["a"]>>("a", "b");
 }
 

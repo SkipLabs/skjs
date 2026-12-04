@@ -364,16 +364,24 @@ class TType private {
         }
       | TAwaited(awaitedPos, inner) ->
         awaited = tenv.awaitedType(tcenvb, awaitedPos, inner);
-        (converted, innerChanged) = TType::restParamToReadonlyWithSeen(
-          tcenvb,
-          tenv,
-          awaited,
-          seen,
-        );
-        if (innerChanged) {
-          (converted.withPos(awaitedPos), true)
-        } else {
+        // Never replace `TAwaited` with its expanded form if the expansion
+        // still contains abstract type parameters (e.g. a synthetic
+        // `awaited:T` param): doing so would erase `T` from the signature so
+        // later generic call instantiation could not substitute `T`.
+        if (awaited.clauses.any(c -> !c.vars.isEmpty())) {
           (TType::awaited(awaitedPos, inner), false)
+        } else {
+          (converted, innerChanged) = TType::restParamToReadonlyWithSeen(
+            tcenvb,
+            tenv,
+            awaited,
+            seen,
+          );
+          if (innerChanged) {
+            (converted.withPos(awaitedPos), true)
+          } else {
+            (TType::awaited(awaitedPos, inner), false)
+          }
         }
       | _ ->
         (TType::create(ty.pos, TInsts::single(inst), Clauses::empty()), false)

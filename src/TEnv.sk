@@ -6126,7 +6126,7 @@ base class TEnv{
                   intersect,
                   cstrParts,
                   chain,
-                  visited,
+                  mutable Set[],
                 )
               ) {
                 return false
