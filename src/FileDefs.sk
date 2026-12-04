@@ -86,17 +86,45 @@ class DefMap(
             } else {
               None()
             };
+            config = getConfig(context);
+            internalIdentErrors = if (
+              fileName.rootId != builtinsFileName.rootId &&
+              !config.compilerOptions.allowInternalNames
+            ) {
+              parsedFile.internalIdents.map(entry ->
+                NamingError(
+                  Array[
+                    (
+                      entry.i0,
+                      `Identifier '${
+                        entry.i1
+                      }' is reserved for SKJS internals and cannot be used outside '@types/skjs'`,
+                    ),
+                  ],
+                  SKJSCode(2092),
+                )
+              )
+            } else {
+              Array[]
+            };
+            fileDefs = FileDefsState::createFileDefs(
+              context,
+              fs,
+              fileName.dirPath(),
+              includes,
+              rootMap,
+              config.compilerOptions,
+              defs,
+              stubDefs,
+            );
             Array[
-              FileDefsState::createFileDefs(
-                context,
-                fs,
-                fileName.dirPath(),
-                includes,
-                rootMap,
-                getConfig(context).compilerOptions,
-                defs,
-                stubDefs,
-              ),
+              if (internalIdentErrors.isEmpty()) {
+                fileDefs
+              } else {
+                fileDefs with {
+                  errors => internalIdentErrors.concat(fileDefs.errors),
+                }
+              },
             ]
           | _ -> Array[]
           }

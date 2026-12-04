@@ -99,6 +99,7 @@ Canonical registry of every `SKJSCode(NNNN)` diagnostic code defined in SKJS.
 | `SKJS2088` | `src/TypeCheckScope.sk` | Cannot reassign type predicate parameter |
 | `SKJS2090` | `src/TEnv.sk` | Applying `keyof` to `unknown` always yields `never` |
 | `SKJS2091` | `src/TEnv.sk` | Cannot infer a concrete type for an unannotated binding in `typeof` |
+| `SKJS2092` | `src/FileDefs.sk` | Identifier starting with `SKJS_` or `__SKJS_` is reserved for SKJS internals and cannot be used outside `@types/skjs` |
 
 ## `5xxx` — Options & Configuration
 

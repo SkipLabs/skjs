@@ -303,6 +303,12 @@ const checkArgs: Array<Cli.Arg> = Array[
     .about(
       "Emit typed control-flow graphs for all checked functions to stdout. Formats: json, dot",
     ),
+  Cli.Arg::bool("allow-internal-names")
+    .long("allow-internal-names")
+    .default(false)
+    .about(
+      "Allow direct use of SKJS-internal identifiers (`SKJS_*`, `__SKJS_*`) outside '@types/skjs' (for tests/debugging)",
+    ),
 ];
 
 fun check(): (Cli.Command, Cli.ParseResults ~> void) {
@@ -551,10 +557,17 @@ fun execCheckWithStatus(args: Cli.ParseResults): Int {
   };
   // A CLI `--strict-brand-ownership` flag turns the tsconfig
   // `strictBrandOwnership` option on; it can only enable it, never disable it.
-  checkerCompilerOptionsFinal = if (args.getBool("strict-brand-ownership")) {
+  strictBrandOptions = if (args.getBool("strict-brand-ownership")) {
     allowUnreachableOptions with {strictBrandOwnership => true}
   } else {
     allowUnreachableOptions
+  };
+  // A CLI `--allow-internal-names` flag turns the tsconfig
+  // `allowInternalNames` option on; it can only enable it, never disable it.
+  checkerCompilerOptionsFinal = if (args.getBool("allow-internal-names")) {
+    strictBrandOptions with {allowInternalNames => true}
+  } else {
+    strictBrandOptions
   };
 
   errorFormat = ErrorFormat::ofString(args.getString("error-format")) match {
