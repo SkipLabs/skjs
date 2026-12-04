@@ -431,3 +431,52 @@ type BadInferAs = {
   // @skjs-expect-error The 'infer' keyword is not yet supported by SKJS
   [K in "a" as K extends infer U ? U : never]: number;
 };
+
+// 19. Nested abstract type parameters in mapped-type `as` conditionals
+//     currently escape `expandedHasAbstract` and silently collapse to the false
+//     branch instead of reporting SKJS9020 (SkipLabs/skjs#76).
+function nestedAbstractObjAs<T>(x: {
+  [K in "a" as { readonly v: T } extends { readonly v: string }
+    ? K
+    : never]: number;
+}): void {
+  __SKJS_show_expanded(x, "{}");
+}
+
+function nestedAbstractArrAs<T>(x: {
+  [K in "a" as T[] extends string[] ? never : K]: number;
+}): void {
+  __SKJS_show_expanded(x, "{ a: number; }");
+}
+
+function nestedAbstractFnAs<T>(x: {
+  [K in "a" as ((v: T) => void) extends (v: string) => void
+    ? K
+    : never]: number;
+}): void {
+  __SKJS_show_expanded(x, "{}");
+}
+
+// Generic function type `<U>(x: U) => U` has only a *bound* type parameter `U`
+// (not a free outer abstract `TParam`), so it MUST remain concrete.
+type KeepIfGenericId<F> = {
+  [K in "a" as F extends <U>(x: U) => U ? K : never]: number;
+};
+function boundTParamIsConcrete(x: KeepIfGenericId<<V>(x: V) => V>): number {
+  return x.a;
+}
+
+// Generic type alias with nested abstract `T` defers during alias validation
+// and evaluates concretely at instantiation sites.
+type AliasNestedAbstract<T> = {
+  [K in "a" as { readonly v: T } extends { readonly v: string }
+    ? K
+    : never]: number;
+};
+function aliasNestedAbstractInst(
+  ok: AliasNestedAbstract<string>,
+  empty: AliasNestedAbstract<number>,
+): number {
+  __SKJS_show_expanded(empty, "{}");
+  return ok.a;
+}
