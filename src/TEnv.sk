@@ -4949,76 +4949,6 @@ base class TEnv{
     )
   }
 
-  // Extract per-key readonly and optional modifiers from the source type `T`
-  // of a homomorphic mapped type `{ [P in keyof T as ...]: V }`.
-  // Across union branches of `T`, a property is readonly if any branch marks
-  // it readonly and optional if any branch marks it optional (matching tsc).
-  private static fun homomorphicModifiersFrom(
-    expanded: ?(mutable Vector<TInst>, mutable Vector<Clause>),
-  ): HomomorphicSourceModifiers {
-    expanded match {
-    | None() -> HomomorphicSourceModifiers::empty()
-    | Some((_, clauses)) ->
-      named = mutable Map<String, HomomorphicMemberModifiers>[];
-      symbols = mutable Map<String, HomomorphicMemberModifiers>[];
-      stringIndexReadonly = false;
-      numberIndexReadonly = false;
-      symbolIndexReadonly = false;
-      mergeMod = (prev: ?HomomorphicMemberModifiers, ro: Bool, opt: Bool) ->
-        prev match {
-        | Some(p) ->
-          HomomorphicMemberModifiers(p.isReadonly || ro, p.isOptional || opt)
-        | None() -> HomomorphicMemberModifiers(ro, opt)
-        };
-      for (clause in clauses) {
-        clause.stypes.each(stypes -> {
-          for (stype in stypes) {
-            stype match {
-            | obj @ TObject _ ->
-              for (fields in obj.getAllFields()) {
-                for (field in fields.fields) {
-                  k = field.name.value;
-                  ro = field.set.isBottom();
-                  opt = field.isOptional;
-                  named![k] = mergeMod(named.maybeGet(k), ro, opt)
-                };
-                for (field in fields.symbolFields) {
-                  k = field.name.value;
-                  ro = field.set.isBottom();
-                  opt = field.isOptional;
-                  symbols![k] = mergeMod(symbols.maybeGet(k), ro, opt)
-                };
-                fields.stringIndex.each(idx ->
-                  if (!idx.get.isBottom() && idx.set.isBottom()) {
-                    !stringIndexReadonly = true
-                  }
-                );
-                fields.numberIndex.each(idx ->
-                  if (!idx.get.isBottom() && idx.set.isBottom()) {
-                    !numberIndexReadonly = true
-                  }
-                );
-                fields.symbolIndex.each(idx ->
-                  if (!idx.get.isBottom() && idx.set.isBottom()) {
-                    !symbolIndexReadonly = true
-                  }
-                )
-              }
-            | _ -> void
-            }
-          }
-        })
-      };
-      HomomorphicSourceModifiers(
-        SortedMap::createFromIterator(named.items()),
-        SortedMap::createFromIterator(symbols.items()),
-        stringIndexReadonly,
-        numberIndexReadonly,
-        symbolIndexReadonly,
-      )
-    }
-  }
-
   // Syntactic check for `infer` inside an `extends` clause of a conditional
   // type evaluated in a mapped-type `as` clause.
   private static fun typeContainsInfer(ty: Type): Bool {
@@ -5365,25 +5295,23 @@ base class TEnv{
     indexes: mutable Vector<(IndexKeyKinds, TField)>,
   ): void {
     errPos = this.instantiateAt.default(fd.pos);
-    homMods = kType.value match {
-    | TAKeyOf(srcAst) ->
-      srcType = this.normalize(tcenvb, srcAst);
-      this.materializeReadContext<HomomorphicSourceModifiers>(
-        tcenvb,
-        errPos,
-        context ->
-          TEnv::homomorphicModifiersFrom(
-            context.expandVectors(srcType, Some(Covariant())),
-          ),
-        (scratch, readEnv) ->
-          TEnv::homomorphicModifiersFrom(
-            srcType.expandToVectors(scratch, readEnv, Some(Covariant())),
-          )
-        ,
-      )
-    | _ -> HomomorphicSourceModifiers::empty()
-    };
-    isHomomorphic = kType.value is TAKeyOf _;
+    homModsOpt = this.homomorphicTargetOfConstraint(tcenvb, kType).map(
+      srcType ->
+        this.materializeReadContext<HomomorphicSourceModifiers>(
+          tcenvb,
+          errPos,
+          context -> context.homomorphicSourceModifiers(srcType),
+          (scratch, readEnv) ->
+            TEnv::homomorphicSourceModifiersFromClauses(
+              srcType.expandToClauses(scratch, readEnv, Covariant()),
+              name -> readEnv.newObject(scratch, name, Array[]),
+            )
+          ,
+        )
+      ,
+    );
+    isHomomorphic = homModsOpt.isSome();
+    homMods = homModsOpt.default(HomomorphicSourceModifiers::empty());
 
     resolveModifiers = (srcRo: Bool, srcOpt: Bool) -> {
       outRo: ?PosRange = readonly_ match {
@@ -5418,7 +5346,7 @@ base class TEnv{
       sourceKeys.push(
         (
           TType::single(TPrimValue::number(boundName.pos)),
-          homMods.numberIndexReadonly,
+          homMods.numberIndexReadonly || homMods.stringIndexReadonly,
           false,
         ),
       )
