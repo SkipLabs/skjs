@@ -5890,9 +5890,11 @@ extension class TypeChecker {
     // must not taint an enclosing for-in loop.
     savedJumpCatchers = tcenv.jumpCatchers;
     savedPendingFinallyEffectDepth = tcenv.pendingFinallyEffectDepth;
+    savedFinallyJumpBase = tcenv.finallyJumpBase;
     savedForInContext = tcenv.forInContext;
     tcenv.!jumpCatchers = mutable Vector[];
     tcenv.!pendingFinallyEffectDepth = 0;
+    tcenv.!finallyJumpBase = None();
     tcenv.!forInContext = None();
     tcenv.!scope = tcenv.mcreateSubScope{
       isLoop => false,
@@ -5989,6 +5991,7 @@ extension class TypeChecker {
       (pTypes, rType)
     } catch {
     | exn ->
+      tcenv.!finallyJumpBase = savedFinallyJumpBase;
       tcenv.!forInContext = savedForInContext;
       throw exn
     };
@@ -6001,6 +6004,7 @@ extension class TypeChecker {
     tcenv.!callingContext = savedCallingContext;
     tcenv.!jumpCatchers = savedJumpCatchers;
     tcenv.!pendingFinallyEffectDepth = savedPendingFinallyEffectDepth;
+    tcenv.!finallyJumpBase = savedFinallyJumpBase;
     tcenv.!forInContext = savedForInContext;
 
     // Build a CFG for the lambda body, keyed by its AnonymousLambda node, just
@@ -7934,6 +7938,7 @@ extension class TypeChecker {
     savedScope = tcenv.scope;
     savedCallingContext = tcenv.callingContext;
     savedJumpCatchers = tcenv.jumpCatchers;
+    savedFinallyJumpBase = tcenv.finallyJumpBase;
     savedExprTypes = tcenv.exprTypes;
     savedExprEffectEpochs = tcenv.exprEffectEpochs;
     savedStableExprTypes = tcenv.stableExprTypes;
@@ -7953,6 +7958,7 @@ extension class TypeChecker {
       tcenv.!scope = savedScope;
       tcenv.!callingContext = savedCallingContext;
       tcenv.!jumpCatchers = savedJumpCatchers;
+      tcenv.!finallyJumpBase = savedFinallyJumpBase;
       tcenv.!exprTypes = savedExprTypes;
       tcenv.!exprEffectEpochs = savedExprEffectEpochs;
       tcenv.!stableExprTypes = savedStableExprTypes;

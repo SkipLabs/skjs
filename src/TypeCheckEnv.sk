@@ -218,6 +218,11 @@ mutable class TCEnv private {
   // or type predicate's subject, because `finally` runs before the function
   // returns and may mutate mutable fields (e.g. `this.value = null`).
   mutable pendingFinallyEffectDepth: Int = 0,
+  // Length of `jumpCatchers` upon entering the innermost enclosing `finally`
+  // block in the current function, or `None()` when not inside a `finally`
+  // block. Used by `no-unsafe-finally` to distinguish `break`/`continue`
+  // targeting a loop/switch inside `finally` from control flow exiting it.
+  mutable finallyJumpBase: ?Int = None(),
   /*
    * Tracks local objects: object literals bound to variables that can grow.
    *
@@ -680,6 +685,23 @@ mutable class TCEnv private {
     }
   }
 
+  // Run `f` inside a `finally` block, recording the current `jumpCatchers`
+  // depth so `return`, `throw`, and outer-targeting `break`/`continue` can be
+  // flagged by `no-unsafe-finally`.
+  mutable fun withFinallyJumpBase<T>(f: () -> T): T {
+    saved = this.finallyJumpBase;
+    this.!finallyJumpBase = Some(this.jumpCatchers.size());
+    try {
+      res = f();
+      this.!finallyJumpBase = saved;
+      res
+    } catch {
+    | exn ->
+      this.!finallyJumpBase = saved;
+      throw exn
+    }
+  }
+
   // Record the current state at a `break`, against the innermost catcher (the
   // nearest loop or switch). A break with no catcher has no target in this
   // function: a JavaScript SyntaxError at load time, and a lambda cannot take
@@ -692,6 +714,14 @@ mutable class TCEnv private {
         TSCode(1107),
       )
     } else {
+      this.finallyJumpBase match {
+      | Some(base) if (this.jumpCatchers.size() <= base) ->
+        this.warning(
+          Array[(pos, "Unsafe usage of 'break' in 'finally' block")],
+          ESLintCode("no-unsafe-finally"),
+        )
+      | _ -> void
+      };
       catcher = this.jumpCatchers[this.jumpCatchers.size() - 1];
       catcher.breaks.push(this.scope.snapshotTo(catcher.baselineScopeId))
     }
@@ -712,6 +742,14 @@ mutable class TCEnv private {
         TSCode(1107),
       )
     } else {
+      this.finallyJumpBase match {
+      | Some(base) if (i < base) ->
+        this.warning(
+          Array[(pos, "Unsafe usage of 'continue' in 'finally' block")],
+          ESLintCode("no-unsafe-finally"),
+        )
+      | _ -> void
+      };
       catcher = this.jumpCatchers[i];
       catcher.continues.push(this.scope.snapshotTo(catcher.baselineScopeId))
     }

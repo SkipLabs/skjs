@@ -307,6 +307,7 @@ function badFinallySwallow(x: unknown): asserts x is string {
       throw new Error("not string");
     }
   } finally {
+    // @skjs-expect-warning Unsafe usage of 'return' in 'finally' block
     // @skjs-expect-error Assertion body does not establish that 'x' has type 'string'
     return;
   }
