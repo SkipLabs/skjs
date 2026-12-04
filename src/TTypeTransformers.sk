@@ -305,4 +305,89 @@ mutable class StripSyntheticIndexes(
   }
 }
 
+// Materialize a type produced inside a short-lived scratch `Subst` (such as
+// `TEnv::unannotatedVarType`) so it can safely outlive that `Subst`:
+//   - Expands delayed array literals (`TArrayLit`) into their concrete `Array`
+//     / tuple types.
+//   - Substitutes every bound `TVar` recursively (cycle-guarded via `visiting`).
+//   - Strips synthetic object-literal excess indexes (`SKJS_ClosedExcess`),
+//     whose getters are scratch `TVar`s.
+// Any genuinely unbound `TVar` (e.g. `[]` element type, bare `new Map()`) is
+// left in place so callers can detect it via `typeContainsTVar` and report an
+// error instead of silently falling back to `unknown` (#76).
+mutable class MaterializeScratchType(
+  visitingTVars: mutable Set<TVarID> = mutable Set[],
+) extends ApplyType {
+  type Env = (mutable Subst, TEnv);
+
+  mutable fun type_(env: this::Env, ty: TType): TType {
+    (insts, extraClauses) = this.insts(env, ty.insts);
+    clauses = this.clauses(env, ty.clauses);
+    if (extraClauses.isEmpty()) {
+      ty.rawMap(_ -> (insts, Vector[]), _ -> clauses)
+    } else {
+      merged = clauses;
+      for (cs in extraClauses) {
+        !merged = Clauses::union(merged, cs)
+      };
+      ty.rawMap(_ -> (insts, Vector[merged]), _ -> Clauses::empty())
+    }
+  }
+
+  mutable fun fields(env: this::Env, fields: TFields): TFields {
+    fields
+      .map(x -> this.field(env, x), x -> this.funs(env, x))
+      .mapIndexes(idx -> if (idx.isSynthetic()) None() else Some(idx))
+  }
+
+  mutable fun inst(env: this::Env, inst: TInst): Result<TInst, TType> {
+    (subst, tenv) = env;
+    inst match {
+    | arrLit @ TArrayLit _ ->
+      expanded = ArrayLitTyping::materializeForScratch(subst, tenv, arrLit);
+      Failure(this.type(env, expanded))
+    | tvar @ TVar _ ->
+      if (this.visitingTVars.contains(tvar.identity())) {
+        Success(tvar)
+      } else {
+        subst.peek(tenv, tvar) match {
+        | Some(bound) ->
+          // Open non-candidate field TVars hold fresh literal initializers
+          // (e.g. `{ a: 1, b: "hi" }`). Widen fresh primitive literals to
+          // their primitive kinds so `typeof` matches `tsc` and stays sound
+          // under later mutations (`obj.a = 2`), while leaving `as const` /
+          // readonly / sealed literal types untouched.
+          effective = if (
+            !tvar.identity().isCandidate() &&
+            subst.isOpen(tvar)
+          ) {
+            bound.mapSTypes(subst, tenv, None(), stypesOpt ->
+              stypesOpt.map(stypes ->
+                stypes.mapSTypes(stype ->
+                  stype match {
+                  | TPrimValue(k, Some _, primPos) ->
+                    TPrimValue::full(k, primPos)
+                  | TPrimString(Some _, primPos) -> TPrimString::full(primPos)
+                  | _ -> stype
+                  }
+                )
+              )
+            )
+          } else {
+            bound
+          };
+          this.visitingTVars.insert(tvar.identity());
+          res = this.type(env, effective);
+          this.visitingTVars.remove(tvar.identity());
+          Failure(res)
+        | None() -> Success(tvar)
+        }
+      }
+    | TSInst(name, targs) -> Success(TSInst(name, this.targs(env, targs)))
+    | tInter @ TInter _ -> tInter.map(x -> this.type(env, x))
+    | TClosed(pos, inner) -> Success(TClosed(pos, this.type(env, inner)))
+    }
+  }
+}
+
 module end;

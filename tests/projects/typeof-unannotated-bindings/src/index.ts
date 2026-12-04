@@ -1,8 +1,9 @@
-// Pinning test: `TEnv::unannotatedVarType` currently uses shallow
-// `expandTVarsForPp` and silently falls back to `unknown` whenever any scratch
-// TVar remains (breaking concrete array/object literals like `[1, 2]` and
-// `{ a: 1 }`, and silently widening under-constrained initializers like `[]`
-// and `new Map()` to `unknown` without an error, #76).
+// Regression test: `TEnv::unannotatedVarType` materializes resolved scratch
+// TVars and strips synthetic object-literal excess indexes so concrete
+// initializers (`[1, 2]`, `{ a: 1, b: "hi" }`, `[{ x: 1 }]`) preserve their
+// exact inferred types in `typeof`, while under-constrained initializers
+// (`[]`, `new Map()`) report SKJS2091 instead of silently collapsing to
+// `unknown` (#76).
 
 let numArr = [1, 2];
 let obj = { a: 1, b: "hi" };
@@ -15,46 +16,51 @@ let fn = (x: number) => x + 1;
 type TNumArr = typeof numArr;
 type TObj = typeof obj;
 type TNested = typeof nested;
+// @skjs-expect-error Cannot infer a concrete type for 'emptyArr'; add an explicit type annotation
 type TEmptyArr = typeof emptyArr;
+// @skjs-expect-error Cannot infer a concrete type for 'bareMap'; add an explicit type annotation
 type TBareMap = typeof bareMap;
 type TConcreteMap = typeof concreteMap;
 type TFn = typeof fn;
 
 export function testNumArr(a: TNumArr): void {
-  // Currently `TNumArr` silently collapsed to `unknown`.
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const _bogus: TNumArr = 123;
-  // @skjs-expect-error Cannot access a property on type 'TNumArr'
   const _len: number = a.length;
+  const _el: number | undefined = a[0];
   void _bogus;
   void _len;
+  void _el;
 }
 
 export function testObj(o: TObj): void {
-  // Currently `TObj` silently collapsed to `unknown`.
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const _bogus: TObj = 123;
-  // @skjs-expect-error Cannot access a property on type 'TObj'
   const _a: number = o.a;
+  const _b: string = o.b;
   void _bogus;
   void _a;
+  void _b;
 }
 
 export function testNested(xs: TNested): void {
-  // Currently `TNested` silently collapsed to `unknown`.
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const _bogus: TNested = 123;
-  // @skjs-expect-error Cannot access a property on type 'TNested'
   const _len: number = xs.length;
+  const _first: { x: number } | undefined = xs[0];
   void _bogus;
   void _len;
+  void _first;
 }
 
 export function testEmptyArr(): void {
-  // Currently `TEmptyArr` silently collapsed to `unknown` with no diagnostic.
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const _bogus: TEmptyArr = 123;
   void _bogus;
 }
 
 export function testBareMap(): void {
-  // Currently `TBareMap` silently collapsed to `unknown` with no diagnostic.
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const _bogus: TBareMap = 123;
   void _bogus;
 }

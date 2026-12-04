@@ -3903,7 +3903,9 @@ base class TEnv{
       cell = SubstReadCell<TType>::mcreate();
       _ = catchError(() -> {
         ty = tc.expr(scratch, init, isConst);
-        !cell.value = Some(ty.expandTVarsForPp(subst, tc))
+        !cell.value = Some(
+          (mutable MaterializeScratchType()).type((subst, tc), ty),
+        )
       });
       // Propagate any typeof/initializer cycles detected while typing `init`
       // back to the caller so `typeof Circ` is not silently accepted.
@@ -3915,7 +3917,25 @@ base class TEnv{
       } else {
         cell.value match {
         | Some(ty) if (!typeContainsTVar(ty)) -> ty
-        | _ -> TType::top(varName.pos)
+        | Some _ ->
+          // A genuinely unbound scratch TVar remains (e.g. `let a = []` or
+          // `let m = new Map()`). Do not silently approximate as `unknown`
+          // (#76): report an error unless the initializer already failed.
+          if (results.errors.isEmpty() && this.instantiateAt is None()) {
+            tcenvb.error(
+              Array[
+                (
+                  varName.pos,
+                  `Cannot infer a concrete type for '${
+                    varName.value
+                  }'; add an explicit type annotation`,
+                ),
+              ],
+              SKJSCode(2091),
+            )
+          };
+          TType::bottom(varName.pos)
+        | None() -> TType::top(varName.pos)
         }
       }
     }
