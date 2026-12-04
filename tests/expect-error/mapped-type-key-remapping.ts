@@ -483,3 +483,32 @@ function aliasNestedAbstractInst(
   __SKJS_show_expanded(empty, "{}");
   return ok.a;
 }
+
+// 20. Naked type parameter distribution in mapped-type `as` conditionals
+//     currently only distributes `PropertyKey` unions (`MappedKeyShape`),
+//     silently skipping distribution for non-PropertyKey unions and `boolean`
+//     (SkipLabs/skjs#76).
+type KeepIfStr<U> = { [K in "a" as U extends string ? K : never]: number };
+type KeepIfTrue<U> = { [K in "a" as U extends true ? K : never]: number };
+type MapBool<U> = { [K in "x" as U extends true ? "yes" : "no"]: number };
+type KeepIfHasA<U> = {
+  [K in "a" as U extends { readonly a: number } ? K : never]: number;
+};
+// Tuple-wrapped `[U] extends [string]` is non-naked and must NOT distribute.
+type NonDistKeepIfStr<U> = {
+  [K in "a" as [U] extends [string] ? K : never]: number;
+};
+
+function testNonPropertyKeyDist(
+  sNull: KeepIfStr<"x" | null>,
+  bTrue: KeepIfTrue<boolean>,
+  bMap: MapBool<boolean>,
+  objU: KeepIfHasA<{ readonly a: number } | { readonly b: string }>,
+  nonDist: NonDistKeepIfStr<"x" | null>,
+): void {
+  __SKJS_show_expanded(sNull, "{}");
+  __SKJS_show_expanded(bTrue, "{}");
+  __SKJS_show_expanded(bMap, "{ no: number; }");
+  __SKJS_show_expanded(objU, "{}");
+  __SKJS_show_expanded(nonDist, "{}");
+}
