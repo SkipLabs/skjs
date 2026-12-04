@@ -6989,6 +6989,63 @@ base class TEnv{
     }
   }
 
+  // During generic type-alias validation (`inTypeDefValidation`), preserve the
+  // participating abstract `TParam`s instead of collapsing `T[K]` to concrete
+  // `unknown` (`TType::top`). When the operands' constraint `stypes` resolve
+  // cleanly (e.g. `T["k"]` for `T extends { readonly k: string }` or `Obj[K]`
+  // for `K extends keyof Obj`), intersect with that sound upper bound so
+  // constraint checks like `Record<T["k"], number>` and nested `T["a"]["b"]`
+  // succeed while downstream operators (`keyof`, mapped types, conditionals)
+  // still see an abstract type and defer until concrete instantiation.
+  private fun abstractIndexedAccessPlaceholder(
+    objClauses: Clauses,
+    keyInsts: readonly Vector<TInst>,
+    keyClauses: readonly Vector<Clause>,
+    pos: PosRange,
+    boxedClass: Name -> TObject,
+    omitOptionalUndefined: Bool,
+  ): TType {
+    abstractVars = keyClauses.foldl(
+      (acc, c) -> acc.union(c.vars),
+      objClauses.foldl((acc, c) -> acc.union(c.vars), ArraySet::empty()),
+    );
+    abstractTy = TType::ofClauses(
+      pos,
+      Clauses::singleClause(Clause::create(abstractVars, None()).fromSome()),
+    );
+    if (
+      !keyInsts.isEmpty() ||
+      keyClauses.any(c -> c.stypes is None()) ||
+      objClauses.any(c -> c.stypes is None())
+    ) {
+      return abstractTy
+    };
+    boundObjClauses = objClauses.filterMap(c ->
+      Clause::create(ArraySet::empty(), c.stypes)
+    );
+    boundKeyClauses = Vector::mcreateFromIterator(
+      keyClauses.values().filterMap(c ->
+        Clause::create(ArraySet::empty(), c.stypes)
+      ),
+    );
+    boundVec = mutable Vector<TType>[];
+    _ = catchError(() -> {
+      boundVec.push(
+        (this with {inTypeDefValidation => false}).indexedAccessFrom(
+          boundObjClauses,
+          Some((mutable Vector[], boundKeyClauses)),
+          pos,
+          boxedClass,
+          omitOptionalUndefined,
+        ),
+      )
+    });
+    boundVec.maybeGet(0) match {
+    | Some(boundTy) -> TType::unexpandedInter(abstractTy, boundTy)
+    | None() -> abstractTy
+    }
+  }
+
   // `T[K]` for index key kinds (`string`, `number`, `symbol`) and finite
   // unions of string, number, and unique-symbol literal keys.
   fun indexedAccessFrom(
@@ -7011,7 +7068,14 @@ base class TEnv{
     keyIsAbstract = keyClauses.any(c -> !c.vars.isEmpty());
     if (keyIsAbstract) {
       if (this.inTypeDefValidation) {
-        return TType::top(pos)
+        return this.abstractIndexedAccessPlaceholder(
+          objClauses,
+          keyInsts,
+          keyClauses,
+          pos,
+          boxedClass,
+          omitOptionalUndefined,
+        )
       };
       fatalError(
         Array[
@@ -7069,7 +7133,14 @@ base class TEnv{
       this.inTypeDefValidation &&
       objClauses.any(clause -> !clause.vars.isEmpty())
     ) {
-      return TType::top(pos)
+      return this.abstractIndexedAccessPlaceholder(
+        objClauses,
+        keyInsts,
+        keyClauses,
+        pos,
+        boxedClass,
+        omitOptionalUndefined,
+      )
     };
     resolveField = (field: TField) ->
       if (omitOptionalUndefined) {
