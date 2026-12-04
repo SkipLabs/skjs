@@ -362,6 +362,7 @@ class ArrayLitTyping() {
       | TClosed(_, inner) ->
         todo.extend(inner.insts);
         TType::bottom(type.pos)
+      | TWritablePatch _ -> TType::bottom(type.pos)
       | literal @ TArrayLit _ ->
         ArrayLitTyping::arrayLitCommittedType(subst, tenv, literal) match {
         | Some(committed) -> committed

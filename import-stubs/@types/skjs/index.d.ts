@@ -304,6 +304,13 @@ declare const Symbol: {
 // so tsc reads Closed<T> as the identity.
 type Closed<T> = SKJS_Closed<T>;
 
+// SKJS_WritablePatch is a reserved name the checker projects to a closed
+// read-only patch object containing only T's public writable slots
+// (intersected across union branches). WritablePatch is a plain alias for it;
+// for tsc compatibility, declare in a tsc-only .d.ts:
+//   type SKJS_WritablePatch<T> = Partial<T>;
+type WritablePatch<T> = SKJS_WritablePatch<T>;
+
 declare class Object {
   // Existing methods
   static keys(obj: object): Array<string>;
@@ -314,6 +321,21 @@ declare class Object {
   // object types, whose never index cannot absorb writes).
   static values<T>(obj: { readonly [s: string]: T }): Array<T>;
   static entries<T>(obj: { readonly [s: string]: T }): Array<[string, T]>;
+  // Sound in-place Object.assign overload: every source must be a no-op
+  // primitive or a closed writable-compatible patch for `target`. Unsound
+  // calls fall through to the SKJS_Unsound overloads below (reporting SKJS2085).
+  static assign<T extends object>(
+    target: T,
+    ...sources: ReadonlyArray<
+      | SKJS_WritablePatch<T>
+      | null
+      | undefined
+      | boolean
+      | number
+      | bigint
+      | symbol
+    >
+  ): SKJS_Ignorable<T>;
   // Unsound Object methods are kept declared via SKJS_Unsound so non-calling
   // references (e.g. `typeof Object.create`) work while calls and assignments
   // to sound function types are rejected with a clear explanation.

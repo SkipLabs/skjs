@@ -971,10 +971,14 @@ base class TEnv{
         }
       | _ -> false
       }
-    // `SKJS_Closed<T>` is a checker-intercepted operator, not a declared
-    // TypeDef, so walk its operand directly: `type R = SKJS_Closed<R>` is
-    // circular just like `type R = Closed<R>`.
-    | TAInst(Name(_, "SKJS_Closed"), targs) if (targs.size() == 1) ->
+    // `SKJS_Closed<T>` and `SKJS_WritablePatch<T>` are checker-intercepted
+    // operators, not declared TypeDefs, so walk their operand directly:
+    // `type R = SKJS_Closed<R>` is circular just like `type R = Closed<R>`.
+    | TAInst(Name(_, "SKJS_Closed"), targs)
+    | TAInst(
+      Name(_, "SKJS_WritablePatch"),
+      targs,
+    ) if (targs.size() == 1) ->
       this.requiresTypeDef(
         context,
         target,
@@ -3097,6 +3101,16 @@ base class TEnv{
       inner = this.normalize(tcenvb, targs[0]);
       errPos = this.instantiateAt.default(closedPos);
       TType::closed(errPos, inner)
+    | TAInst(
+      Name(patchPos, "SKJS_WritablePatch"),
+      targs,
+    ) if (targs.size() == 1) ->
+      // SKJS_WritablePatch<T>: closed read-only patch object whose properties
+      // all map to public writable slots of T (intersected across union
+      // branches). Deferred into TWritablePatch like SKJS_Closed.
+      inner = this.normalize(tcenvb, targs[0]);
+      errPos = this.instantiateAt.default(patchPos);
+      TType::writablePatch(errPos, inner)
     | TAInst(n, targs) ->
       // Resolve via lexical bindings (see `bindings` field doc).
       this.bindings.maybeGet(n.value) match {
@@ -5894,6 +5908,69 @@ base class TEnv{
     }
   }
 
+  // Expand `SKJS_WritablePatch<inner>` into a closed read-only patch object
+  // containing only `inner`'s public writable slots (intersecting across union
+  // branches). Non-object or abstract operands expand to `never` so generic
+  // overloads fail cleanly and fall back without emitting spurious errors.
+  fun writablePatchType(
+    tcenvb: mutable TCEnvBase,
+    patchPos: PosRange,
+    inner: TType,
+  ): TType {
+    this.materializeReadContext<TType>(
+      tcenvb,
+      this.instantiateAt.default(patchPos),
+      context -> context.writablePatch(patchPos, inner),
+      (scratch, readEnv) ->
+        readEnv.writablePatchFrom(
+          patchPos,
+          inner.expand(scratch, readEnv, Some(Covariant())),
+          (left, right) -> TType::inter(scratch, readEnv, left, right),
+        )
+      ,
+    )
+  }
+
+  fun writablePatchFrom(
+    patchPos: PosRange,
+    expanded: TType,
+    intersect: (TType, TType) -> TType,
+  ): TType {
+    errPos = this.instantiateAt.default(patchPos);
+    if (expanded.isTop()) {
+      return TType::bottom(errPos)
+    };
+    if (expanded.clauses.any(clause -> !clause.vars.isEmpty())) {
+      return TType::abstractWritablePatch(errPos, expanded)
+    };
+    expanded.clauses.getObject() match {
+    | Some(obj) ->
+      branches = obj.getBranches();
+      if (branches.isEmpty()) {
+        return TType::bottom(errPos)
+      };
+      acc = TType::single(
+        TObject::createSingleBranch(
+          branches[0].toWritablePatch(errPos),
+          None(),
+          errPos,
+        ),
+      );
+      for (i in Range(1, branches.size())) {
+        next = TType::single(
+          TObject::createSingleBranch(
+            branches[i].toWritablePatch(errPos),
+            None(),
+            errPos,
+          ),
+        );
+        !acc = intersect(acc, next)
+      };
+      acc
+    | None() -> TType::bottom(errPos)
+    }
+  }
+
   // A type alias may defer a projection until instantiated, but a generic
   // body must not validate against an approximation that its callers later
   // specialize. Known shapes with symbolic field/element types remain valid.
@@ -6324,6 +6401,7 @@ base class TEnv{
             }
           | TInter _ -> None()
           | TClosed _ -> None()
+          | TWritablePatch _ -> None()
           | tvar @ TVar _ -> Some(scratch.get(argEnv, tvar, Covariant()))
           | arrLit @ TArrayLit _ ->
             Some(ArrayLitTyping::expand(scratch, argEnv, arrLit))

@@ -1925,6 +1925,7 @@ extension class TType {
           )
         | TClosed(_, inner) ->
           static::collectTVars(subst, tenv, inner.insts, tvarsToGrow, seen)
+        | TWritablePatch _ -> void
         | TArrayLit _ -> void
         }
       }

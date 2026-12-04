@@ -159,6 +159,8 @@ mutable base class ApplyType(
       | None() -> mapped
       };
       Success(TClosed(pos, unwrapped))
+    | TWritablePatch(pos, inner) ->
+      Success(TWritablePatch(pos, this.type(env, inner)))
     | tvar @ TVar _ -> Success(tvar.mapConstraints(ty -> this.type(env, ty)))
     | TArrayLit(selector, tupleElts, freshElts) ->
       Success(
@@ -292,6 +294,8 @@ mutable class StripSyntheticIndexes(
       | None() -> mapped
       };
       Success(TClosed(pos, unwrapped))
+    | TWritablePatch(pos, inner) ->
+      Success(TWritablePatch(pos, this.type(env, inner)))
     | tvar @ TVar _ -> Success(tvar.mapConstraints(ty -> this.type(env, ty)))
     | TArrayLit(selector, tupleElts, freshElts) ->
       Success(

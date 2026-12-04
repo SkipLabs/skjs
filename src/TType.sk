@@ -228,6 +228,15 @@ class TType private {
     )
   }
 
+  // Deferred writable-patch application (`SKJS_WritablePatch<inner>`).
+  static fun writablePatch(pos: PosRange, inner: TType): TType {
+    TType::create(
+      pos,
+      TInsts::single(TWritablePatch(pos, inner)),
+      Clauses::empty(),
+    )
+  }
+
   // Convert mutable array/tuple types in a rest parameter signature to their
   // readonly equivalents (`Array<T>` -> `ReadonlyArray<T>`, `SKJS_TupleN<...>`
   // -> `SKJS_ReadonlyTupleN<...>`, unwrapping type aliases, unions,
@@ -472,6 +481,27 @@ class TType private {
       TInsts::empty(),
       Clauses::singleClause(
         Clause::create(vars, Some(propertyKeySTypes)).fromSome(),
+      ),
+    )
+  }
+
+  // Abstract `SKJS_WritablePatch<T>` placeholder when `T` contains abstract
+  // type parameter(s): carries a deterministic synthetic TParam keyed on
+  // `expanded` and constrained to `{}`, so concrete objects cannot inhabit it,
+  // values of type `WritablePatch<U>` cannot coerce to arbitrary types or to
+  // `WritablePatch<V>` (`V != U`), and `WritablePatch<U> <: WritablePatch<U>`
+  // holds reflexively for generic helpers.
+  static fun abstractWritablePatch(pos: PosRange, expanded: TType): TType {
+    key = "__SKJS_WritablePatch_" + expanded.xxhash().value.toString();
+    tparam = TParam("SKJS_WritablePatch", FPath::nil, Id::createSynthetic(key));
+    TType::create(
+      pos,
+      TInsts::empty(),
+      Clauses::singleClause(
+        Clause::create(
+          ArraySet::single(tparam),
+          Some(STypes::single(TObject::createEmpty(pos))),
+        ).fromSome(),
       ),
     )
   }
@@ -1181,6 +1211,8 @@ class TType private {
     | tInter @ TInter _ -> Some(tInter.expand(subst, tenv))
     | TClosed(closedPos, inner) ->
       Some(tenv.closeObjectType(subst, useSitePos.default(closedPos), inner))
+    | TWritablePatch(patchPos, inner) ->
+      Some(tenv.writablePatchType(subst, useSitePos.default(patchPos), inner))
     | tvar @ TVar _ ->
       expandTVars.map(variance -> subst.get(tenv, tvar, variance))
     | arrLit @ TArrayLit _ -> Some(ArrayLitTyping::expand(subst, tenv, arrLit))
@@ -1210,6 +1242,7 @@ class TType private {
       rootPos = inst match {
       | TSInst(name, _) -> Some(name.pos)
       | TClosed(pos, _) -> Some(pos)
+      | TWritablePatch(pos, _) -> Some(pos)
       | _ -> None()
       };
       todo.push((inst, rootPos));
@@ -1235,6 +1268,7 @@ class TType private {
           newInst match {
           | TSInst(name, _) -> Some(name.pos)
           | TClosed(pos, _) -> Some(pos)
+          | TWritablePatch(pos, _) -> Some(pos)
           | _ -> None()
           }
         };
@@ -1284,7 +1318,8 @@ class TType private {
       | arrLit @ TArrayLit _ -> ArrayLitTyping::expand(subst, tenv, arrLit)
       | TSInst _
       | TInter _
-      | TClosed _ ->
+      | TClosed _
+      | TWritablePatch _ ->
         !i = i + 1;
         continue
       };
@@ -3966,6 +4001,131 @@ class TFields protected {
       !hasDeclaredNumberIdx
   }
 
+  // SKJS_WritablePatch<T> support: project this object branch to a closed
+  // read-only patch object whose every allowed property corresponds to a
+  // public writable slot of this branch (optional, readonly, `get => field.set`).
+  // Non-public or readonly fields, `"__proto__"`, and (for potentially callable
+  // targets) non-writable/special function keys are pinned to `readonly k?: never`
+  // so even a writable string/symbol index cannot allow overwriting them.
+  fun toWritablePatch(pos: PosRange): TFields {
+    forbidFnKeys = !(this.call is CAbsent());
+    isForbidden = (k: String) ->
+      k == "__proto__" ||
+        (forbidFnKeys &&
+          (k match {
+          | "length" | "name" | "arguments" | "caller" | "prototype" | "call"
+          | "apply" | "bind" ->
+            true
+          | _ -> false
+          }));
+    patchFields = mutable Map<FieldNameString, TField>[];
+    for (field in this.fields.values()) {
+      key = field.name.value;
+      if (isForbidden(key)) continue;
+      ty = if (field.access is FAPublic() && !field.set.isBottom()) {
+        field.set
+      } else {
+        TType::bottom(pos)
+      };
+      patchFields![field.name] = TField::create{
+        pos,
+        name => key,
+        isOptional => true,
+        isReadonly => Some(pos),
+        type => ty,
+        access => FAPublic(),
+      }
+    };
+    addForbidden = (k: String) -> {
+      patchFields![FieldNameString(k)] = TField::create{
+        pos,
+        name => k,
+        isOptional => true,
+        isReadonly => Some(pos),
+        type => TType::bottom(pos),
+        access => FAPublic(),
+      }
+    };
+    addForbidden("__proto__");
+    if (forbidFnKeys) {
+      addForbidden("length");
+      addForbidden("name");
+      addForbidden("arguments");
+      addForbidden("caller");
+      addForbidden("prototype");
+      addForbidden("call");
+      addForbidden("apply");
+      addForbidden("bind")
+    };
+    patchSymbolFields = mutable Map<FieldNameString, TField>[];
+    for (field in this.symbolFields.values()) {
+      ty = if (field.access is FAPublic() && !field.set.isBottom()) {
+        field.set
+      } else {
+        TType::bottom(pos)
+      };
+      patchSymbolFields![field.name] = TField::create{
+        pos,
+        name => field.name.value,
+        isOptional => true,
+        isReadonly => Some(pos),
+        type => ty,
+        access => FAPublic(),
+      }
+    };
+    stringIndex = this.stringIndex match {
+    | Some(idx) if (!idx.isSynthetic() && !idx.set.isBottom()) ->
+      Some(
+        TField::create{
+          pos,
+          name => idx.name.value,
+          isOptional => true,
+          isReadonly => Some(pos),
+          type => idx.set,
+          access => FAPublic(),
+        },
+      )
+    | _ -> Some(TField::createNeverIndex("k", pos))
+    };
+    symbolIndex = this.symbolIndex match {
+    | Some(idx) if (!idx.isSynthetic() && !idx.set.isBottom()) ->
+      Some(
+        TField::create{
+          pos,
+          name => idx.name.value,
+          isOptional => true,
+          isReadonly => Some(pos),
+          type => idx.set,
+          access => FAPublic(),
+        },
+      )
+    | _ -> Some(TField::createNeverIndex("s", pos))
+    };
+    numberIndex = this.numberIndex match {
+    | Some(idx) if (!idx.isSynthetic() && !idx.set.isBottom()) ->
+      Some(
+        TField::create{
+          pos,
+          name => idx.name.value,
+          isOptional => true,
+          isReadonly => Some(pos),
+          type => idx.set,
+          access => FAPublic(),
+        },
+      )
+    | Some(idx) if (!idx.isSynthetic()) ->
+      Some(TField::createNeverIndex("n", pos))
+    | _ -> None()
+    };
+    TFields::create{
+      fields => patchFields,
+      symbolFields => patchSymbolFields,
+      tIndexes => TIndexes{stringIndex, numberIndex, symbolIndex},
+      call => CUnknown(),
+      new => CUnknown(),
+    }
+  }
+
   fun maybeGet(fieldName: String): ?TField {
     this.fields.maybeGet(FieldNameString(fieldName))
   }
@@ -4594,6 +4754,16 @@ class TClosed(pos: PosRange, inner: TType) extends TInst {
   }
 }
 
+/* Deferred writable-patch operator (`SKJS_WritablePatch<inner>`).
+ * Projects a statically known object type `T` to a closed read-only patch
+ * object containing only `T`'s public writable slots (and intersecting across
+ * union branches). Non-object / abstract operands expand to `never`. */
+class TWritablePatch(pos: PosRange, inner: TType) extends TInst {
+  fun xxhash(): XXHash {
+    ("TWritablePatch", this.inner).xxhash()
+  }
+}
+
 // Expansion and recursion keys identify the resolved declaration by module,
 // definition name, and occurrence. Mention spans and import aliases do not
 // distinguish definitions, while identical spellings in different modules do.
@@ -5166,6 +5336,7 @@ mutable class TVarScan{seen: mutable Set<XXHash> = mutable Set[]} {
     | TSInst(_, targs) -> targs.targs.any(t -> this.scanType(t))
     | TInter(tys) -> tys.any(t -> this.scanType(t))
     | TClosed(_, inner) -> this.scanType(inner)
+    | TWritablePatch(_, inner) -> this.scanType(inner)
     }
   }
 
