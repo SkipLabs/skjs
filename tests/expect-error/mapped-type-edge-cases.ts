@@ -15,3 +15,20 @@ function testExactHomomorphicAs(
   __SKJS_show_expanded(keep, "{ a?: number; }");
   return req.a;
 }
+
+// 2. `K extends keyof T` homomorphic modifiers are currently dropped when an
+//    `as` clause is present, and `readonly [k: string]` currently leaves the
+//    remapped `number` index mutable.
+type PickRemap<T, K extends keyof T> = { [P in K as `k_${P & string}`]: T[P] };
+type RoStrIdx = { readonly [k: string]: number };
+
+function testPickRemapReadonly(
+  x: PickRemap<{ readonly a: number; b?: string }, "a" | "b">,
+): void {
+  __SKJS_show_expanded(x, "{ k_a: number; k_b: string | undefined; }");
+  x.k_a = 42;
+}
+
+function testRemapRoStringIndexNumberWrite(x: KeepAllAs<RoStrIdx>): void {
+  x[0] = 1;
+}
