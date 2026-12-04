@@ -14,6 +14,8 @@
 
 `testNoLostTest` enforces that no `.ts` or `.js` file sits uncovered under `tests/` or `examples/`.
 
+**Where to add new tests**: Default to `tests/expect-error/` (extending an existing relevant file when one fits). Only create a new project under `tests/projects/*/` when the test genuinely needs its own `tsconfig.json` — e.g. special/non-default compiler flags (`allowToplevelLetVar`, `truthiness`, `strictBrandOwnership`, etc.), multi-file imports, module resolution, or project-local `node_modules` / path mappings.
+
 ## Running & Updating Tests
 
 ```bash
