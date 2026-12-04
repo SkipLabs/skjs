@@ -222,6 +222,11 @@ class TCEnvState{
   // or type predicate's subject, because `finally` runs before the function
   // returns and may mutate mutable fields (e.g. `this.value = null`).
   pendingFinallyEffectDepth: Int = 0,
+  // Length of `jumpCatchers` upon entering the innermost enclosing `finally`
+  // block in the current function, or `None()` when not inside a `finally`
+  // block. Used by `no-unsafe-finally` to distinguish `break`/`continue`
+  // targeting a loop/switch inside `finally` from control flow exiting it.
+  finallyJumpBase: ?Int = None(),
   /*
    * Tracks local objects: object literals bound to variables that can grow.
    *
@@ -445,6 +450,10 @@ mutable class TCEnv private {
     pendingFinallyEffectDepth: Int,
   ): void {
     this.!state = this.state with {pendingFinallyEffectDepth}
+  }
+
+  mutable fun setFinallyJumpBase(finallyJumpBase: ?Int): void {
+    this.!state = this.state with {finallyJumpBase}
   }
 
   mutable fun setLocalObject(pos: PosRange, objState: LocalObjectState): void {
@@ -878,6 +887,19 @@ mutable class TCEnv private {
     }
   }
 
+  // Run `f` inside a `finally` block, recording the current `jumpCatchers`
+  // depth so `return`, `throw`, and outer-targeting `break`/`continue` can be
+  // flagged by `no-unsafe-finally`.
+  mutable fun withFinallyJumpBase<T>(f: () -> T): T {
+    saved = this.state.finallyJumpBase;
+    this.setFinallyJumpBase(Some(this.jumpCatchers.size()));
+    try {
+      f()
+    } finally {
+      this.setFinallyJumpBase(saved)
+    }
+  }
+
   // Record the current state at a `break`, against the innermost catcher (the
   // nearest loop or switch). A break with no catcher has no target in this
   // function: a JavaScript SyntaxError at load time, and a lambda cannot take
@@ -890,6 +912,14 @@ mutable class TCEnv private {
         TSCode(1107),
       )
     } else {
+      this.state.finallyJumpBase match {
+      | Some(base) if (this.jumpCatchers.size() <= base) ->
+        this.warning(
+          Array[(pos, "Unsafe usage of 'break' in 'finally' block")],
+          ESLintCode("no-unsafe-finally"),
+        )
+      | _ -> void
+      };
       catcher = this.jumpCatchers[this.jumpCatchers.size() - 1];
       catcher.breaks.push(this.scope.snapshotTo(catcher.baselineScopeId))
     }
@@ -910,6 +940,14 @@ mutable class TCEnv private {
         TSCode(1107),
       )
     } else {
+      this.state.finallyJumpBase match {
+      | Some(base) if (i < base) ->
+        this.warning(
+          Array[(pos, "Unsafe usage of 'continue' in 'finally' block")],
+          ESLintCode("no-unsafe-finally"),
+        )
+      | _ -> void
+      };
       catcher = this.jumpCatchers[i];
       catcher.continues.push(this.scope.snapshotTo(catcher.baselineScopeId))
     }
@@ -1037,10 +1075,10 @@ mutable class TCEnv private {
   }
 
   // Enter a nested closure boundary: install a fresh function/param sub-scope,
-  // isolate `jumpCatchers`, `pendingFinallyEffectDepth`, and `forInContext`
-  // (plus constructor-mode fields when the closure binds its own `this`), and
-  // switch `callingContext`. Passes the enclosing scope to `f` (for
-  // hidden-escape checking) and restores all fields on exit.
+  // isolate `jumpCatchers`, `pendingFinallyEffectDepth`, `finallyJumpBase`,
+  // and `forInContext` (plus constructor-mode fields when the closure binds
+  // its own `this`), and switch `callingContext`. Passes the enclosing scope
+  // to `f` (for hidden-escape checking) and restores all fields on exit.
   mutable fun withClosureEnv<T>(
     callingContext: CGNode,
     hasThisParam: Bool,
@@ -1050,12 +1088,14 @@ mutable class TCEnv private {
     savedCallingContext = this.state.callingContext;
     savedJumpCatchers = this.jumpCatchers;
     savedPendingFinallyEffectDepth = this.state.pendingFinallyEffectDepth;
+    savedFinallyJumpBase = this.state.finallyJumpBase;
     savedForInContext = this.state.forInContext;
     savedInConstruction = this.inConstruction;
     savedCtorPrivateCalls = this.ctorPrivateCalls;
     savedCtorRequiredThis = this.ctorRequiredThis;
     this.!jumpCatchers = mutable Vector[];
     this.setPendingFinallyEffectDepth(0);
+    this.setFinallyJumpBase(None());
     this.setForInContext(None());
     if (hasThisParam) {
       this.!inConstruction = None();
@@ -1075,6 +1115,7 @@ mutable class TCEnv private {
       this.setCallingContext(savedCallingContext);
       this.!jumpCatchers = savedJumpCatchers;
       this.setPendingFinallyEffectDepth(savedPendingFinallyEffectDepth);
+      this.setFinallyJumpBase(savedFinallyJumpBase);
       this.setForInContext(savedForInContext);
       this.!inConstruction = savedInConstruction;
       this.!ctorPrivateCalls = savedCtorPrivateCalls;

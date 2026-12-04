@@ -1,13 +1,14 @@
-// Pinning test for `no-unsafe-finally`: control-flow statements (`return`,
-// `throw`, `break`, `continue`) that exit a `finally` block silently override
-// any return value or exception from the `try`/`catch` block.
+// Test for `no-unsafe-finally`: control-flow statements (`return`, `throw`,
+// `break`, `continue`) that exit a `finally` block silently override any
+// return value or exception from the `try`/`catch` block.
 
-// --- Currently missing `no-unsafe-finally` warnings ---
+// --- Unsafe control flow exiting `finally` (must warn) ---
 
 function returnInFinally(): number {
   try {
     return 1;
   } finally {
+    // @skjs-expect-warning Unsafe usage of 'return' in 'finally' block
     return 2;
   }
 }
@@ -16,6 +17,7 @@ function throwInFinally(): number {
   try {
     return 1;
   } finally {
+    // @skjs-expect-warning Unsafe usage of 'throw' in 'finally' block
     throw new Error("boom");
   }
 }
@@ -25,6 +27,7 @@ function breakOuterLoopInFinally(): void {
     try {
       if (i === 1) return;
     } finally {
+      // @skjs-expect-warning Unsafe usage of 'break' in 'finally' block
       break;
     }
   }
@@ -35,6 +38,7 @@ function continueOuterLoopInFinally(): void {
     try {
       if (i === 1) return;
     } finally {
+      // @skjs-expect-warning Unsafe usage of 'continue' in 'finally' block
       continue;
     }
   }
@@ -46,6 +50,7 @@ function breakOuterSwitchInFinally(x: number): void {
       try {
         return;
       } finally {
+        // @skjs-expect-warning Unsafe usage of 'break' in 'finally' block
         break;
       }
     default:
@@ -60,6 +65,7 @@ function continueOuterLoopThroughInnerSwitch(x: number): void {
     } finally {
       switch (x) {
         case 1:
+          // @skjs-expect-warning Unsafe usage of 'continue' in 'finally' block
           continue;
         default:
           break;

@@ -397,6 +397,7 @@ function nestedInnerFinallyAliasWriteEscapesToOuterCatch(c: boolean): void {
       } finally {
         if (c) {
           f.x = 99;
+          // @skjs-expect-warning Unsafe usage of 'throw' in 'finally' block
           throw "boom";
         }
       }

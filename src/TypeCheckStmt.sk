@@ -29,6 +29,12 @@ extension class TypeChecker {
         StmtTermination::expr(e)
       }
     | Return(pos, eOpt) ->
+      if (tcenv.state.finallyJumpBase is Some _) {
+        tcenv.warning(
+          Array[(st.pos, "Unsafe usage of 'return' in 'finally' block")],
+          ESLintCode("no-unsafe-finally"),
+        )
+      };
       retType = this.retType match {
       | None() ->
         TType::single(TPrimUnit(TVoid(), st.pos)) // constructor
@@ -507,6 +513,12 @@ extension class TypeChecker {
       )
 
     | Throw(e) ->
+      if (tcenv.state.finallyJumpBase is Some _) {
+        tcenv.warning(
+          Array[(st.pos, "Unsafe usage of 'throw' in 'finally' block")],
+          ESLintCode("no-unsafe-finally"),
+        )
+      };
       _ = this.expr(tcenv, e, false);
       StmtTermination::expr(e).then(StmtTermination::throw_)
     | While(cond, block) ->
@@ -697,7 +709,9 @@ extension class TypeChecker {
             fScope = tcenv.mcreateSubScope{isLoop => false};
             (fTerm, fLog) = tcenv.withTryWriteLog(() -> {
               term = tcenv.withScope(fScope, () ->
-                this.blockStatements(tcenv, finallyStmts)
+                tcenv.withFinallyJumpBase(() ->
+                  this.blockStatements(tcenv, finallyStmts)
+                )
               );
               tcenv.foldFinallyIntoJumpEdges(this, edgeMarks, fScope);
               term
