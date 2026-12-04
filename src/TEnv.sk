@@ -7837,7 +7837,13 @@ base class TEnv{
                     fields.getTypeTypingError(keyName, errPos)
                   };
                   fields.indexForFieldName(keyName) match {
-                  | Some(idx) if (!idx.isSynthetic() && !idx.get.isBottom()) ->
+                  | Some(
+                    idx,
+                  ) if (
+                    !idx.isSynthetic() &&
+                    !idx.isSpreadExcessIndex() &&
+                    !idx.get.isBottom()
+                  ) ->
                     resultTys.push(idx.get)
                   | _ -> fields.getTypeTypingError(keyName, errPos)
                   }
@@ -7882,7 +7888,9 @@ base class TEnv{
                 | Some(field) -> resultTys.push(resolveField(field))
                 | None() ->
                   fields.nonSyntheticIndexForKeyKind(TSymbol()) match {
-                  | Some(idx) if (!idx.get.isBottom()) ->
+                  | Some(
+                    idx,
+                  ) if (!idx.isSpreadExcessIndex() && !idx.get.isBottom()) ->
                     resultTys.push(idx.get)
                   | _ ->
                     fatalError(
@@ -7961,8 +7969,9 @@ base class TEnv{
             // `never` (rule 28b).
             idxTyOpt = idxOpt.flatMap(idx ->
               if (
-                idx.get.isBottom() &&
-                !(keyKind is TNum _ && fields.isArray == Some(true))
+                idx.isSpreadExcessIndex() ||
+                (idx.get.isBottom() &&
+                  !(keyKind is TNum _ && fields.isArray == Some(true)))
               ) {
                 None()
               } else {

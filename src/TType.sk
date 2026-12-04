@@ -3510,9 +3510,10 @@ class TField{
   // True if this field is the internal open-spread excess index created by
   // ObjectSpreadState::mergeSpreadIndex / degrade to over-approximate unknown
   // extra keys on a spread of an open object (see kSpreadExcessIndexName).
-  // Kept for sound property reads/subtyping, but excluded from `keyof` so an
-  // open spread's over-approximation does not explode `keyof` to
-  // `string | number | symbol`.
+  // Kept for sound property reads/subtyping, but excluded from `keyof` and
+  // indexed access `T[K]` so an open spread's over-approximation does not
+  // explode `keyof` to `string | number | symbol` or accept undeclared
+  // indexed accesses like `(typeof spread)["missing"]` / `(typeof spread)[string]`.
   fun isSpreadExcessIndex(): Bool {
     this.name.value == kSpreadExcessIndexName
   }
