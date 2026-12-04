@@ -34,3 +34,12 @@ function testRemapRoStringIndexNumberWrite(x: KeepAllAs<RoStrIdx>): void {
   // @skjs-expect-error Type is not assignable to the assignment target's type
   x[0] = 1;
 }
+
+// 3. Mapped type over `"0" | 0` currently drops `0` when the string literal
+//    `"0"` and number literal `0` collide on the same JS property name.
+type NumStrKey = { [K in "0" | 0]: K };
+
+function testNumStrKeyCollision(x: NumStrKey): "0" {
+  __SKJS_show_expanded(x, '{ 0: "0"; }');
+  return x[0];
+}
