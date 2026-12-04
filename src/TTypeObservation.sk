@@ -736,55 +736,19 @@ mutable class TypeReadContext private {
     fields: TFields,
     pos: PosRange,
   ): ThenableProbe {
-    fields.maybeGet("then") match {
-    | None() -> TPNotThenable()
-    | Some(field) ->
-      thenType = TFields::resolveFieldReadWith(field, pos, (type, position) ->
-        TType::unionStructural(
-          type,
-          TType::single(TPrimUnit(TUndefined(), position)),
+    TEnv::probeThenableWith(
+      fields,
+      pos,
+      ty -> this.expandClauses(ty, Covariant()),
+      (field, fieldPos) ->
+        TFields::resolveFieldReadWith(field, fieldPos, (type, position) ->
+          TType::unionStructural(
+            type,
+            TType::single(TPrimUnit(TUndefined(), position)),
+          )
         )
-      );
-      this.probeFirstCallParam(thenType) match {
-      | None() -> TPNotThenable()
-      | Some(None()) -> TPNeverFulfills()
-      | Some(Some(onfulfilled)) ->
-        this.probeFirstCallParam(onfulfilled) match {
-        | None() -> TPNeverFulfills()
-        | Some(None()) -> TPFulfills(TType::top(pos))
-        | Some(Some(valueType)) -> TPFulfills(valueType)
-        }
-      }
-    }
-  }
-
-  private mutable fun probeFirstCallParam(type: TType): ??TType {
-    this.objectHead(type, Covariant()).flatMap(obj -> {
-      paramTypes = mutable Vector<TType>[];
-      anyZeroArg = false;
-      for (fields in obj.getAllFields()) {
-        fields.call match {
-        | CPresent(tFuns) ->
-          fun_ = tFuns.fun_();
-          fun_.params.maybeGet(0) match {
-          | Some(p) -> paramTypes.push(p)
-          | None() ->
-            fun_.optionalParams.maybeGet(0) match {
-            | Some(p) -> paramTypes.push(p)
-            | None() -> !anyZeroArg = true
-            }
-          }
-        | _ -> return None()
-        }
-      };
-      if (anyZeroArg) {
-        Some(None())
-      } else if (paramTypes.isEmpty()) {
-        None()
-      } else {
-        Some(Some(TType::unionStructuralN(obj.pos, paramTypes)))
-      }
-    })
+      ,
+    )
   }
 
   mutable fun typeOfProperty(base: TType, name: Name, pos: PosRange): TType {

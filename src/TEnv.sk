@@ -6108,7 +6108,7 @@ base class TEnv{
               st match {
               | obj @ TObject _ ->
                 obj.getBranches().all(fields ->
-                  !(probeThenable(fields, pos) is TPNotThenable())
+                  !probeThenable(fields, pos).fulfills.isEmpty()
                 )
               | _ -> true
               }
@@ -6126,7 +6126,7 @@ base class TEnv{
                   intersect,
                   cstrParts,
                   chain,
-                  visited,
+                  mutable Set[],
                 )
               ) {
                 return false
@@ -6158,8 +6158,8 @@ base class TEnv{
       | obj @ TObject _ ->
         branches = obj.getBranches();
         for (fields in branches) {
-          probeThenable(fields, pos) match {
-          | TPFulfills(unwrapped) ->
+          probe = probeThenable(fields, pos);
+          for (unwrapped in probe.fulfills) {
             if (
               !TEnv::awaitedRec(
                 unwrapped,
@@ -6174,8 +6174,8 @@ base class TEnv{
             ) {
               return false
             }
-          | TPNeverFulfills() -> void
-          | TPNotThenable() ->
+          };
+          if (probe.passThrough) {
             parts.push(
               TType::single(
                 if (branches.size() == 1) {
@@ -6191,6 +6191,242 @@ base class TEnv{
       }
     };
     true
+  }
+
+  // Sound thenable probe shared by both `TFields::probeThenable` (live Subst)
+  // and `TypeReadContext::probeThenable` (read observation):
+  // - Checks explicit `then` field, or falls back to a non-synthetic
+  //   `stringIndex` when `"then"` is absent (treating the index key as
+  //   potentially absent, so `passThrough` stays true; non-callable index
+  //   values such as `Record<string, unknown>` or `Record<string, User>` pass
+  //   through unchanged).
+  // - Handles unions on `then` (e.g. `then?: ...`, `then: number | fn`):
+  //   non-callable arms set `passThrough = true`, callable arms contribute to
+  //   `fulfills`; an explicit `then: unknown` or unconstrained generic `then: T`
+  //   fulfills with `unknown`.
+  // - Inspects ALL overloads of `then` and `onfulfilled`, plus `spreadParam`
+  //   rest parameters and union/nullable/generic `onfulfilled`.
+  // - When a callable `then` has NO overload accepting a callable 1st param
+  //   (e.g. `{ then(): void }`, `{ then(cb: number): void }`,
+  //   `{ then(cb: never): void }`, `{ then(cb: unknown): void }`), returns
+  //   `unknown` rather than tsc's unsound `never` (contravariant/overloaded
+  //   subtypes can still receive `resolve` and settle to an arbitrary value).
+  static fun probeThenableWith(
+    fields: TFields,
+    pos: PosRange,
+    expandClauses: TType -> Clauses,
+    resolveFieldRead: (TField, PosRange) -> TType,
+  ): ThenableProbe {
+    (thenType, fromIndex) = fields.maybeGet("then") match {
+    | Some(field) -> (resolveFieldRead(field, pos), false)
+    | None() ->
+      fields.stringIndex match {
+      | Some(idx) if (!idx.isSynthetic() && !idx.get.isBottom()) ->
+        (idx.get, true)
+      | _ -> return ThenableProbe(true, Array[])
+      }
+    };
+    clauses = expandClauses(thenType);
+    if (clauses.isTop()) {
+      return if (fromIndex) {
+        ThenableProbe(true, Array[])
+      } else {
+        ThenableProbe(true, Array[TType::top(pos)])
+      }
+    };
+    passThrough = fromIndex;
+    fulfills = mutable Vector<TType>[];
+    for (clause in clauses) {
+      clause.stypes match {
+      | None() ->
+        !passThrough = true;
+        if (!fromIndex) fulfills.push(TType::top(pos))
+      | Some(stypes) ->
+        for (st in stypes) {
+          st match {
+          | obj @ TObject _ ->
+            for (fnFields in obj.getBranches()) {
+              fnFields.call match {
+              | CPresent(tFuns) ->
+                for (valTy in TEnv::probeThenFuns(
+                  tFuns,
+                  pos,
+                  expandClauses,
+                  resolveFieldRead,
+                )) {
+                  fulfills.push(valTy)
+                }
+              | _ -> !passThrough = true
+              }
+            }
+          | TPrim _ -> !passThrough = true
+          }
+        }
+      }
+    };
+    ThenableProbe(passThrough, fulfills.toArray())
+  }
+
+  private static fun probeThenFuns(
+    tFuns: TFuns,
+    pos: PosRange,
+    expandClauses: TType -> Clauses,
+    resolveFieldRead: (TField, PosRange) -> TType,
+  ): Array<TType> {
+    hasCallableOverload = false;
+    results = mutable Vector<TType>[];
+    for (fun_ in tFuns.allFuns()) {
+      TEnv::firstParamOfFun(
+        fun_,
+        pos,
+        expandClauses,
+        resolveFieldRead,
+        false,
+      ) match {
+      | Some(onfulfilledTy) ->
+        TEnv::probeOnfulfilled(
+          onfulfilledTy,
+          pos,
+          expandClauses,
+          resolveFieldRead,
+        ) match {
+        | Some(vals) ->
+          !hasCallableOverload = true;
+          for (v in vals) results.push(v)
+        | None() -> void
+        }
+      | None() -> void
+      }
+    };
+    if (!hasCallableOverload) {
+      Array[TType::top(pos)]
+    } else {
+      results.toArray()
+    }
+  }
+
+  private static fun probeOnfulfilled(
+    onfulfilledTy: TType,
+    pos: PosRange,
+    expandClauses: TType -> Clauses,
+    resolveFieldRead: (TField, PosRange) -> TType,
+  ): ?Array<TType> {
+    clauses = expandClauses(onfulfilledTy);
+    if (clauses.isTop()) return None();
+    foundCallable = false;
+    vals = mutable Vector<TType>[];
+    for (clause in clauses) {
+      clause.stypes match {
+      | None() ->
+        !foundCallable = true;
+        vals.push(TType::top(pos))
+      | Some(stypes) ->
+        for (st in stypes) {
+          st match {
+          | obj @ TObject _ ->
+            for (cbFields in obj.getBranches()) {
+              cbFields.call match {
+              | CPresent(cbFuns) ->
+                !foundCallable = true;
+                for (cbFun in cbFuns.allFuns()) {
+                  TEnv::firstParamOfFun(
+                    cbFun,
+                    pos,
+                    expandClauses,
+                    resolveFieldRead,
+                    true,
+                  ) match {
+                  | Some(valTy) -> vals.push(valTy)
+                  | None() -> vals.push(TType::top(pos))
+                  }
+                }
+              | _ -> void
+              }
+            }
+          | TPrim _ -> void
+          }
+        }
+      }
+    };
+    if (foundCallable) Some(vals.toArray()) else None()
+  }
+
+  private static fun firstParamOfFun(
+    fun_: TFun,
+    pos: PosRange,
+    expandClauses: TType -> Clauses,
+    resolveFieldRead: (TField, PosRange) -> TType,
+    includeUndefinedForArrayRest: Bool,
+  ): ?TType {
+    fun_.params.maybeGet(0) match {
+    | p @ Some _ -> p
+    | None() ->
+      fun_.optionalParams.maybeGet(0) match {
+      | p @ Some _ -> p
+      | None() ->
+        fun_.spreadParam.flatMap(spreadTy ->
+          TEnv::firstElemOfSpread(
+            spreadTy,
+            pos,
+            expandClauses,
+            resolveFieldRead,
+            includeUndefinedForArrayRest,
+          )
+        )
+      }
+    }
+  }
+
+  private static fun firstElemOfSpread(
+    spreadTy: TType,
+    pos: PosRange,
+    expandClauses: TType -> Clauses,
+    resolveFieldRead: (TField, PosRange) -> TType,
+    includeUndefinedForArrayRest: Bool,
+  ): ?TType {
+    clauses = expandClauses(spreadTy);
+    if (clauses.isTop()) return Some(TType::top(pos));
+    elems = mutable Vector<TType>[];
+    anyEmptyTuple = false;
+    for (clause in clauses) {
+      clause.stypes match {
+      | None() -> return Some(TType::top(pos))
+      | Some(stypes) ->
+        for (st in stypes) {
+          st match {
+          | obj @ TObject _ ->
+            for (sFields in obj.getBranches()) {
+              sFields.maybeGet("0") match {
+              | Some(field0) -> elems.push(resolveFieldRead(field0, pos))
+              | None() ->
+                if (sFields.isTuple().isSome()) {
+                  !anyEmptyTuple = true
+                } else {
+                  sFields.numberIndex match {
+                  | Some(
+                    nIdx,
+                  ) if (!nIdx.isSynthetic() && !nIdx.get.isBottom()) ->
+                    elemTy = if (includeUndefinedForArrayRest) {
+                      TType::unionStructural(
+                        nIdx.get,
+                        TType::single(TPrimUnit(TUndefined(), pos)),
+                      )
+                    } else {
+                      nIdx.get
+                    };
+                    elems.push(elemTy)
+                  | _ -> return Some(TType::top(pos))
+                  }
+                }
+              }
+            }
+          | TPrim _ -> void
+          }
+        }
+      }
+    };
+    if (anyEmptyTuple) return None();
+    if (elems.isEmpty()) None() else Some(TType::unionStructuralN(pos, elems))
   }
 
   // Deterministic synthetic TParam representing `Awaited<vars>` for a clause's
