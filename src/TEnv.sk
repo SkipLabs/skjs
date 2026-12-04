@@ -2930,19 +2930,6 @@ base class TEnv{
           Name(pos, "ReadonlyArray"),
           TArgs(Array[innerEnv.normalize(tcenvb, ty)]),
         )
-      | TAInst(Name(_, "Array"), arr) ->
-        if (arr.size() != 1) {
-          tcenvb.error(
-            Array[(pos, "Array<T> requires exactly 1 type argument")],
-            TSCode(2707),
-          )
-        };
-        elemType = if (arr.isEmpty()) {
-          TType::top(pos)
-        } else {
-          innerEnv.normalize(tcenvb, arr[0])
-        };
-        TType::inst(Name(pos, "ReadonlyArray"), TArgs(Array[elemType]))
       | TAEmptyArray _ -> TType::tuple(pos, Array[], true)
       | taTuple @ TATuple _ ->
         innerEnv.normalizeTuple(tcenvb, pos, taTuple, true)
