@@ -1,8 +1,8 @@
-// Pinning test: aliased/computed `never` index signatures (`type MyNever = never`,
-// `string & number`, generic `GenClosed<MyNever>`, class/mapped never indexes)
-// currently store unexpanded `TInst` values rather than canonical `TType::bottom`,
-// bypassing downstream `.get.isBottom()` checks in `T[K]`, runtime property
-// reads, and `in` narrowing.
+// Regression test: aliased/computed `never` index signatures (`type MyNever = never`,
+// `type InterNeverAlias = string & number`, `GenClosed<MyNever>`, class and
+// mapped-type never indexes) are canonicalized to `TType::bottom`, so all
+// downstream `.get.isBottom()` checks (keyof, indexed access `T[K]`, runtime
+// property reads, and `in` narrowing) treat them identically to literal `never`.
 
 type MyNever = never;
 type ClosedAlias = { a: number; [k: string]: MyNever };
@@ -17,28 +17,27 @@ class ClassNeverIdx {
 }
 
 // 1. Object type literal with aliased never index
+// @skjs-expect-error Property 'missing' does not exist on this type
 function testClosedAliasMissingKey(v: ClosedAlias["missing"]): void {
-  // Currently silently evaluates to `never` instead of rejecting missing property.
   const _check: never = v;
   void _check;
 }
 
+// @skjs-expect-error This type has no matching index signature for type 'string'
 function testClosedAliasStringIndex(v: ClosedAlias[string]): void {
-  // Currently silently evaluates to `number` instead of rejecting no matching index.
   const _check: number = v;
   void _check;
 }
 
 function testClosedAliasRuntimeRead(o: ClosedAlias): void {
-  // Currently silently returns `undefined` instead of rejecting missing property.
+  // @skjs-expect-error Property 'missing' does not exist on this type
   const x: undefined = o["missing"];
   void x;
 }
 
 function testClosedAliasInNarrowing(o: ClosedAlias): number {
+  // @skjs-expect-warning This condition is always false
   if ("missing" in o) {
-    // Currently fails to narrow `o` to `never` (keeps `{ a: number; missing: MyNever; [k: string]: MyNever }`).
-    // @skjs-expect-error Type of value is not assignable to the variable's type annotation
     const dead: never = o;
     return dead;
   }
@@ -46,38 +45,45 @@ function testClosedAliasInNarrowing(o: ClosedAlias): number {
 }
 
 // 2. Generic alias instantiated with aliased never
+// @skjs-expect-error Property 'missing' does not exist on this type
 function testGenClosedMissingKey(v: GenClosed<MyNever>["missing"]): void {
   const _check: never = v;
   void _check;
 }
 
+// @skjs-expect-error This type has no matching index signature for type 'string'
 function testGenClosedStringIndex(v: GenClosed<MyNever>[string]): void {
   const _check: number = v;
   void _check;
 }
 
 function testGenClosedRuntimeRead(o: GenClosed<MyNever>): void {
+  // @skjs-expect-error Property 'missing' does not exist on this type
   const x: undefined = o["missing"];
   void x;
 }
 
 // 3. Class with aliased never index
+// @skjs-expect-error Property 'missing' does not exist on this type
 function testClassNeverIdxMissingKey(v: ClassNeverIdx["missing"]): void {
   const _check: never = v;
   void _check;
 }
 
 function testClassNeverIdxRuntimeRead(c: ClassNeverIdx): void {
+  // @skjs-expect-error Property 'missing' does not exist on this type
   const x: undefined = c["missing"];
   void x;
 }
 
 // 4. Intersection-never and mapped-never indexes
+// @skjs-expect-error Property 'missing' does not exist on this type
 function testInterNeverMissingKey(v: InterNever["missing"]): void {
   const _check: never = v;
   void _check;
 }
 
+// @skjs-expect-error This type has no matching index signature for type 'string'
 function testMappedNeverStringIndex(v: MappedNever[string]): void {
   const _check: never = v;
   void _check;
