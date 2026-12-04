@@ -5783,41 +5783,94 @@ base class TEnv{
     }
   }
 
-  /* Over-approximates keyof ty
-     Though keyof should be treated symbolically because it is a decreasing
-     function of types.
-     In particular, do not use keyof to check that a key is valid.
-
-     Try to keep in synch with TypeChecker#get in TypeCheckExpr
-  */
+  // Compute `keyof ty`. Try to keep in sync with `TypeChecker::get` in
+  // TypeCheckExpr.
   fun keyOfType(tcenvb: mutable TCEnvBase, ty: TType, pos: PosRange): TType {
     this.materializeReadContext<TType>(
       tcenvb,
       pos,
       context -> context.keyOf(ty, pos),
-      (scratch, readEnv) ->
+      (scratch, readEnv) -> {
+        // In detached probe/guidance contexts (`TCPTypeArgumentProbe`,
+        // `TCPGuidance`, `TCPDiagnostic`), expanding an unbound `TVar` with
+        // `Covariant()` would silently seal it to `unknown` and evaluate
+        // `keyof tv` to `never` (unsound in contravariant positions during
+        // `instanceof` compatibility probes), while `Contravariant()` would
+        // widen it to `string | number | symbol` (unsound in covariant
+        // positions). Return an opaque `TParam` bounded by `PropertyKey`
+        // instead — sound on both sides.
+        hasUnboundTVar = ty.expandToVectors(scratch, readEnv, None()) match {
+        | Some((insts, _)) ->
+          insts.any(inst ->
+            inst match {
+            | tv @ TVar _ -> scratch.peek(readEnv, tv) is None()
+            | _ -> false
+            }
+          )
+        | None() -> false
+        };
+        if (hasUnboundTVar) {
+          return TType::abstractPropertyKey(
+            pos,
+            ArraySet::single(
+              TParam(
+                "__SKJS_unbound_keyof",
+                pos.fileName,
+                Id::createSynthetic("__SKJS_unbound_keyof"),
+              ),
+            ),
+          )
+        };
         readEnv.keyOfFromClauses(
           ty.expandToClauses(scratch, readEnv, Covariant()),
           pos,
           name -> readEnv.newObject(scratch, name, Array[]),
+          t ->
+            t.isBottom() ||
+              (t.expandToVectors(scratch, readEnv, Some(Covariant())) match {
+              | Some((insts, clauses)) -> insts.isEmpty() && clauses.isEmpty()
+              | None() -> false
+              })
+          ,
         )
-      ,
+      },
     )
   }
 
   // Exact `keyof` over expanded clauses.
-  // `keyof` is contravariant:
+  // `keyof` is contravariant on width subtyping, unions, and `never`/`unknown`:
   //   - `keyof unknown` = `never`
   //   - `keyof never`   = `string | number | symbol`
   //   - `keyof (A | B)` = `(keyof A) & (keyof B)`
-  // For an object branch with a non-bottom string index, JS coerces numeric
-  // keys to strings so the index contributes both `string` and `number`.
+  // Note: `keyof` is NOT purely contravariant over index signatures /
+  // `Closed<T>` (`Closed<{ a: number }> <: { readonly [k: string]: unknown }`,
+  // yet `"a" <: string | number`), so callers must never assume
+  // `T <: U ==> keyof U <: keyof T` in general.
+  // For an object branch with a non-bottom user-declared string index, JS
+  // coerces numeric keys to strings so the index contributes both `string` and
+  // `number`.
   fun keyOfFromClauses(
     clauses: Clauses,
     pos: PosRange,
     boxedClass: Name -> TObject,
+    isBottomType: TType -> Bool = t -> t.isBottom(),
   ): TType {
     this.checkAbstractProjection(clauses, pos, "keyof");
+    if (clauses.any(clause -> !clause.vars.isEmpty())) {
+      // During generic type-alias validation (`inTypeDefValidation`), preserve
+      // abstractness instead of crashing on `invariant(clause.vars.isEmpty())`
+      // or collapsing to concrete `never` / `string | number`: carry the
+      // abstract type parameters constrained to `string | number | symbol`
+      // (`PropertyKey`), so downstream mapped types (`{ [P in Keys<T>]: V }`),
+      // indexed accesses (`T[Keys<T>]`), and `Record<Keys<T>, V>` all defer
+      // cleanly during alias validation and evaluate concretely at
+      // instantiation sites.
+      abstractVars = clauses.foldl(
+        (acc, clause) -> acc.union(clause.vars),
+        ArraySet::empty(),
+      );
+      return TType::abstractPropertyKey(pos, abstractVars)
+    };
     // `keyof unknown` is `never`: an unknown value guarantees no keys.
     if (clauses.any(clause -> clause.stypes is None())) {
       return TType::bottom(pos)
@@ -5899,22 +5952,32 @@ base class TEnv{
             strings = SortedSet[];
             numbers = SortedSet[];
             symbols = SortedSet[];
-            // A never-valued index (get = bottom, e.g. from Closed<T>) proves
-            // its keys absent, so it widens keyof by nothing.
+            // Synthetic object-literal indexes (subtyping artifacts), internal
+            // open-spread excess indexes (`SKJS_ObjectSpread: unknown`), and
+            // never-valued indexes (get = bottom, e.g. from Closed<T>) do not
+            // declare user-visible index keys, so none of them widens keyof.
+            isDeclaredKeyIndex = (idx: TField) ->
+              !idx.isSynthetic() &&
+                !idx.isSpreadExcessIndex() &&
+                !isBottomType(idx.get);
             fields.stringIndex.each(idx ->
-              if (!idx.get.isBottom()) {
+              if (isDeclaredKeyIndex(idx)) {
                 !allStrings = true;
                 !allNumbers = true;
               }
             );
             fields.numberIndex.each(idx ->
-              if (!idx.get.isBottom()) !allNumbers = true
+              if (isDeclaredKeyIndex(idx)) !allNumbers = true
             );
             fields.symbolIndex.each(idx ->
-              if (!idx.get.isBottom()) !allSymbols = true
+              if (isDeclaredKeyIndex(idx)) !allSymbols = true
             );
             if (!allStrings || !allNumbers) {
               for (field in fields.fields) {
+                // Only public fields belong to `keyof` (matching tsc): exclude
+                // `FAPrivate`, `FANever`, and unreadable `FAPhantom` fields
+                // synthesized by `in` narrowing.
+                if (!(field.access is FAPublic _)) continue;
                 name = field.name.value;
                 if (!allStrings) !strings = strings.set(name);
                 // A key that is the String() form of a number literal also has
@@ -5927,6 +5990,7 @@ base class TEnv{
             };
             if (!allSymbols) {
               for (symbolField in fields.symbolFields) {
+                if (!(symbolField.access is FAPublic _)) continue;
                 !symbols = symbols.set(symbolField.name.value);
               }
             };

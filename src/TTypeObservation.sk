@@ -619,6 +619,13 @@ mutable class TypeReadContext private {
       this.expandClauses(type, Covariant()),
       pos,
       name -> this.tenv.newObject(this.declaration(), name, Array[]),
+      ty ->
+        ty.isBottom() ||
+          (this.expandVectors(ty, Some(Covariant())) match {
+          | Some((insts, clauses)) -> insts.isEmpty() && clauses.isEmpty()
+          | None() -> false
+          })
+      ,
     )
   }
 

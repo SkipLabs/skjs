@@ -371,7 +371,9 @@ class ObjectSpreadState{
     | None() ->
       TField::create{
         pos => branchIndex.map(f -> f.pos).default(pos),
-        name => branchIndex.map(f -> f.name.value).default("SKJS_ObjectSpread"),
+        name => branchIndex
+          .map(f -> f.name.value)
+          .default(kSpreadExcessIndexName),
         isOptional => true,
         isReadonly => None(),
         type => spreadGet,
@@ -379,9 +381,17 @@ class ObjectSpreadState{
       }
     | Some(existingIdx) ->
       type = TType::union(subst, tenv, existingIdx.get, spreadGet);
+      // If an earlier open spread installed the internal spread-excess index
+      // and a later branch contributes a user-declared index, promote to the
+      // user-declared name so `keyof` still sees the declared index signature.
+      mergedName = if (existingIdx.isSpreadExcessIndex()) {
+        branchIndex.map(f -> f.name.value).default(existingIdx.name.value)
+      } else {
+        existingIdx.name.value
+      };
       TField::create{
         pos => existingIdx.pos,
-        name => existingIdx.name.value,
+        name => mergedName,
         isOptional => true,
         isReadonly => None(),
         type,
@@ -2107,7 +2117,7 @@ extension class TypeChecker {
     receiverNotes: Array<(PosRange, String)> = Array[],
   ): TType {
     idxSTypes = idxType.getSTypes(tcenv.subst, this, Covariant()) match {
-    | Some(stypes) if (!stypes.isEmpty()) ->
+    | Some(stypes) ->
       res = mutable Vector<TPrim>[];
       for (ty in stypes.values()) {
         ty match {
@@ -2123,7 +2133,7 @@ extension class TypeChecker {
         }
       };
       res.toArray()
-    | _ ->
+    | None() ->
       fatalError(
         Array[(idxPos, "This type cannot be used as an index")],
         TSCode(2538),
@@ -2176,25 +2186,59 @@ extension class TypeChecker {
       (ty -> !result = add(tcenv.subst, this, result, ty), () -> result)
     };
 
-    for (idxSType in idxSTypes) {
-      (useless, alwaysUndef) = this.getWithSingleIndexSType(
-        tcenv,
-        pos,
-        objType,
-        idxType,
-        idxPos,
-        idxSType,
-        baseStypes,
-        isOptionalChaining,
-        isLValue,
-        isPresentKey,
-        receiverNotes,
-        addResultCase,
-      );
-      !optionalChainingIsUseless = optionalChainingIsUseless && useless;
-      !optionalChainingIsAlwaysUndefined =
-        optionalChainingIsAlwaysUndefined &&
-        alwaysUndef
+    if (idxSTypes.isEmpty()) {
+      // Indexing with `never` (e.g. `keyof unknown`): validate the receiver
+      // against nullish access, then yield `never` (for both reads and writes,
+      // matching tsc).
+      for (stype in baseStypes.values()) {
+        stype match {
+        | TObject _
+        | TPrimValue _
+        | TPrimString _ ->
+          !optionalChainingIsAlwaysUndefined = false
+        | TPrimUnit(TUndefined(), undefPos)
+        | TPrimUnit(
+          TNull(),
+          undefPos,
+        ) if (isOptionalChaining) ->
+          !optionalChainingIsUseless = false;
+          invariant(!isLValue);
+          addResultCase(TType::single(TPrimUnit(TUndefined(), undefPos)))
+        | _ ->
+          fatalError(
+            Array[
+              (pos, "Property access is not allowed on this type"),
+              (
+                idxType.pos,
+                "This has type " + this.ppType(tcenv, TType::single(stype)),
+              ),
+            ].concat(receiverNotes),
+            TSCode(2339),
+          )
+        }
+      };
+      if (isLValue) addResultCase(TType::bottom(pos))
+    } else {
+      for (idxSType in idxSTypes) {
+        (useless, alwaysUndef) = this.getWithSingleIndexSType(
+          tcenv,
+          pos,
+          objType,
+          idxType,
+          idxPos,
+          idxSType,
+          baseStypes,
+          isOptionalChaining,
+          isLValue,
+          isPresentKey,
+          receiverNotes,
+          addResultCase,
+        );
+        !optionalChainingIsUseless = optionalChainingIsUseless && useless;
+        !optionalChainingIsAlwaysUndefined =
+          optionalChainingIsAlwaysUndefined &&
+          alwaysUndef
+      }
     };
     if (optionalChainingIsUseless) {
       tcenv.warning(
