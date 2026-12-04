@@ -564,3 +564,51 @@ function testAwaitedRecordUnknownPassesThrough(
 ): Record<string, unknown> {
   return x;
 }
+
+// --- Pinning tests for shared `visited` drop and generic rest-param freeze ---
+
+// PIN: `visited` shared across `cstrParts` in `awaitedRec` causes the second
+// constrained type parameter `U` (sharing `number` in its awaited constraint)
+// to be silently dropped from `Awaited<T | U>`, unsoundly accepting return as `Awaited<T>`.
+function testAwaitedSharedVisitedDrop<
+  T extends Promise<number>,
+  U extends Promise<number>,
+>(x: Awaited<T | U>): Awaited<T> {
+  return x;
+}
+
+// PIN: `restParamToReadonlyWithSeen` eagerly expands `TAwaited(T | Promise<number[]>)`
+// and converts the concrete `number[]` arm, freezing the synthetic `awaited:` TParam
+// in the signature so `T = Promise<["a"]>` is never substituted at call sites.
+function acceptAwaitedUnionRest<T extends Promise<readonly string[]>>(
+  ...args: Awaited<T | Promise<number[]>>
+): number {
+  return args.length;
+}
+
+function testCallAwaitedUnionRestFrozenTParamBad(): number {
+  return acceptAwaitedUnionRest<Promise<["a"]>>("a", "b");
+}
+
+function acceptAwaitedGenericRest<T extends Promise<number[]>>(
+  ...args: Awaited<T>
+): number {
+  return args.length;
+}
+
+function testCallAwaitedGenericRest(): number {
+  return acceptAwaitedGenericRest<Promise<number[]>>(1, 2, 3);
+}
+
+// Concrete awaited rest parameter converts to readonly cleanly (preservation).
+function acceptAwaitedConcreteRest(
+  ...args: Awaited<Promise<number[]>>
+): number {
+  return args.length;
+}
+
+function testCallAwaitedConcreteRestReadonlySpread(
+  xs: readonly number[],
+): number {
+  return acceptAwaitedConcreteRest(...xs);
+}
