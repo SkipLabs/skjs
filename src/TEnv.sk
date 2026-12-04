@@ -649,7 +649,7 @@ base class TEnv{
     reference: Name,
     selected: Class,
   ): Name {
-    definitions = this.defMap.getAll(tcenvb, reference, true);
+    definitions = this.defMap.getAll(tcenvb, reference){typeOnly => true};
     definitions.maybeGet(0) match {
     | Some(
       Class{name},
@@ -672,7 +672,9 @@ base class TEnv{
   }
 
   fun hasClassDef(tcenvb: mutable TCEnvBase, name: Name): Bool {
-    this.defMap.getAll(tcenvb, name, true).any(def -> def is Class _)
+    this.defMap.getAll(tcenvb, name){typeOnly => true}.any(def ->
+      def is Class _
+    )
   }
 
   // The type alias `name` denotes, or None() when it denotes something else (a
@@ -699,7 +701,7 @@ base class TEnv{
     // duplicate identifier, and reported as one — the alias is the second
     // definition, and finding it here would call `Foo` circular while
     // normalize resolves `Foo` to the interface.
-    this.defMap.getAll(probe, name, true).maybeGet(0) match {
+    this.defMap.getAll(probe, name){typeOnly => true}.maybeGet(0) match {
     | Some(td @ TypeDef _) -> Some(td)
     | _ -> None()
     }
@@ -946,7 +948,9 @@ base class TEnv{
             context,
             results => TCResultsAcc::mcreate{errorHandling => EHKeepGoing()},
           };
-          this.defMap.getAll(probe, varName, false, true).maybeGet(0) match {
+          this.defMap.getAll(probe, varName){typeQuery => true}.maybeGet(
+            0,
+          ) match {
           | Some(FDVar(_, _, Some(annotation), _)) ->
             this.requiresTypeDef(
               context,
@@ -1696,9 +1700,11 @@ base class TEnv{
     tcenvb: mutable TCEnvBase,
     rty: Type,
     params: Array<ParamBase>,
-    allowTypePredicate: Bool = true,
-    allowAssertPred: Bool = true,
-  ): (TType, ?AssertPred, ?TypePred) {
+  ){allowTypePredicate: Bool = true, allowAssertPred: Bool = true}: (
+    TType,
+    ?AssertPred,
+    ?TypePred,
+  ) {
     rty.value match {
     | TAIs(lhs, rhs) if (allowTypePredicate) ->
       // The subject must name an actual non-rest parameter of the enclosing
@@ -1806,7 +1812,7 @@ base class TEnv{
       );
     };
     !visitedClasses = visitedClasses.set(className.value);
-    defs = this.defMap.getAll(tcenvb, className, true);
+    defs = this.defMap.getAll(tcenvb, className){typeOnly => true};
     defsCls = defs.filterMap(def ->
       def match {
       | cls @ Class _ -> Some(cls)
@@ -2192,15 +2198,10 @@ base class TEnv{
           } match {
           | Some((target, isConstructSig)) ->
             sigCgNode = CGNode::create(Method(fd.name, className, false));
-            sigFuns = this.funDecl(
-              tcenvb,
-              None(),
-              fd,
-              sigCgNode,
-              false,
-              !isConstructSig,
-              isConstructSig,
-            );
+            sigFuns = this.funDecl(tcenvb, None(), fd, sigCgNode){
+              allowPredicates => !isConstructSig,
+              forbidThisParam => isConstructSig,
+            };
             for (tf in sigFuns.allFuns()) target.push(tf);
             continue
           | None() -> void
@@ -2707,10 +2708,11 @@ base class TEnv{
     implicitThisOpt: ?TType,
     fd: FunDef<FunDefName>,
     cgNode: CGNode,
+  ){
     isShapeMethod: Bool = false,
     allowPredicates: Bool = true,
     forbidThisParam: Bool = false,
-  ): TFuns {
+  }: TFuns {
     sig = this.getFunSig(tcenvb.context, fd);
     retType = sig.retType match {
     | (pos, None()) ->
@@ -3720,7 +3722,7 @@ base class TEnv{
     | Var(Name(_, "undefined")) ->
       TType::single(TPrimUnit(TUndefined(), expr.pos))
     | Var(varName) ->
-      allDefs = this.defMap.getAll(tcenvb, varName, false, true);
+      allDefs = this.defMap.getAll(tcenvb, varName){typeQuery => true};
       // Same-named top-level function declarations form one overload group:
       // type the name as a callable with the whole signature set.
       this.funDefsType(tcenvb, allDefs, varName.pos) match {
@@ -4191,13 +4193,10 @@ base class TEnv{
         isDeclaredSignature ||
         allowAssertPred
       ) {
-        this.normalizeReturnType(
-          tcenvb,
-          retType,
-          params,
-          isDeclaredSignature,
-          isDeclaredSignature || allowAssertPred,
-        )
+        this.normalizeReturnType(tcenvb, retType, params){
+          allowTypePredicate => isDeclaredSignature,
+          allowAssertPred => isDeclaredSignature || allowAssertPred,
+        }
       } else {
         (this.normalize(tcenvb, retType), None(), None())
       };
@@ -5543,15 +5542,11 @@ base class TEnv{
         | FNEmpty(_) -> false
         | SimpleFieldName _ -> true
         };
-        tFuns = this.funDecl(
-          tcenvb,
-          None(),
-          fd,
-          cgNode,
+        tFuns = this.funDecl(tcenvb, None(), fd, cgNode){
           isShapeMethod,
-          !isConstructSig,
-          isConstructSig,
-        );
+          allowPredicates => !isConstructSig,
+          forbidThisParam => isConstructSig,
+        };
         fd.name match {
         | FNNormal(Name(_, "new")) if (fd.optional is None()) ->
           // Construct signatures accumulate: `{ new (x: string): A; new (x: number): A }`

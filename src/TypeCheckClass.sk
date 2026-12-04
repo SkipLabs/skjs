@@ -18,7 +18,7 @@ extension class TypeChecker {
       // identical type parameters. class_ runs once per declaration (the
       // DefKey occurrence), so each offending declaration reports its own
       // error here.
-      for (def in this.defMap.getAll(tcenvl, c.name, true)) {
+      for (def in this.defMap.getAll(tcenvl, c.name){typeOnly => true}) {
         def match {
         | other @ Class{kind => CKInterface()} if (
           other.bodyRef != c.bodyRef
@@ -85,7 +85,7 @@ extension class TypeChecker {
     implMethodKeys = mutable Set<String>[];
     ctorGroupHasImpl = false;
     groupDecls = mutable Vector[c];
-    for (def in this.defMap.getAll(tcenvl, c.name, true)) {
+    for (def in this.defMap.getAll(tcenvl, c.name){typeOnly => true}) {
       def match {
       | other @ Class _ if (
         !groupDecls.any(existing -> existing.name.pos == other.name.pos)

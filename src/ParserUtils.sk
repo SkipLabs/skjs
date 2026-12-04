@@ -22,7 +22,7 @@ extension class Parser {
   // `negative` is set when the literal is the operand of a unary minus (the
   // sign is then part of the written literal for diagnostics, and applied
   // after normalization so -0 collapses to 0).
-  mutable fun getNumber(tok: Token, negative: Bool = false): NumLit {
+  mutable fun getNumber(tok: Token){negative: Bool = false}: NumLit {
     if (tok.kind is TKNumber()) {
       raw0 = this.lex.getTokenRawStringContent(tok);
       validateJSNumericLiteral(raw0) match {

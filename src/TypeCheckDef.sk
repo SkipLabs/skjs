@@ -379,7 +379,7 @@ extension class TypeChecker {
     | FNNormal(n) -> n
     };
     groupVec = mutable Vector[];
-    for (d in this.defMap.getAll(tcenvl, name, false, true)) {
+    for (d in this.defMap.getAll(tcenvl, name){typeQuery => true}) {
       d match {
       | f @ TopLevelFunDef _ -> groupVec.push(f)
       | _ -> void
