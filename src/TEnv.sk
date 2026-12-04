@@ -6539,6 +6539,45 @@ base class TEnv{
         this.indexKindFromClauses(objClauses, TSymbol(), pos, boxedClass),
       )
     };
+    checkIndexedAccess = (
+      seenAccess: ?FieldAccess,
+      access: FieldAccess,
+      propLabel: String,
+    ) -> {
+      access match {
+      | FAPhantom(inPos) ->
+        fatalError(
+          Array[
+            (
+              errPos,
+              `${propLabel} was confirmed present by \`in\` but its declaration is unknown — accessing it is unsafe (it could be private)`,
+            ),
+            (inPos, "Presence checked here"),
+          ],
+          SKJSCode(2058),
+        )
+      | FANever() ->
+        fatalError(
+          Array[(errPos, `${propLabel} does not exist on this type`)],
+          TSCode(2339),
+        )
+      | FAPublic()
+      | FAPrivate _ ->
+        seenAccess match {
+        | None() -> access
+        | Some(prev) ->
+          if (
+            !(prev.isCompatibleWith(access) && access.isCompatibleWith(prev))
+          ) {
+            fatalError(
+              Array[(errPos, `${propLabel} does not exist on this type`)],
+              TSCode(2339),
+            )
+          };
+          prev
+        }
+      }
+    };
     if (!litKeys.isEmpty()) {
       if (objClauses.any(clause -> clause.stypes is None())) {
         fatalError(
@@ -6554,6 +6593,8 @@ base class TEnv{
         )
       };
       for (keyName in litKeys) {
+        propLabel = `Property '${TypePp::escapeName(keyName)}'`;
+        seenAccess: ?FieldAccess = None();
         for (clause in objClauses) {
           stypes = Vector::mcreateFromItems(clause.stypes.fromSome());
           while (!stypes.isEmpty()) {
@@ -6562,7 +6603,11 @@ base class TEnv{
             | obj @ TObject _ ->
               for (fields in obj.getAllFields()) {
                 fields.maybeGet(keyName) match {
-                | Some(field) -> resultTys.push(resolveField(field))
+                | Some(field) ->
+                  !seenAccess = Some(
+                    checkIndexedAccess(seenAccess, field.access, propLabel),
+                  );
+                  resultTys.push(resolveField(field))
                 | None() ->
                   // Tuples carry an inherited `[n: number]: T0 | ...` index
                   // signature, so out-of-bounds numeric keys (e.g. `Pair[2]`
@@ -6581,6 +6626,9 @@ base class TEnv{
                     !idx.isSpreadExcessIndex() &&
                     !idx.get.isBottom()
                   ) ->
+                    !seenAccess = Some(
+                      checkIndexedAccess(seenAccess, FAPublic(), propLabel),
+                    );
                     resultTys.push(idx.get)
                   | _ -> fields.getTypeTypingError(keyName, errPos)
                   }
@@ -6591,14 +6639,7 @@ base class TEnv{
               stypes.push(boxedClass(prim.asClassName()))
             | TPrimUnit _ ->
               fatalError(
-                Array[
-                  (
-                    errPos,
-                    `Property '${TypePp::escapeName(
-                      keyName,
-                    )}' does not exist on this type`,
-                  ),
-                ],
+                Array[(errPos, `${propLabel} does not exist on this type`)],
                 TSCode(2339),
               )
             }
@@ -6613,7 +6654,9 @@ base class TEnv{
           TSCode(2339),
         )
       };
+      symLabel = "This symbol property";
       for (uniqueId in symKeys) {
+        seenAccess: ?FieldAccess = None();
         for (clause in objClauses) {
           stypes = Vector::mcreateFromItems(clause.stypes.fromSome());
           while (!stypes.isEmpty()) {
@@ -6622,12 +6665,19 @@ base class TEnv{
             | obj @ TObject _ ->
               for (fields in obj.getAllFields()) {
                 fields.maybeGetSymbol(uniqueId) match {
-                | Some(field) -> resultTys.push(resolveField(field))
+                | Some(field) ->
+                  !seenAccess = Some(
+                    checkIndexedAccess(seenAccess, field.access, symLabel),
+                  );
+                  resultTys.push(resolveField(field))
                 | None() ->
                   fields.nonSyntheticIndexForKeyKind(TSymbol()) match {
                   | Some(
                     idx,
                   ) if (!idx.isSpreadExcessIndex() && !idx.get.isBottom()) ->
+                    !seenAccess = Some(
+                      checkIndexedAccess(seenAccess, FAPublic(), symLabel),
+                    );
                     resultTys.push(idx.get)
                   | _ ->
                     fatalError(
