@@ -75,6 +75,7 @@ function drainSelf(): string {
 
 // Nor cast out of, unlike the empty type, which would satisfy any cast.
 function castSelf(): string {
+  // @skjs-expect-warning This assertion is unnecessary since it does not change the type of the expression
   // @skjs-expect-error This 'as' cast is unsound: the source type is not assignable to the target type
   return selfValue as SelfDefault as string;
 }

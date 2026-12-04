@@ -28,6 +28,7 @@ function testIdentityAfterNarrowing(x: number | string): number {
   if (typeof x === "number") {
     return x;
   } else {
+    // @skjs-expect-warning This assertion is unnecessary since it does not change the type of the expression
     return (x as string).length;
   }
 }
@@ -81,6 +82,7 @@ function castAliasContract(x: { value: number | null }): number {
 
 function castScalarSnapshot(x: { value: number | null }): number {
   if (x.value === null) return 0;
+  // @skjs-expect-warning This assertion is unnecessary since it does not change the type of the expression
   const value = x.value as number;
   x.value = null;
   return value;

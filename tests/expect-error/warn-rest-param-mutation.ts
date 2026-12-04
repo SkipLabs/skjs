@@ -111,6 +111,7 @@ class RestWarnMethod {
 
 function mutateThroughWrappers(...args: number[]): void {
   // @skjs-expect-warning Mutating rest parameter 'args' is discouraged; copy it first (e.g. '[...args]') or mark it 'readonly'
+  // @skjs-expect-warning This assertion is unnecessary since it does not change the type of the expression
   (args as number[]).push(1);
   // @skjs-expect-warning Mutating rest parameter 'args' is discouraged; copy it first (e.g. '[...args]') or mark it 'readonly'
   (args satisfies number[]).push(2);
