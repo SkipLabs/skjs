@@ -3109,8 +3109,8 @@ base class TEnv{
       )
     | TAObject(fields) ->
       innerEnv = this with {exactHomomorphicValue => false};
-      innerEnv.tryNormalizeHomomorphicSequence(tcenvb, pos, fields) match {
-      | Some(seqTy) -> seqTy
+      innerEnv.tryNormalizeHomomorphicMapped(tcenvb, pos, fields) match {
+      | Some(mappedTy) -> mappedTy
       | None() ->
         tFields = innerEnv.createTFields(tcenvb, fields, isTopLevelConst);
         TType::single(TObject::createSingleBranch(tFields, None(), pos))
@@ -7471,15 +7471,10 @@ base class TEnv{
       if (clauses.any(c -> !c.vars.isEmpty())) {
         return HTAbstract()
       };
-      // Any concrete non-sequence clause (primitive, plain object, etc.) means
-      // the target is not purely a tuple/array (or union thereof).
-      if (!clauses.isEmpty()) {
-        return HTOther()
-      };
-      if (insts.isEmpty()) {
+      if (insts.isEmpty() && clauses.isEmpty()) {
         return HTNever()
       };
-      branches = mutable Vector<HomomorphicSeqBranch>[];
+      branches = mutable Vector<HomomorphicBranch>[];
       for (inst in insts) {
         inst match {
         | TSInst(Name(_, "Array"), TArgs(args)) if (args.size() == 1) ->
@@ -7490,22 +7485,72 @@ base class TEnv{
           tupleKind(name.value) match {
           | Some(kind) if (kind.arity == args.size()) ->
             branches.push(HomomorphicTuple(args, kind.isReadonly))
-          | _ -> return HTOther()
+          | _ ->
+            branches.push(HomomorphicObject(TType::inst(name, TArgs(args))))
           }
         | _ -> return HTOther()
         }
       };
-      HTSequence(branches.toArray())
+      for (clause in clauses) {
+        clause.stypes match {
+        | None() -> return HTOther()
+        | Some(stypes) ->
+          for (stype in stypes) {
+            stype match {
+            | obj @ TObject(_, _, objPos) ->
+              objBranches = obj.getBranches();
+              if (objBranches.size() == 1) {
+                branches.push(HomomorphicObject(TType::single(obj)))
+              } else {
+                for (fields in objBranches) {
+                  branches.push(
+                    HomomorphicObject(
+                      TType::single(
+                        TObject::createSingleBranch(fields, None(), objPos),
+                      ),
+                    ),
+                  )
+                }
+              }
+            | TPrimValue _
+            | TPrimString _
+            | TPrimUnit _ ->
+              if (clause.brands.isEmpty()) {
+                branches.push(HomomorphicPassthrough(TType::single(stype)))
+              } else {
+                Clause::create(
+                  ArraySet::empty(),
+                  Some(STypes::single(stype)),
+                  clause.brands,
+                ).each(c ->
+                  branches.push(
+                    HomomorphicObject(
+                      TType::ofClauses(stype.pos, Clauses::singleClause(c)),
+                    ),
+                  )
+                )
+              }
+            }
+          }
+        }
+      };
+      HTBranches(branches.toArray())
     }
   }
 
-  // Handle tuple- and array-preserving homomorphic mapped types:
-  //   { [readonly | +readonly | -readonly] [P in keyof T][? | +? | -?]: V }
-  // when `T` is a bound type parameter whose instantiation is `never`, a pure
-  // tuple/array, or a union of pure tuples/arrays (or abstract during
-  // type-definition validation). Returns `None()` to fall back to the general
-  // object mapped-type path in `createTFields`.
-  private fun tryNormalizeHomomorphicSequence(
+  // Handle distributive homomorphic mapped types:
+  //   { [readonly | +readonly | -readonly] [P in keyof T (as ...)?][? | +? | -?]: V }
+  // when `T` is a bound type parameter. Matches TypeScript's homomorphic
+  // semantics:
+  // - `never` maps to `never`;
+  // - abstract `T` defers during alias validation and errors (`SKJS9029`) elsewhere;
+  // - unions distribute over every member (objects, classes/interfaces, tuples,
+  //   arrays, and primitives);
+  // - unbranded primitives / `null` / `undefined` / `void` pass through unchanged;
+  // - tuples and arrays preserve sequence structure when there is no `as` clause.
+  // Returns `None()` for `unknown` or a single object/class/interface branch to
+  // fall through directly to `createTFields`.
+  private fun tryNormalizeHomomorphicMapped(
     tcenvb: mutable TCEnvBase,
     pos: PosRange,
     fieldTypes: Array<ObjectField>,
@@ -7525,16 +7570,11 @@ base class TEnv{
       (bName, tName, aOpt, fOp)
     | _ -> return None()
     };
-    // Homomorphic tuple/array preservation only applies when `T` in `keyof T`
-    // is a bound type parameter (matching TypeScript's homomorphic check).
+    // Homomorphic distribution and primitive/sequence preservation only apply
+    // when `T` in `keyof T` is a bound type parameter.
     targetTy = this.bindings.maybeGet(targetName.value) match {
     | Some(ty) -> ty
     | None() -> return None()
-    };
-    if (asOpt.isSome()) {
-      // In TypeScript, a mapped type with an `as` key-remapping clause does
-      // not preserve tuple/array structure — it always produces an object type.
-      return None()
     };
     fieldTy = fd.type match {
     | None() ->
@@ -7556,7 +7596,7 @@ base class TEnv{
       context -> context.classifyHomomorphicTarget(targetTy),
       (scratch, readEnv) -> {
         argEnv = readEnv with {seenInstantiate => SortedSet[]};
-        TEnv::classifyHomomorphicTargetWith(targetTy, (inst, _useSitePos) ->
+        TEnv::classifyHomomorphicTargetWith(targetTy, (inst, useSitePos) ->
           inst match {
           | TSInst(name, targs) ->
             if (argEnv.maybeGetTypeDef(scratch.context, name).isSome()) {
@@ -7564,11 +7604,40 @@ base class TEnv{
             } else {
               None()
             }
-          | TInter _ -> None()
-          | TClosed _ -> None()
-          | TAwaited _ -> None()
-          | TWritablePatch _ -> None()
-          | TAssignMerge _ -> None()
+          | tInter @ TInter _ -> Some(tInter.expand(scratch, argEnv))
+          | TClosed(closedPos, inner) ->
+            Some(
+              argEnv.closeObjectType(
+                scratch,
+                useSitePos.default(closedPos),
+                inner,
+              ),
+            )
+          | TAwaited(awaitedPos, inner) ->
+            Some(
+              argEnv.awaitedType(
+                scratch,
+                useSitePos.default(awaitedPos),
+                inner,
+              ),
+            )
+          | TWritablePatch(patchPos, inner) ->
+            Some(
+              argEnv.writablePatchType(
+                scratch,
+                useSitePos.default(patchPos),
+                inner,
+              ),
+            )
+          | TAssignMerge(mergePos, target, sources) ->
+            Some(
+              argEnv.assignMergeType(
+                scratch,
+                useSitePos.default(mergePos),
+                target,
+                sources,
+              ),
+            )
           | tvar @ TVar _ -> Some(scratch.get(argEnv, tvar, Covariant()))
           | arrLit @ TArrayLit _ ->
             Some(ArrayLitTyping::expand(scratch, argEnv, arrLit))
@@ -7596,88 +7665,118 @@ base class TEnv{
       }
     | HTNever() -> Some(TType::bottom(pos))
     | HTOther() -> None()
-    | HTSequence(branches) ->
+    | HTBranches(branches) ->
+      // A single object/class/interface branch needs no distribution; fall
+      // through directly to `createTFields`.
+      if (branches.size() == 1 && branches[0] is HomomorphicObject _) {
+        return None()
+      };
+      // With an `as` clause on a single tuple/array, TypeScript produces an
+      // object rather than preserving tuple/array structure.
+      if (
+        asOpt.isSome() &&
+        branches.size() == 1 &&
+        (branches[0] is HomomorphicTuple _ || branches[0] is HomomorphicArray _)
+      ) {
+        return None()
+      };
       outReadonly = (srcIsReadonly: Bool) ->
         fd.readonly_ match {
         | Some(OFReadonly _) -> true
         | Some(OFRemoveReadonly _) -> false
         | None() -> srcIsReadonly
         };
+      mapAsObjectBranch = (branchTy: TType) -> {
+        branchEnv = this;
+        !branchEnv.bindings[targetName.value] = branchTy;
+        tFields = branchEnv.createTFields(tcenvb, fieldTypes, false);
+        TType::single(TObject::createSingleBranch(tFields, None(), pos))
+      };
       results = mutable Vector<TType>[];
       for (branch in branches) {
         branch match {
+        | HomomorphicPassthrough(primTy) -> results.push(primTy)
+        | HomomorphicObject(objTy) -> results.push(mapAsObjectBranch(objTy))
         | HomomorphicTuple(elts, srcIsReadonly) ->
-          op match {
-          | Some(FNQuestion _)
-          | Some(FNAdd _) ->
-            tcenvb.error(
-              Array[
-                (
-                  errPos,
-                  "Optional tuple elements are not yet supported by SKJS",
-                ),
-              ],
-              SKJSCode(9023),
-            )
-          | Some(FNRemove _)
-          | None() ->
-            void
-          };
           branchTy = TType::tuple(pos, elts, srcIsReadonly);
-          branchEnv = this;
-          !branchEnv.bindings[targetName.value] = branchTy;
-          mappedElts = Array::fillBy(elts.size(), i -> {
-            eltEnv = branchEnv;
-            !eltEnv.bindings[boundName.value] = TType::single(
-              TPrimString::single(i.toString(), boundName.pos),
-            );
-            eltEnv.normalize(tcenvb, fieldTy)
-          });
-          results.push(
-            TType::tuple(pos, mappedElts, outReadonly(srcIsReadonly)),
-          )
+          if (asOpt.isSome()) {
+            results.push(mapAsObjectBranch(branchTy))
+          } else {
+            op match {
+            | Some(FNQuestion _)
+            | Some(FNAdd _) ->
+              tcenvb.error(
+                Array[
+                  (
+                    errPos,
+                    "Optional tuple elements are not yet supported by SKJS",
+                  ),
+                ],
+                SKJSCode(9023),
+              )
+            | Some(FNRemove _)
+            | None() ->
+              void
+            };
+            branchEnv = this;
+            !branchEnv.bindings[targetName.value] = branchTy;
+            mappedElts = Array::fillBy(elts.size(), i -> {
+              eltEnv = branchEnv;
+              !eltEnv.bindings[boundName.value] = TType::single(
+                TPrimString::single(i.toString(), boundName.pos),
+              );
+              eltEnv.normalize(tcenvb, fieldTy)
+            });
+            results.push(
+              TType::tuple(pos, mappedElts, outReadonly(srcIsReadonly)),
+            )
+          }
         | HomomorphicArray(elemTy, srcIsReadonly) ->
           branchTy = TType::inst(
             Name(pos, if (srcIsReadonly) "ReadonlyArray" else "Array"),
             TArgs(Array[elemTy]),
           );
-          branchEnv = this;
-          !branchEnv.bindings[targetName.value] = branchTy;
-          !branchEnv.bindings[boundName.value] = TType::single(
-            TPrimValue::number(boundName.pos),
-          );
-          mappedElem = branchEnv.normalize(tcenvb, fieldTy);
-          !mappedElem = op match {
-          | Some(FNQuestion _)
-          | Some(FNAdd _) ->
-            TType::unionStructural(
-              mappedElem,
-              TType::single(TPrimUnit(TUndefined(), pos)),
-            )
-          | Some(FNRemove _) ->
-            TType::removeConstantFromExpanded(
-              pos,
-              this.materializeReadContext<TType>(
-                tcenvb,
+          if (asOpt.isSome()) {
+            results.push(mapAsObjectBranch(branchTy))
+          } else {
+            branchEnv = this;
+            !branchEnv.bindings[targetName.value] = branchTy;
+            !branchEnv.bindings[boundName.value] = TType::single(
+              TPrimValue::number(boundName.pos),
+            );
+            mappedElem = branchEnv.normalize(tcenvb, fieldTy);
+            !mappedElem = op match {
+            | Some(FNQuestion _)
+            | Some(FNAdd _) ->
+              TType::unionStructural(
+                mappedElem,
+                TType::single(TPrimUnit(TUndefined(), pos)),
+              )
+            | Some(FNRemove _) ->
+              TType::removeConstantFromExpanded(
                 pos,
-                context -> context.expand(mappedElem, Some(Covariant())),
-                (scratch, readEnv) ->
-                  mappedElem.expand(scratch, readEnv, Some(Covariant()))
-                ,
+                this.materializeReadContext<TType>(
+                  tcenvb,
+                  pos,
+                  context -> context.expand(mappedElem, Some(Covariant())),
+                  (scratch, readEnv) ->
+                    mappedElem.expand(scratch, readEnv, Some(Covariant()))
+                  ,
+                ),
+                TPrimUnit(TUndefined(), pos),
+              )
+            | None() -> mappedElem
+            };
+            results.push(
+              TType::inst(
+                Name(
+                  pos,
+                  if (outReadonly(srcIsReadonly)) "ReadonlyArray" else "Array",
+                ),
+                TArgs(Array[mappedElem]),
               ),
-              TPrimUnit(TUndefined(), pos),
             )
-          | None() -> mappedElem
-          };
-          results.push(
-            TType::inst(
-              Name(
-                pos,
-                if (outReadonly(srcIsReadonly)) "ReadonlyArray" else "Array",
-              ),
-              TArgs(Array[mappedElem]),
-            ),
-          )
+          }
         }
       };
       Some(TType::unionStructuralN(pos, results))
