@@ -505,6 +505,42 @@ mutable class TypeReadContext private {
     )
   }
 
+  // Cycle-safe check for whether `type` expands to `never` (`bottom`).
+  // Mirrors `TType::isExpandedBottom` for the checking read context so
+  // recursive/circular alias references stay in `insts` and are never
+  // misclassified as bottom.
+  mutable fun isExpandedBottom(
+    type: TType,
+    expandTVars: ?Variance = None(),
+  ): Bool {
+    this.lifetime.checkActive();
+    if (type.isBottom()) return true;
+    if (!type.clauses.isEmpty()) return false;
+    type.expandGraph((inst, useSitePos) ->
+      inst match {
+      | tsInst @ TSInst(name, _) ->
+        if (
+          !this.tenv.mayExpandToBottomName(this.declaration(), name) ||
+          this.tenv.seenInstantiate.contains(
+            this.tenv.typeDefinitionIdentity(this.declaration(), name),
+          )
+        ) {
+          None()
+        } else {
+          this.expandInstance(tsInst, expandTVars, useSitePos).flatMap(t ->
+            if (t.getSingleInst() == Some(tsInst)) None() else Some(t)
+          )
+        }
+      | TArrayLit _ -> None()
+      | TVar _ if (expandTVars is None()) -> None()
+      | _ -> this.expandInstance(inst, expandTVars, useSitePos)
+      }
+    ) match {
+    | Some((insts, clauses)) -> insts.isEmpty() && clauses.isEmpty()
+    | None() -> false
+    }
+  }
+
   // Checks that every concrete branch of `type` is an array-branded object
   // (TS2370). Unresolved inference variables (`TVar`) are left symbolic rather
   // than peeked, because they come from well-formed generic class/function
@@ -619,13 +655,7 @@ mutable class TypeReadContext private {
       this.expandClauses(type, Covariant()),
       pos,
       name -> this.tenv.newObject(this.declaration(), name, Array[]),
-      ty ->
-        ty.isBottom() ||
-          (this.expandVectors(ty, Some(Covariant())) match {
-          | Some((insts, clauses)) -> insts.isEmpty() && clauses.isEmpty()
-          | None() -> false
-          })
-      ,
+      ty -> this.isExpandedBottom(ty, Some(Covariant())),
     )
   }
 

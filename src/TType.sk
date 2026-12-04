@@ -1125,6 +1125,49 @@ class TType private {
     )
   }
 
+  // Cycle-safe check for whether this type expands to `never` (`bottom`).
+  // Leaves recursive/circular alias hits, uncommitted array literals, and
+  // (when `expandTVars` is None) open `TVar`s unexpanded in `insts` so
+  // recursive index types such as `type Rec = { [k: string]: Rec }` are
+  // never misclassified as bottom.
+  fun isExpandedBottom(
+    subst: mutable Subst,
+    tenv: TEnv,
+    expandTVars: ?Variance,
+  ): Bool {
+    if (this.isBottom()) return true;
+    if (!this.clauses.isEmpty()) return false;
+    this.expandGraph((inst, useSitePos) ->
+      inst match {
+      | tsInst @ TSInst(name, _) ->
+        if (
+          !tenv.mayExpandToBottomName(subst, name) ||
+          tenv.seenInstantiate.contains(
+            tenv.typeDefinitionIdentity(subst, name),
+          )
+        ) {
+          None()
+        } else {
+          this.expandInstance(
+            subst,
+            tenv,
+            expandTVars,
+            tsInst,
+            useSitePos,
+          ).flatMap(t ->
+            if (t.getSingleInst() == Some(tsInst)) None() else Some(t)
+          )
+        }
+      | TArrayLit _ -> None()
+      | TVar _ if (expandTVars is None()) -> None()
+      | _ -> this.expandInstance(subst, tenv, expandTVars, inst, useSitePos)
+      }
+    ) match {
+    | Some((insts, clauses)) -> insts.isEmpty() && clauses.isEmpty()
+    | None() -> false
+    }
+  }
+
   private fun expandInstance(
     subst: mutable Subst,
     tenv: TEnv,

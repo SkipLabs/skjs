@@ -292,6 +292,26 @@ base class TEnv{
     }
   }
 
+  // True only when a named type definition can possibly expand to `never`
+  // (`TypeDef` aliases and empty `Enum`s). Classes and interfaces always denote
+  // an object type and must not be instantiated by `isExpandedBottom` probes
+  // (which could otherwise run during another class's field normalization while
+  // that class is in `seenInstantiate`).
+  fun mayExpandToBottomName(tcenvb: mutable TCEnvBase, name: Name): Bool {
+    if (name.value.startsWith(kMissingTypeAnnotationPrefix)) {
+      false
+    } else {
+      this.defMap.getType(tcenvb, name) match {
+      | TypeDef _
+      | Enum _ ->
+        true
+      | Class _
+      | EnumMemberDef _ ->
+        false
+      }
+    }
+  }
+
   // Resolve before memoizing: mention spelling is not declaration identity.
   fun typeDefinitionIdentity(
     tcenvb: mutable TCEnvBase,
@@ -2155,7 +2175,7 @@ base class TEnv{
                 name => indexName.value,
                 isOptional => true,
                 isReadonly => fieldIsReadonly,
-                type,
+                type => this.canonicalizeNeverIndexValue(tcenvb, type),
                 access => FAPublic(),
                 mayBeOmittedByCopy => true,
               },
@@ -5164,7 +5184,7 @@ base class TEnv{
             name => boundName.value,
             isOptional => true,
             isReadonly => p.i1,
-            type => p.i0,
+            type => this.canonicalizeNeverIndexValue(tcenvb, p.i0),
             access => FAPublic(),
             mayBeOmittedByCopy => true,
           },
@@ -5184,7 +5204,7 @@ base class TEnv{
             name => boundName.value,
             isOptional => true,
             isReadonly => p.i1,
-            type => p.i0,
+            type => this.canonicalizeNeverIndexValue(tcenvb, p.i0),
             access => FAPublic(),
             mayBeOmittedByCopy => true,
           },
@@ -5204,7 +5224,7 @@ base class TEnv{
             name => boundName.value,
             isOptional => true,
             isReadonly => p.i1,
-            type => p.i0,
+            type => this.canonicalizeNeverIndexValue(tcenvb, p.i0),
             access => FAPublic(),
             mayBeOmittedByCopy => true,
           },
@@ -5433,8 +5453,11 @@ base class TEnv{
                     srcIdxRo = homomorphicMods
                       .map(m -> m.stringIndexReadonly)
                       .default(false);
-                    valTy = evalValueForKey(
-                      TType::single(TPrimString::full(boundName.pos)),
+                    valTy = this.canonicalizeNeverIndexValue(
+                      tcenvb,
+                      evalValueForKey(
+                        TType::single(TPrimString::full(boundName.pos)),
+                      ),
                     );
                     indexes.push(
                       (
@@ -5459,8 +5482,11 @@ base class TEnv{
                     srcIdxRo = homomorphicMods
                       .map(m -> m.numberIndexReadonly || m.stringIndexReadonly)
                       .default(false);
-                    valTy = evalValueForKey(
-                      TType::single(TPrimValue::number(boundName.pos)),
+                    valTy = this.canonicalizeNeverIndexValue(
+                      tcenvb,
+                      evalValueForKey(
+                        TType::single(TPrimValue::number(boundName.pos)),
+                      ),
                     );
                     indexes.push(
                       (
@@ -5485,8 +5511,11 @@ base class TEnv{
                     srcIdxRo = homomorphicMods
                       .map(m -> m.symbolIndexReadonly)
                       .default(false);
-                    valTy = evalValueForKey(
-                      TType::single(TPrimValue::symbol(boundName.pos)),
+                    valTy = this.canonicalizeNeverIndexValue(
+                      tcenvb,
+                      evalValueForKey(
+                        TType::single(TPrimValue::symbol(boundName.pos)),
+                      ),
                     );
                     indexes.push(
                       (
@@ -5619,7 +5648,10 @@ base class TEnv{
               )
             }
           };
-          valueType = this.normalize(tcenvb, fieldTy);
+          valueType = this.canonicalizeNeverIndexValue(
+            tcenvb,
+            this.normalize(tcenvb, fieldTy),
+          );
           indexes.push(
             (
               keyKinds,
@@ -5889,6 +5921,27 @@ base class TEnv{
     }
   }
 
+  // Canonicalize an index signature's value type to `TType::bottom` when it
+  // expands to `never` (e.g. `type MyNever = never`, `Gen<MyNever>`, or an
+  // alias for `string & number`), so all downstream `.get.isBottom()` checks
+  // (keyof, indexed access `T[K]`, runtime property lookup, `in` narrowing,
+  // subtyping) treat aliased/computed never indexes identically to literal
+  // `never`. Cycle-safe: recursive index aliases stay unexpanded rather than
+  // being misclassified as bottom.
+  private fun canonicalizeNeverIndexValue(
+    tcenvb: mutable TCEnvBase,
+    ty: TType,
+  ): TType {
+    if (ty.isBottom() || !ty.clauses.isEmpty()) return ty;
+    isBottom = this.materializeReadContext<Bool>(
+      tcenvb,
+      ty.pos,
+      context -> context.isExpandedBottom(ty, None()),
+      (scratch, readEnv) -> ty.isExpandedBottom(scratch, readEnv, None()),
+    );
+    if (isBottom) TType::bottom(ty.pos) else ty
+  }
+
   // Compute `keyof ty`. Try to keep in sync with `TypeChecker::get` in
   // TypeCheckExpr.
   fun keyOfType(tcenvb: mutable TCEnvBase, ty: TType, pos: PosRange): TType {
@@ -5931,13 +5984,7 @@ base class TEnv{
           ty.expandToClauses(scratch, readEnv, Covariant()),
           pos,
           name -> readEnv.newObject(scratch, name, Array[]),
-          t ->
-            t.isBottom() ||
-              (t.expandToVectors(scratch, readEnv, Some(Covariant())) match {
-              | Some((insts, clauses)) -> insts.isEmpty() && clauses.isEmpty()
-              | None() -> false
-              })
-          ,
+          t -> t.isExpandedBottom(scratch, readEnv, Some(Covariant())),
         )
       },
     )
