@@ -1222,13 +1222,14 @@ mutable class TypeReadContext private {
   }
 
   // Intersect two overload sets.
-  // - For intersection-type construction (`narrowing == false`), keep any
-  //   more-specific signature when one side subsumes the other (avoiding
-  //   redundant overloads like `(readonly number[]) & (readonly unknown[])`
-  //   on inherited methods), and concatenate incomparable signatures as an
-  //   overloaded callable (matching tsc's overloaded-intersection semantics).
-  //   Collapsing incomparable signatures to `never` is unsound because an
-  //   inhabited overloaded function type would launder into arbitrary types.
+  // - For intersection-type construction (`narrowing == false`), delegate to
+  //   `TFuns::interWith`: drop individual signatures absorbed by a more
+  //   specific signature (avoiding redundant overloads like
+  //   `(readonly number[]) & (readonly unknown[])` on inherited methods), and
+  //   concatenate incomparable signatures as an overloaded callable (matching
+  //   tsc's overloaded-intersection semantics). Collapsing incomparable
+  //   signatures to `never` is unsound because an inhabited overloaded
+  //   function type would launder into arbitrary types.
   // - For control-flow refinement (`narrowing == true`), keep pairwise shared
   //   signatures — or the left signature when incomparable (SkipLabs/skjs#768)
   //   as a sound over-approximation of the shared values — rather than
@@ -1236,22 +1237,8 @@ mutable class TypeReadContext private {
   //   signatures of an observed value beyond what is proven.
   private mutable fun funsInter(a: TFuns, b: TFuns, narrowing: Bool): ?TFuns {
     if (!narrowing) {
-      all = a.allFuns().concat(b.allFuns());
-      allCgs = all.foldl(
-        (acc, f) -> acc.union(f.cgNodes),
-        CGNodes(SortedSet[]),
-      );
-      aSubB = this.funsSubtype(a, b) is STOk();
-      bSubA = this.funsSubtype(b, a) is STOk();
-      kept = if (aSubB) {
-        a.allFuns()
-      } else if (bSubA) {
-        b.allFuns()
-      } else {
-        all
-      };
-      return Some(
-        TFuns::multiple(kept.map(f -> f with {cgNodes => allCgs}), a.pos),
+      return TFuns::interWith(a, b, (g, f) ->
+        this.functionSubtype(g, f) is STOk()
       )
     };
     merged = mutable Vector[];

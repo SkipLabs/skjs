@@ -247,16 +247,25 @@ extension class TType {
 extension class TFuns {
   // tsc's overloaded-intersection meaning: the intersection of two overload
   // sets is the concatenation of both sets, in order (first-match-wins over
-  // the combined list). That is a subtype of each side — isSubFuns matches
-  // every target signature against its own copy — so dropping signatures
-  // (the old pairwise merge, which could return None or lose pairs) would
-  // make `A & B` not a subtype of `A`, unsound for calls through the
+  // the combined list), dropping individual signatures absorbed by a more
+  // specific signature. That is a subtype of each side — isSubFuns matches
+  // every target signature against its own copy — so dropping incomparable
+  // signatures (the old pairwise merge, which could return None or lose pairs)
+  // would make `A & B` not a subtype of `A`, unsound for calls through the
   // intersection.
   static fun inter(
     subst: mutable Subst,
     tenv: TEnv,
     f1: TFuns,
     f2: TFuns,
+  ): ?TFuns {
+    TFuns::interWith(f1, f2, (g, f) -> TType::absorbsFun(subst, tenv, g, f))
+  }
+
+  static fun interWith(
+    f1: TFuns,
+    f2: TFuns,
+    funAbsorbs: (TFun, TFun) -> Bool,
   ): ?TFuns {
     raw = f1.allFuns().concat(f2.allFuns());
     // A value of the intersection may be ANY member function at runtime, so
@@ -266,12 +275,12 @@ extension class TFuns {
     allCgs = raw.foldl((acc, f) -> acc.union(f.cgNodes), CGNodes(SortedSet[]));
     kept = mutable Vector<TFun>[];
     for (f in raw) {
-      if (kept.any(g -> TType::absorbsFun(subst, tenv, g, f))) {
+      if (kept.any(g -> funAbsorbs(g, f))) {
         continue
       };
       next = mutable Vector<TFun>[];
       for (g in kept) {
-        if (!TType::absorbsFun(subst, tenv, f, g)) {
+        if (!funAbsorbs(f, g)) {
           next.push(g)
         }
       };
