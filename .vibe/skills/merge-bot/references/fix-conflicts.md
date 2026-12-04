@@ -28,14 +28,15 @@ rebase conflicts. Read `AGENTS.md` at the repo root first and follow it.
    change and whatever landed on `__BASE__`. Read the surrounding code and both
    versions (`git log -p` on the PR's commits and on `origin/__BASE__`) before
    choosing.
-4. **Check for silent `SKJSCode(...)` collisions** (skjs-specific): git will not
-   report a conflict when `origin/__BASE__` claimed the same `SKJSCode(NNNN)` in
-   a different file. For every new `SKJSCode(NNNN)` added by the PR
-   (`git diff origin/__BASE__..HEAD -- src/ | grep 'SKJSCode('`), check whether
-   `origin/__BASE__` already uses that code for an unrelated diagnostic
-   (`git grep "SKJSCode(NNNN)" origin/__BASE__ -- src/`). If it collides,
-   renumber the PR's code to the next unused `SKJSCode` in the same range across
-   `src/`, comments, tests, `skjs-rules.md`, and the commit message.
+4. **Check for `SKJSCode(...)` collisions** (skjs-specific): every new
+   `SKJSCode(NNNN)` is registered at `max + 1` in `docs/error-codes.md`, so
+   competing PRs normally conflict there — and even without a conflict in
+   `docs/error-codes.md`, check every new `SKJSCode(NNNN)` added by the PR
+   (`git diff origin/__BASE__..HEAD -- src/ | grep 'SKJSCode('`) against
+   `origin/__BASE__` (`git grep "SKJSCode(NNNN)" origin/__BASE__ -- src/`). If
+   it collides, keep `origin/__BASE__`'s entry and renumber the PR's code to
+   the new `max + 1` in the same range across `src/`, comments, tests,
+   `skjs-rules.md`, `docs/error-codes.md`, and the commit message.
 5. If a resolution needs to build or test, run only the narrowest relevant
    check (e.g. `make check-sh`, the formatter on touched files, the matching
    test suite — see this repo's contributor docs). Do not run full CI locally.
