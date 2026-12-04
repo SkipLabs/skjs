@@ -310,6 +310,7 @@ class VariadicTyping() {
               TSCode(2345),
             );
           };
+          plainTuple = TType::tuple(pos, tupleElts, false);
           static::proposeRigidRestCheck(
             tcenv,
             plan,
@@ -318,7 +319,15 @@ class VariadicTyping() {
             spreadType,
             totalSize,
             singleRestSpread,
-            TType::tuple(pos, tupleElts, false),
+            plainTuple,
+          );
+          static::proposePlainArrayRestCheck(
+            tcenv,
+            plan,
+            tenv,
+            pos,
+            spreadType,
+            plainTuple,
           )
         }
       | Some(RCSArray(eltType)) ->
@@ -344,6 +353,7 @@ class VariadicTyping() {
             TSCode(2345),
           );
         });
+        plainArray = TType::inst(Name(pos, "Array"), TArgs(Array[eltType]));
         static::proposeRigidRestCheck(
           tcenv,
           plan,
@@ -352,7 +362,15 @@ class VariadicTyping() {
           spreadType,
           totalSize,
           singleRestSpread,
-          TType::inst(Name(pos, "Array"), TArgs(Array[eltType])),
+          plainArray,
+        );
+        static::proposePlainArrayRestCheck(
+          tcenv,
+          plan,
+          tenv,
+          pos,
+          spreadType,
+          plainArray,
         )
       | None() ->
         tcenv.error(
@@ -427,6 +445,73 @@ class VariadicTyping() {
       ty.getSingleInter() match {
       | Some(inter) ->
         inter.tys.any(m -> static::isRigidRestTarget(subst, tenv, m))
+      | None() -> false
+      }
+    }
+  }
+
+  // At runtime JS allocates a fresh plain Array for rest arguments, so
+  // spreadType must be satisfiable by a plain Array (rejects Array subclasses
+  // and intersections with extra properties). Skip plain Array/Tuple
+  // instantiations (always satisfied once element checks pass, and avoids
+  // forcing unbound element TVars such as in `new Array()`) and abstract/rigid
+  // type parameters (which are checked at their concrete instantiation sites).
+  static private fun proposePlainArrayRestCheck(
+    tcenv: mutable TCEnv,
+    plan: mutable CallSubtypePlan,
+    tenv: TEnv,
+    pos: PosRange,
+    spreadType: TType,
+    plainCandidate: TType,
+  ): void {
+    if (
+      plan.hasFailed() ||
+      static::isPlainArrayOrTupleInst(spreadType) ||
+      static::isAbstractRestTarget(tcenv.subst, tenv, spreadType)
+    ) {
+      return void
+    };
+    canSatisfy = tcenv.subst.withCommittedReadContext<Bool>(tenv, context ->
+      Some(static::canPlainArraySatisfyContext(context, pos, spreadType, false))
+    ) match {
+    | TRReady(ok) -> ok
+    | TRUnavailable()
+    | TRBlocked() ->
+      true
+    };
+    if (!canSatisfy) {
+      plan.propose(
+        tcenv,
+        tenv,
+        plainCandidate,
+        spreadType,
+        Array[
+          (
+            pos,
+            "Rest arguments are always a plain Array at runtime and cannot satisfy this rest parameter type",
+          ),
+        ],
+        TSCode(2345),
+      )
+    }
+  }
+
+  static private fun isAbstractRestTarget(
+    subst: mutable Subst,
+    tenv: TEnv,
+    ty: TType,
+  ): Bool {
+    ty.getSingleVar() match {
+    | Some(tv) ->
+      subst.peek(tenv, tv) match {
+      | Some(bound) -> static::isAbstractRestTarget(subst, tenv, bound)
+      | None() -> true
+      }
+    | None() ->
+      if (!ty.clauses.isEmpty()) return true;
+      ty.getSingleInter() match {
+      | Some(inter) ->
+        inter.tys.any(m -> static::isAbstractRestTarget(subst, tenv, m))
       | None() -> false
       }
     }
