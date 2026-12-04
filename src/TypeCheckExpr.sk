@@ -4595,6 +4595,7 @@ extension class TypeChecker {
         rhsTy,
         this.stableAliasExprType(tcenv, e2, rhsTy),
       );
+      this.checkInstanceofRedundancy(tcenv, pos, e1, lhsTy, e2);
       TType::single(TPrimValue::boolean(pos))
     | In(e1, e2) ->
       t1 = this.expr(tcenv, e1, true);
@@ -5379,6 +5380,102 @@ extension class TypeChecker {
 
   // @@hasInstance is called with the already evaluated LHS and the RHS as
   // receiver. A nullish optional hook falls back to ordinary membership.
+  // Warn when `lhs instanceof ClassName` is statically always true or always
+  // false for a nominal class without a custom `[Symbol.hasInstance]` hook.
+  private fun checkInstanceofRedundancy(
+    tcenv: mutable TCEnv,
+    pos: PosRange,
+    e1: Expr,
+    lhsTy: TType,
+    e2: Expr,
+  ): void {
+    e2 match {
+    | Expr(_, Var(className)) if (tcenv.scope.maybeGet(className) is None()) ->
+      this.defMap.getAll(tcenv, className).find(def -> def.hasValue()) match {
+      | Some(cls @ Class{kind => CKClass()}) ->
+        if (this.rhsHasInstancePos(tcenv, e2) is Some _) {
+          return void
+        };
+        runtimeName = this.runtimeClassName(tcenv, className, cls);
+        subst = tcenv.subst.diagnosticComputation();
+        c = this.getClass(subst, runtimeName);
+        targetIdOpt = this.classIdentity(tcenv, c);
+        (canBeTrue, canBeFalse) = this.instanceofOutcomes(
+          subst,
+          lhsTy,
+          targetIdOpt,
+        );
+        if (canBeTrue == canBeFalse) {
+          return void
+        };
+        // Exempt flow-narrowed re-checks whose declared type spans both
+        // outcomes.
+        isNarrowed = e1.value match {
+        | Var(name) ->
+          tcenv.scope.declaredType(name) match {
+          | Some(declTy) ->
+            (declTrue, declFalse) = this.instanceofOutcomes(
+              subst,
+              declTy,
+              targetIdOpt,
+            );
+            declTrue && declFalse
+          | None() -> false
+          }
+        | _ -> false
+        };
+        if (!isNarrowed) {
+          tcenv.warning(
+            Array[(pos, `This condition is always ${canBeTrue}`)],
+            ESLintCode("@typescript-eslint/no-unnecessary-condition"),
+          )
+        }
+      | _ -> void
+      }
+    | _ -> void
+    }
+  }
+
+  private fun instanceofOutcomes(
+    subst: mutable Subst,
+    ty: TType,
+    targetIdOpt: ?ClassIdentity,
+  ): (Bool, Bool) {
+    ty.getSTypes(subst, this, Covariant()) match {
+    | Some(stypes) if (!stypes.isEmpty()) ->
+      canBeTrue = false;
+      canBeFalse = false;
+      for (stype in stypes) {
+        stype match {
+        | TPrimUnit(TVoid(), _) -> return (true, true)
+        | TPrimUnit _
+        | TPrimValue _
+        | TPrimString _ ->
+          !canBeFalse = true
+        | obj @ TObject _ ->
+          for (fields in obj.getBranches()) {
+            (fields.classIds, targetIdOpt) match {
+            | (Some(haveId), Some(targetId)) ->
+              if (haveId.isSubclassOf(targetId)) {
+                !canBeTrue = true
+              } else if (targetId.isSubclassOf(haveId)) {
+                !canBeTrue = true;
+                !canBeFalse = true
+              } else {
+                !canBeFalse = true
+              }
+            | _ ->
+              !canBeTrue = true;
+              !canBeFalse = true
+            }
+          }
+        }
+      };
+      (canBeTrue, canBeFalse)
+    | _ -> (true, true)
+    }
+  }
+
   private fun validateInstanceofHook(
     tcenv: mutable TCEnv,
     pos: PosRange,

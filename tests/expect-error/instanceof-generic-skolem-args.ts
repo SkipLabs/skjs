@@ -189,6 +189,7 @@ function roundTrip(x: unknown): void {
 // identity — reads keep the precise type and parameter-typed methods keep
 // their signatures.
 function typedIdentity(x: Cell<number>): number {
+  // @skjs-expect-warning This condition is always true
   if (x instanceof Cell) {
     x.put(3);
     return x.v;
@@ -367,6 +368,7 @@ function multiBranchInstsWriteBefore(o: Box<string> | Box<number>): void {
 }
 
 function multiBranchInstsWriteAfter(o: Box<string> | Box<number>): void {
+  // @skjs-expect-warning This condition is always true
   if (o instanceof Box) {
     // @skjs-expect-error Type is not assignable to the assignment target's type
     // @skjs-expect-error-line2 Type 'number | string'
