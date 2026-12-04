@@ -2942,11 +2942,7 @@ base class TEnv{
           innerEnv.normalize(tcenvb, arr[0])
         };
         TType::inst(Name(pos, "ReadonlyArray"), TArgs(Array[elemType]))
-      | TAEmptyArray _ ->
-        TType::inst(
-          Name(pos, "ReadonlyArray"),
-          TArgs(Array[TType::bottom(pos)]),
-        )
+      | TAEmptyArray _ -> TType::tuple(pos, Array[], true)
       | taTuple @ TATuple _ ->
         innerEnv.normalizeTuple(tcenvb, pos, taTuple, true)
       | _ ->

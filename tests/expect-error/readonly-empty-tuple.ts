@@ -1,6 +1,5 @@
-// `readonly []` is an empty readonly tuple (`length: 0`), not `ReadonlyArray<never>`.
-// Currently `TAReadonly(TAEmptyArray())` silently normalizes to `ReadonlyArray<never>`
-// instead of `SKJS_ReadonlyTuple0` (SkipLabs/skjs#76).
+// `readonly []` normalizes to the exact empty readonly tuple (`SKJS_ReadonlyTuple0`,
+// `length: 0`), not `ReadonlyArray<never>` (SkipLabs/skjs#76).
 
 type EmptyRo = readonly [];
 type EmptyRoLen = EmptyRo["length"];
@@ -8,25 +7,24 @@ type EmptyRoElem = EmptyRo[number];
 // @skjs-expect-error Property '0' does not exist on this type
 type EmptyRoAt0 = EmptyRo[0];
 
-// 1. Display / shape: currently degrades to `readonly never[]`.
+// 1. Display / shape: empty readonly tuple `readonly []`.
 function checkShape(e: EmptyRo): void {
-  __SKJS_show_expanded(e, "readonly never[]");
+  __SKJS_show_expanded(e, "readonly []");
 }
 
-// 2. `length` is currently `number` instead of `0`.
+// 2. `length` is literal `0`, not widened `number`.
 function checkLength(e: EmptyRo): 0 {
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return e.length;
 }
 
 function checkLengthType(n: EmptyRoLen): 0 {
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return n;
 }
 
-// 3. `readonly never[]` is currently accepted as `readonly []` (tsc rejects:
+// 3. `readonly never[]` is not assignable to `readonly []` (matching tsc:
 // Target allows only 0 element(s) but source may have more).
 function checkFromReadonlyNeverArray(xs: readonly never[]): EmptyRo {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return xs;
 }
 
@@ -47,21 +45,20 @@ function checkElemNever(x: EmptyRoElem): string {
   return x;
 }
 
-// 6. Rest parameter `(...args: readonly []) => void` is currently widened to
-// `(...args: readonly never[]) => void`, so assigning it to a `readonly never[]`
-// rest function currently succeeds (tsc rejects).
+// 6. Rest parameter `(...args: readonly []) => void` is an exact 0-arity tuple rest,
+// rejecting calls with any argument as too many arguments (rather than `never` mismatch).
 function emptyRestFn(..._args: EmptyRo): void {}
 
 function checkEmptyRest(): void {
   emptyRestFn();
-  // @skjs-expect-error Argument is not assignable to the parameter's type
+  // @skjs-expect-error Too many arguments for this call
   emptyRestFn(1);
   const widened: (...args: readonly never[]) => void = emptyRestFn;
   void widened;
 }
 
-// 7. Homomorphic mapped type over `readonly []` currently yields `readonly never[]`.
+// 7. Homomorphic mapped type over `readonly []` preserves `readonly []`.
 type HomId<T> = { [P in keyof T]: T[P] };
 function checkHomomorphic(x: HomId<EmptyRo>): void {
-  __SKJS_show_expanded(x, "readonly never[]");
+  __SKJS_show_expanded(x, "readonly []");
 }
