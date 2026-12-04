@@ -895,6 +895,90 @@ mutable class TCEnv private {
     }
   }
 
+  // Run `f` with `scope` installed as `this.scope`, restoring the previous
+  // scope on both normal and exceptional exits.
+  mutable fun withScope<T>(scope: mutable Scope, f: () -> T): T {
+    saved = this.scope;
+    this.!scope = scope;
+    try {
+      res = f();
+      this.!scope = saved;
+      res
+    } catch {
+    | exn ->
+      this.!scope = saved;
+      throw exn
+    }
+  }
+
+  // Run `f` with `effectEpoch` temporarily set to `epoch`, restoring the
+  // previous epoch on exit.
+  mutable fun withEffectEpoch<T>(epoch: Int, f: () -> T): T {
+    saved = this.state.effectEpoch;
+    this.setEffectEpoch(epoch);
+    try {
+      res = f();
+      this.setEffectEpoch(saved);
+      res
+    } catch {
+    | exn ->
+      this.setEffectEpoch(saved);
+      throw exn
+    }
+  }
+
+  // Run `f` and restore `state.pendingBindings` on exit so reservations made
+  // inside a parameter list, switch label, or branch cannot leak outward.
+  mutable fun withPendingBindings<T>(f: () -> T): T {
+    saved = this.state.pendingBindings;
+    try {
+      res = f();
+      this.setPendingBindings(saved);
+      res
+    } catch {
+    | exn ->
+      this.setPendingBindings(saved);
+      throw exn
+    }
+  }
+
+  // Enter a nested closure boundary: install a fresh function/param sub-scope,
+  // isolate `jumpCatchers` and `pendingFinallyEffectDepth`, and switch
+  // `callingContext`. Passes the enclosing scope to `f` (for hidden-escape
+  // checking) and restores all four fields on exit.
+  mutable fun withClosureEnv<T>(
+    callingContext: CGNode,
+    f: (mutable Scope) -> T,
+  ): T {
+    savedScope = this.scope;
+    savedCallingContext = this.state.callingContext;
+    savedJumpCatchers = this.jumpCatchers;
+    savedPendingFinallyEffectDepth = this.state.pendingFinallyEffectDepth;
+    this.!jumpCatchers = mutable Vector[];
+    this.setPendingFinallyEffectDepth(0);
+    this.!scope = this.mcreateSubScope{
+      isLoop => false,
+      isFunction => true,
+      isParamScope => true,
+    };
+    this.setCallingContext(callingContext);
+    try {
+      res = f(savedScope);
+      this.!scope = savedScope;
+      this.setCallingContext(savedCallingContext);
+      this.!jumpCatchers = savedJumpCatchers;
+      this.setPendingFinallyEffectDepth(savedPendingFinallyEffectDepth);
+      res
+    } catch {
+    | exn ->
+      this.!scope = savedScope;
+      this.setCallingContext(savedCallingContext);
+      this.!jumpCatchers = savedJumpCatchers;
+      this.setPendingFinallyEffectDepth(savedPendingFinallyEffectDepth);
+      throw exn
+    }
+  }
+
   // Record the instantiated assertion predicate of a validated call at `pos`.
   // When a call is distributed across multiple union receiver branches, each
   // branch calls this with the same `pos`: keep the predicate only when every
