@@ -2974,6 +2974,61 @@ extension class TypeChecker {
 
   // Strict-comparison overlap diagnostic: warn when the operands' value sets
   // are provably disjoint, i.e. the comparison always has the same outcome.
+  // Extract a pure lexical access path (`x`, `this.x`, `a.b`, `a["b"]`,
+  // `arr[0]`) for self-assignment checks. Returns `None()` for literals,
+  // calls, dynamic computed indices, optional chains, or `NaN`/`Number.NaN`.
+  private static fun pureAccessPath(e: Expr): ?Array<String> {
+    e.value match {
+    | Var(Name(_, name)) ->
+      name match {
+      | "true" | "false" | "null" | "undefined" | "NaN" -> None()
+      | _ -> Some(Array[name])
+      }
+    | Dot(NormalDot(), base, Name(_, field)) ->
+      base.value match {
+      | Var(Name(_, "Number")) if (field == "NaN") -> None()
+      | _ -> static::pureAccessPath(base).map(p -> p.concat(Array[field]))
+      }
+    | Get(base, Expr(_, EString(key))) ->
+      base.value match {
+      | Var(Name(_, "Number")) if (key == "NaN") -> None()
+      | _ -> static::pureAccessPath(base).map(p -> p.concat(Array[key]))
+      }
+    | Get(base, Expr(_, Number(NumLit(val, _)))) ->
+      static::pureAccessPath(base).map(p -> p.concat(Array[val]))
+    | _ -> None()
+    }
+  }
+
+  private static fun formatPurePath(e: Expr): String {
+    e.value match {
+    | Var(Name(_, name)) -> name
+    | Dot(NormalDot(), base, Name(_, field)) ->
+      `${static::formatPurePath(base)}.${field}`
+    | Get(base, Expr(_, EString(key))) ->
+      `${static::formatPurePath(base)}["${key}"]`
+    | Get(base, Expr(_, Number(NumLit(val, _)))) ->
+      `${static::formatPurePath(base)}[${val}]`
+    | _ -> ""
+    }
+  }
+
+  private fun checkSelfCompare(
+    tcenv: mutable TCEnv,
+    pos: PosRange,
+    e1: Expr,
+    e2: Expr,
+  ): void {
+    (static::pureAccessPath(e1), static::pureAccessPath(e2)) match {
+    | (Some(p1), Some(p2)) if (p1 == p2) ->
+      tcenv.warning(
+        Array[(pos, "Comparing to itself is potentially pointless")],
+        ESLintCode("no-self-compare"),
+      )
+    | _ -> void
+    }
+  }
+
   // Both operands expand to their simple-type branches and the comparison is
   // flagged when no branch pair can overlap. getSTypes over-approximates the
   // operand types, so disjoint branch sets soundly imply disjoint types;
@@ -3076,7 +3131,8 @@ extension class TypeChecker {
               ),
             ],
             SKJSCode(2040),
-          )
+          );
+          return void
         } else if (
           // Comparing against a literal is exempt. When
           // `exemptConstantRechecks` is enabled, re-checking a narrowed
@@ -3103,12 +3159,14 @@ extension class TypeChecker {
               ),
             ],
             SKJSCode(2074),
-          )
+          );
+          return void
         }
       | _ -> void
       }
     | _ -> void
-    }
+    };
+    this.checkSelfCompare(tcenv, pos, e1, e2)
   }
 
   // Whether `target` is a binding (or field on a binding) whose declared type
@@ -4490,6 +4548,16 @@ extension class TypeChecker {
         )
       | BOAssignment() ->
         tcenv.markForInImpure(pos);
+        (static::pureAccessPath(e1), static::pureAccessPath(e2)) match {
+        | (Some(p1), Some(p2)) if (p1 == p2) ->
+          tcenv.warning(
+            Array[
+              (pos, `'${static::formatPurePath(e1)}' is assigned to itself`),
+            ],
+            ESLintCode("no-self-assign"),
+          )
+        | _ -> void
+        };
         ty = this.assign(tcenv, pos, e1, e2, mostPrecise);
         // The assignment expression returns its RHS, independently of the
         // target's contract. Preserve that value's stable alias type before
@@ -4527,6 +4595,7 @@ extension class TypeChecker {
         // TypeCheckRefine.sk), since e.g. `x == "1"` holds for `x: 1` too.
         _ = this.nonVoidExpr(pos, tcenv, e1, true);
         _ = this.nonVoidExpr(pos, tcenv, e2, true);
+        this.checkSelfCompare(tcenv, pos, e1, e2);
         TType::single(TPrimValue::boolean(pos))
 
       | op_ @ LazyLogicalOperator() ->
@@ -4617,6 +4686,7 @@ extension class TypeChecker {
         };
         kind1 = getExprPrimKind(e1);
         kind2 = getExprPrimKind(e2);
+        this.checkSelfCompare(tcenv, pos, e1, e2);
         (kind1, kind2) match {
         | (Some(k1), Some(k2)) if (k1 != k2) ->
           tcenv.error(

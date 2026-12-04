@@ -91,6 +91,7 @@ function nonExhaustiveWithFallback(x: "a" | "b" | "c"): string {
 // Parameter already typed `never` at entry: a condition on `never` must not
 // falsely treat branches as newly-contradicted beyond normal narrowing.
 function alreadyNeverParam(x: never): string {
+  // @skjs-expect-warning Comparing to itself is potentially pointless
   if (x === x) {
     return "a";
   }

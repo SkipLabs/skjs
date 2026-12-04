@@ -597,6 +597,19 @@ extension class TypeChecker {
 
       (afterCatchTerm, catchLogOpt) = catchClause match {
       | Some(CatchClause(param, type, catchBlock)) ->
+        if (catchBlock.size() == 1) {
+          (param, catchBlock[0]) match {
+          | (
+            Some(Pattern(_, PVar(catchName))),
+            Stmt(_, Throw(Expr(_, Var(thrownName)))),
+          ) if (catchName.value == thrownName.value) ->
+            tcenv.warning(
+              Array[(catchName.pos, "Unnecessary 'catch' clause")],
+              ESLintCode("no-useless-catch"),
+            )
+          | _ -> void
+          }
+        };
         catchScope = tcenv.mcreateSubScope{isLoop => false};
         // Entered only when the try threw — after any prefix of it, so with
         // any value the try wrote.
