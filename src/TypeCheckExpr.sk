@@ -3565,7 +3565,12 @@ extension class TypeChecker {
                   }
                 }
               | Some(ty) ->
-                this.normalize(tcenv, ty, kind is VDKConst _, Some(name.value))
+                (this with {suppressTypeWarnings => true}).normalize(
+                  tcenv,
+                  ty,
+                  kind is VDKConst _,
+                  Some(name.value),
+                )
               }
             }
           } else {
@@ -6646,7 +6651,13 @@ extension class TypeChecker {
       def match {
       | FDVar(kind, _, type, value) ->
         target = type match {
-        | Some(t) -> this.normalize(tcenv, t, false, Some(n.value))
+        | Some(t) ->
+          (this with {suppressTypeWarnings => true}).normalize(
+            tcenv,
+            t,
+            false,
+            Some(n.value),
+          )
         | None() ->
           value match {
           | Some(e) -> this.toplevelVarInitType(tcenv, e)

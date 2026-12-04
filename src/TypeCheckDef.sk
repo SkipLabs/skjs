@@ -142,10 +142,7 @@ extension class TypeChecker {
     context: mutable SKStore.Context,
     def: Def,
   ): readonly TCResultsAcc {
-    results = TCResultsAcc::mcreate{
-      errorHandling => this.errorHandling,
-      ownerFile => Some(def.pos.fileName),
-    };
+    results = TCResultsAcc::mcreate{errorHandling => this.errorHandling};
     tcenvl = mutable TCEnvLight{context, results};
     // Catch a fatal abort at the definition boundary so warnings (and any
     // earlier errors) collected before it survive instead of being discarded
@@ -467,12 +464,13 @@ extension class TypeChecker {
     // A lone function with a body has no overloads, so there is nothing to
     // check here (and funDecl below would re-emit signature-level diagnostics
     // for a plain function that funDef already reports via processParams).
+    quiet = this with {suppressTypeWarnings => true};
     overloadSigs = group.filter(f -> !hasBody(f));
     if (overloadSigs.size() > 1) {
       sigEntries = mutable Vector<(PosRange, TFun)>[];
       for (ovFd in overloadSigs) {
         ovFd.getPos().each(ovPos -> {
-          ovTFuns = this.funDecl(tcenvl, None(), ovFd, ovFd.cgNode.fromSome());
+          ovTFuns = quiet.funDecl(tcenvl, None(), ovFd, ovFd.cgNode.fromSome());
           for (tf in ovTFuns.allFuns()) sigEntries.push((ovPos, tf))
         })
       };
@@ -480,7 +478,7 @@ extension class TypeChecker {
     };
     if (bodies.size() == 1 && !overloadSigs.isEmpty()) {
       implFd = bodies[0];
-      implTFuns = this.funDecl(
+      implTFuns = quiet.funDecl(
         tcenvl,
         None(),
         implFd,
@@ -489,7 +487,7 @@ extension class TypeChecker {
       implTy = TType::single(TObject::createCall(implTFuns));
       for (ovFd in overloadSigs) {
         ovFd.getPos().each(ovPos -> {
-          ovTFuns = this.funDecl(tcenvl, None(), ovFd, ovFd.cgNode.fromSome());
+          ovTFuns = quiet.funDecl(tcenvl, None(), ovFd, ovFd.cgNode.fromSome());
           ovTy = TType::single(TObject::createCall(ovTFuns));
           subst = Subst::createCheckingOwner(tcenvl);
           sigOk = TType::isSub(subst, this, implTy, ovTy) is STOk();

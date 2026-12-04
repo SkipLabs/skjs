@@ -1011,19 +1011,9 @@ class TCResults private {
     cfgs = SortedMap<CGNode, CFG>[];
     errors = mutable Vector<Error>[];
     warnings = mutable Vector<Error>[];
-    seenWarnings = mutable Set<(ErrorCode, Array<(PosRange, String)>)>[];
     for (acc in accs) {
       errors.extend(acc.errors);
-      for (w in acc.warnings) {
-        shouldPush = w match {
-        | NamingError(messages, code) ->
-          seenWarnings.maybeInsert((code, messages))
-        | _ -> true
-        };
-        if (shouldPush) {
-          warnings.push(w)
-        }
-      };
+      warnings.extend(acc.warnings);
       for (kv in acc.callgraph) {
         (caller, calleesToAdd) = kv;
         callees = callgraph.getOrAdd(caller, () -> mutable Set[]);
@@ -1076,7 +1066,6 @@ value class TypeofCycle(messages: Array<(PosRange, String)>, code: ErrorCode)
 
 mutable class TCResultsAcc private {
   errorHandling: ErrorHandling,
-  ownerFile: ?FPath = None(),
   errors: mutable Vector<Error> = mutable Vector[],
   typeofCycles: mutable Vector<TypeofCycle> = mutable Vector[],
   private seenNamingErrors: mutable Set<
@@ -1088,11 +1077,8 @@ mutable class TCResultsAcc private {
   mutable subtypingEdges: SortedSet<(CGNode, CGNode)> = SortedSet[],
   mutable cfgs: SortedMap<CGNode, CFG> = SortedMap[],
 } {
-  static fun mcreate{
-    errorHandling: ErrorHandling,
-    ownerFile: ?FPath = None(),
-  }: mutable this {
-    mutable static{errorHandling, ownerFile}
+  static fun mcreate{errorHandling: ErrorHandling}: mutable this {
+    mutable static{errorHandling}
   }
 
   readonly fun savePublication(): TypePublicationState {
@@ -1135,7 +1121,6 @@ mutable class TCResultsAcc private {
   readonly fun chill(): this {
     static{
       errorHandling => this.errorHandling,
-      ownerFile => this.ownerFile,
       errors => this.errors.chill(),
       typeofCycles => this.typeofCycles.chill(),
       seenNamingErrors => this.seenNamingErrors.chill(),
@@ -1150,7 +1135,6 @@ mutable class TCResultsAcc private {
   fun mclone(): mutable this {
     mutable static{
       errorHandling => this.errorHandling,
-      ownerFile => this.ownerFile,
       errors => Vector::mcreateFromItems(this.errors),
       typeofCycles => Vector::mcreateFromItems(this.typeofCycles),
       seenNamingErrors => Set::mcreateFromItems(this.seenNamingErrors),

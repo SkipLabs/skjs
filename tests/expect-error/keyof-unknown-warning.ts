@@ -28,6 +28,42 @@ function callsTakesKeyofUnknown(n: never): never {
   return takesKeyofUnknown(n);
 }
 
+// Class, interface, and overloaded declarations must also warn once at the
+// declaration and not duplicate at callers or instantiations.
+class ClassKeyofUnknown {
+  // @skjs-expect-warning Applying 'keyof' to 'unknown' always yields 'never'; use 'never' directly or narrow the operand first
+  k?: keyof unknown;
+  // @skjs-expect-warning Applying 'keyof' to 'unknown' always yields 'never'; use 'never' directly or narrow the operand first
+  m(k: keyof unknown): never {
+    return k;
+  }
+}
+
+interface InterfaceKeyofUnknown {
+  // @skjs-expect-warning Applying 'keyof' to 'unknown' always yields 'never'; use 'never' directly or narrow the operand first
+  k: keyof unknown;
+}
+
+// @skjs-expect-warning Applying 'keyof' to 'unknown' always yields 'never'; use 'never' directly or narrow the operand first
+function overloadedKeyofUnknown(k: keyof unknown): never;
+function overloadedKeyofUnknown(k: string): string;
+function overloadedKeyofUnknown(k: string): string {
+  return k;
+}
+
+function usesClassInterfaceAndOverload(
+  i: InterfaceKeyofUnknown,
+  n: never,
+): void {
+  const c = new ClassKeyofUnknown();
+  const _s: string = overloadedKeyofUnknown("a");
+  void c.k;
+  void c.m;
+  void i.k;
+  void n;
+  void _s;
+}
+
 // `keyof typeof x` where `x: unknown`
 function keyofTypeofUnknown(x: unknown, k: never): void {
   // @skjs-expect-warning Applying 'keyof' to 'unknown' always yields 'never'; use 'never' directly or narrow the operand first
