@@ -3713,7 +3713,18 @@ base class TEnv{
           SKJSCode(2052),
         )
       };
-      return tc.expr(tcenv, expr, false, false, true)
+      // Mapped types (e.g. `{ [P in keyof typeof obj]: (typeof obj)[P] }` or
+      // `{ [P in "a" | "b"]: typeof x }`) normalize the same `typeof` AST node
+      // multiple times (homomorphic target detection, key evaluation, per-key
+      // value evaluation). Reuse the cached type for that exact expression
+      // position rather than re-entering `tc.expr` (which asserts each AST
+      // expression is checked once). Distinct `typeof x` occurrences have
+      // distinct positions, so flow-sensitive narrowing at different sites is
+      // preserved.
+      tcenv.exprTypes.maybeGet((expr.pos, false, false)) match {
+      | Some(cached) -> return cached
+      | None() -> return tc.expr(tcenv, expr, false, false, true)
+      }
     | _ -> void
     };
     expr.value match {
