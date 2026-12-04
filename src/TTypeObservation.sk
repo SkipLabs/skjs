@@ -1012,7 +1012,12 @@ mutable class TypeReadContext private {
     b: TFuns,
     shapeCarrier: ?TType = None(),
   ): STResult<TFuns> {
-    TFuns::isSubWith(a, b, (s, t) -> this.functionSubtype(s, t, shapeCarrier))
+    TFuns::isSubWith(
+      a,
+      b,
+      (s, t) -> this.functionSubtype(s, t, shapeCarrier),
+      fullType -> this.spreadTuple(fullType),
+    )
   }
 
   private mutable fun functionSubtype(

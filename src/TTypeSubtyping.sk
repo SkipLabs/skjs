@@ -2301,8 +2301,13 @@ extension class TType {
     funs2: TFuns,
     shapeCarrier: ?TType = None(),
   ): STResult<TFuns> {
-    TFuns::isSubWith(funs1, funs2, (s, t) ->
-      static::isSubFun(subst, tenv, s, t, shapeCarrier)
+    TFuns::isSubWith(
+      funs1,
+      funs2,
+      (s, t) -> static::isSubFun(subst, tenv, s, t, shapeCarrier),
+      fullType ->
+        VariadicTyping::resolveSubtypeRestTuple(subst, tenv, Some(fullType))
+      ,
     )
   }
 
@@ -2503,30 +2508,18 @@ extension class TType {
     // shadowing warning.
     probe = subst.diagnosticComputation();
     blocked = false;
-    maxArity = (f: TFun) ->
-      f.spreadParam match {
-      | None() -> Some(f.params.size() + f.optionalParams.size())
-      | Some(fullType) ->
-        probe.withCommittedReadContext(tenv, context ->
-          context.spreadTuple(fullType)
-        ) match {
-        | TRReady(tupleElts) ->
-          Some(f.params.size() + f.optionalParams.size() + tupleElts.size())
-        | TRUnavailable() -> None()
-        | TRBlocked() ->
-          !blocked = true;
-          None()
-        }
+    resolveRestTuple = (fullType: TType) ->
+      probe.withCommittedReadContext(tenv, context ->
+        context.spreadTuple(fullType)
+      ) match {
+      | TRReady(tupleElts) -> Some(tupleElts)
+      | TRUnavailable() -> None()
+      | TRBlocked() ->
+        !blocked = true;
+        None()
       };
-    earlierMax = maxArity(earlier);
-    laterMax = maxArity(later);
-    if (blocked) return false;
-    covers = (earlierMax, laterMax) match {
-    | (None(), _) -> true
-    | (Some(_), None()) -> false
-    | (Some(eMax), Some(lMax)) -> eMax >= lMax
-    };
-    if (!covers) return false;
+    covers = earlier.coversArityOf(later, resolveRestTuple);
+    if (blocked || !covers) return false;
     // Compare parameters via `isSubFun` with neutral return types (top -> top)
     // on the detached diagnostic substitution so no inference bindings or
     // subtyping edges are published.
@@ -3090,6 +3083,35 @@ extension class TFun {
       }
     }
   }
+
+  // Effective upper arity of a signature: `Some(n)` when bounded (no rest
+  // parameter, or a fixed-length tuple rest parameter resolved by
+  // `resolveRestTuple`), `None()` when unbounded (an array rest parameter).
+  fun effectiveMaxArity(resolveRestTuple: (TType) -> ?Array<TType>): ?Int {
+    fixed = this.params.size() + this.optionalParams.size();
+    this.spreadParam match {
+    | None() -> Some(fixed)
+    | Some(fullType) ->
+      resolveRestTuple(fullType).map(tupleElts -> fixed + tupleElts.size())
+    }
+  }
+
+  // Whether `this` signature's effective upper arity covers `target`'s (so
+  // call-site argument-count dispatch will not skip `this` for a call
+  // targeting `target`).
+  fun coversArityOf(
+    target: TFun,
+    resolveRestTuple: (TType) -> ?Array<TType>,
+  ): Bool {
+    (
+      this.effectiveMaxArity(resolveRestTuple),
+      target.effectiveMaxArity(resolveRestTuple),
+    ) match {
+    | (None(), _) -> true
+    | (Some(_), None()) -> false
+    | (Some(sMax), Some(tMax)) -> sMax >= tMax
+    }
+  }
 }
 
 extension class TFuns {
@@ -3098,26 +3120,24 @@ extension class TFuns {
   // signature set is assignable to the target set iff EVERY target signature
   // is matched by SOME source signature. With an overloaded source, argument-
   // count dispatch matters at runtime, so a source signature may only match a
-  // target whose arity it covers — in particular, a non-rest overload cannot
-  // cover a target with a rest parameter (a call through the target could
-  // pass extra arguments and dispatch to another overload at runtime).
+  // target whose effective arity it covers — in particular, a bounded-arity
+  // overload (including a fixed-length tuple rest parameter) cannot cover a
+  // target that accepts more arguments (a call through the target could pass
+  // extra arguments and dispatch to another overload at runtime).
   static fun isSubWith(
     funs1: TFuns,
     funs2: TFuns,
     funSub: (TFun, TFun) -> STResult<TFun>,
+    resolveRestTuple: (TType) -> ?Array<TType>,
   ): STResult<TFuns> {
     multiSource = funs1.allFuns().size() > 1;
     for (t in funs2.allFuns()) {
       matched = false;
       firstErr: ?STErrorOnTFun = None();
       for (s in funs1.allFuns()) {
-        covers =
-          !multiSource ||
-          s.spreadParam.isSome() ||
-          (t.spreadParam.isNone() &&
-            s.params.size() + s.optionalParams.size() >=
-              t.params.size() + t.optionalParams.size());
-        if (!matched && covers) {
+        if (matched) break void;
+        covers = !multiSource || s.coversArityOf(t, resolveRestTuple);
+        if (covers) {
           funSub(s, t) match {
           | STOk() -> !matched = true
           | err @ STErrorOnTFun _ ->
