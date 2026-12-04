@@ -2873,6 +2873,41 @@ extension class TypeChecker {
 
   // Strict-comparison overlap diagnostic: warn when the operands' value sets
   // are provably disjoint, i.e. the comparison always has the same outcome.
+  // Whether `expr` refers to the standard global `NaN` or `Number.NaN`
+  // (including `Number["NaN"]`), verifying that `NaN` / `Number` is not
+  // shadowed by a local binding or an initialized module-level declaration.
+  fun isNaNExpr(tcenv: mutable TCEnv, expr: Expr): Bool {
+    isAmbientGlobal = (name: Name) ->
+      tcenv.scope.maybeGet(name) is None() &&
+        (this.defMap.isBuiltinValue(tcenv, name) ||
+          this.defMap.getAll(tcenv, name).find(d -> d.hasValue()) match {
+          | Some(FDVar(_, _, _, None())) -> true
+          | _ -> false
+          });
+    expr.value match {
+    | Var(n @ Name(_, "NaN")) -> isAmbientGlobal(n)
+    | Dot(_, Expr(_, Var(num @ Name(_, "Number"))), Name(_, "NaN")) ->
+      isAmbientGlobal(num)
+    | Get(Expr(_, Var(num @ Name(_, "Number"))), Expr(_, EString("NaN"))) ->
+      isAmbientGlobal(num)
+    | _ -> false
+    }
+  }
+
+  private fun checkNaNComparison(
+    tcenv: mutable TCEnv,
+    pos: PosRange,
+    e1: Expr,
+    e2: Expr,
+  ): void {
+    if (this.isNaNExpr(tcenv, e1) || this.isNaNExpr(tcenv, e2)) {
+      tcenv.warning(
+        Array[(pos, "Use the 'Number.isNaN' function to compare with 'NaN'")],
+        ESLintCode("use-isnan"),
+      )
+    }
+  }
+
   // Both operands expand to their simple-type branches and the comparison is
   // flagged when no branch pair can overlap. getSTypes over-approximates the
   // operand types, so disjoint branch sets soundly imply disjoint types;
@@ -4362,6 +4397,7 @@ extension class TypeChecker {
       | op_ @ BOStrictComparison() ->
         ty1 = this.nonVoidExpr(pos, tcenv, e1, true);
         ty2 = this.nonVoidExpr(pos, tcenv, e2, true);
+        this.checkNaNComparison(tcenv, pos, e1, e2);
         this.checkComparisonOverlap(tcenv, pos, op_, e1, e2, ty1, ty2);
         TType::single(TPrimValue::boolean(pos))
 
@@ -4375,6 +4411,7 @@ extension class TypeChecker {
         // TypeCheckRefine.sk), since e.g. `x == "1"` holds for `x: 1` too.
         _ = this.nonVoidExpr(pos, tcenv, e1, true);
         _ = this.nonVoidExpr(pos, tcenv, e2, true);
+        this.checkNaNComparison(tcenv, pos, e1, e2);
         TType::single(TPrimValue::boolean(pos))
 
       | op_ @ LazyLogicalOperator() ->
@@ -4465,6 +4502,7 @@ extension class TypeChecker {
         };
         kind1 = getExprPrimKind(e1);
         kind2 = getExprPrimKind(e2);
+        this.checkNaNComparison(tcenv, pos, e1, e2);
         (kind1, kind2) match {
         | (Some(k1), Some(k2)) if (k1 != k2) ->
           tcenv.error(

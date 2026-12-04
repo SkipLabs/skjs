@@ -743,6 +743,17 @@ extension class TypeChecker {
       )
     };
     condType = this.expr(tcenv, e, true);
+    if (this.isNaNExpr(tcenv, e)) {
+      tcenv.warning(
+        Array[
+          (
+            e.pos,
+            "'switch (NaN)' can never match a case clause. Use 'Number.isNaN' instead.",
+          ),
+        ],
+        ESLintCode("use-isnan"),
+      )
+    };
     // The values the scrutinee can take, when they are enumerable. Otherwise
     // (e.g. a general `boolean`) there is no value set to judge reachability or
     // exhaustiveness against, and `casesKnown` turns both off; an empty `cases`
@@ -805,6 +816,17 @@ extension class TypeChecker {
       branch match {
       | SwitchBranch(Case(v), _, _) ->
         _ = this.expr(tcenv, v, true);
+        if (this.isNaNExpr(tcenv, v)) {
+          tcenv.warning(
+            Array[
+              (
+                v.pos,
+                "'case NaN' can never match. Use 'Number.isNaN' instead.",
+              ),
+            ],
+            ESLintCode("use-isnan"),
+          )
+        };
         ne = Expr(e.pos, (Binop(BOStrictInequality(), e, v)));
         !noCaseMatched = Some(
           noCaseMatched match {
