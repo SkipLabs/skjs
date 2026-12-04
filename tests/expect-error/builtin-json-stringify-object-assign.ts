@@ -92,6 +92,7 @@ function assignOverwriteType(): number {
   const o = { a: 1 };
   // @skjs-expect-error This function is marked unsound in SKJS: Object.assign mutates target in place (ignoring readonly, existing field types, and open-source excess properties)
   Object.assign(o, { a: "not a number" });
+  // @skjs-expect-error Unreachable code detected
   return o.a;
 }
 
@@ -109,5 +110,6 @@ function assignOpenSourceOverflow(
 ): number {
   // @skjs-expect-error This function is marked unsound in SKJS: Object.assign mutates target in place (ignoring readonly, existing field types, and open-source excess properties)
   Object.assign(target, source);
+  // @skjs-expect-error Unreachable code detected
   return target.a;
 }
