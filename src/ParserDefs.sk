@@ -911,7 +911,11 @@ extension class Parser {
     // Restore previous symbol context if we were parsing constants
     contextInfo.each(this.setSymbolContext);
 
-    VarDefs(kind, defs.toArray())
+    VarDefs(
+      kind,
+      defs.toArray(),
+      this.lex.fileName.toString().endsWith(".d.ts"),
+    )
   }
 
   /***************************************************************************/

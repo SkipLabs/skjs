@@ -955,7 +955,7 @@ base class TEnv{
             results => TCResultsAcc::mcreate{errorHandling => EHKeepGoing()},
           };
           this.defMap.getAll(probe, varName, false, true).maybeGet(0) match {
-          | Some(FDVar(_, _, Some(annotation), _)) ->
+          | Some(FDVar(_, _, Some(annotation), _, _)) ->
             this.requiresTypeDef(
               context,
               target,
@@ -3779,7 +3779,7 @@ base class TEnv{
       sawTypeAlias = false;
       for (def in allDefs) {
         def match {
-        | FDVar(kind, _, Some(t), _) ->
+        | FDVar(kind, _, Some(t), _, _) ->
           if (this.typeofValues.contains(varName.value)) {
             // v's type is `typeof v`, directly or through other values — it
             // refers to itself, so it denotes nothing. Report it and stop,
@@ -3817,7 +3817,7 @@ base class TEnv{
           )
         | TypeDef _ -> !sawTypeAlias = true
         | en @ Enum _ -> return this.enumStatic(tcenvb, en)
-        | FDVar(kind, declName, None(), Some(init)) ->
+        | FDVar(kind, declName, None(), Some(init), _) ->
           if (this.typeofValues.contains(varName.value)) {
             tcenvb.typeofCycleError(
               Array[
@@ -3834,6 +3834,8 @@ base class TEnv{
           };
           !this.typeofValues = this.typeofValues.set(varName.value);
           return this.unannotatedVarType(tcenvb, kind, varName, declName, init)
+        | FDVar(VDKConst(), declName, None(), None(), true) ->
+          return TType::ambientConstantPlaceholder(varName.pos, declName)
         | FDVar _ -> !sawValueDef = true
         // EnumMemberDef is only synthesized in type position, never returned
         // by a value-position (typeOnly=false) lookup.
@@ -4022,7 +4024,7 @@ base class TEnv{
   // Runtime protocols use the intrinsic Symbol even in a scope that shadows it.
   fun builtinSymbolType(tcenvb: mutable TCEnvBase, pos: PosRange): TType {
     this.defMap.getBuiltinValue(tcenvb, "Symbol") match {
-    | Some(FDVar(_, name, Some(ty), _)) ->
+    | Some(FDVar(_, name, Some(ty), _, _)) ->
       this.normalize(tcenvb, ty, true, Some(name.value))
     | _ -> TType::bottom(pos)
     }

@@ -1337,7 +1337,7 @@ extension class TypeChecker {
     | Some(res) -> res
     | None() ->
       defs = this.defMap.getAll(tcenv, rootName, false, false);
-      defs.isEmpty() || defs.any(def -> !(def is FDVar(VDKConst(), _, _, _)))
+      defs.isEmpty() || defs.any(def -> !(def is FDVar(VDKConst(), _, _, _, _)))
     }
   }
 }
