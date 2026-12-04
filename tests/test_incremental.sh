@@ -28,7 +28,7 @@ run_check() {
   if [ ${#files[@]} -eq 0 ]; then
     files=("$FILE")
   fi
-  "$SKJS" check "$mode" "$CACHE" --import-stubs "$STUBS" "${files[@]}" 2>&1 || true
+  "$SKJS" check --allow-internal-names "$mode" "$CACHE" --import-stubs "$STUBS" "${files[@]}" 2>&1 || true
 }
 
 # Assert that the markers on stderr match exactly the expected set.

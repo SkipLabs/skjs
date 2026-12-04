@@ -1,5 +1,6 @@
 {
   "compilerOptions": {
+    "allowInternalNames": true,
     "exactOptionalPropertyTypes": true,
     "strict": true,
     "target": "ES2020",

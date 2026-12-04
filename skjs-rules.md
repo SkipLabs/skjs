@@ -745,6 +745,13 @@ union/intersection member, or a reference's arguments) denotes nothing.
 - **Migration**: Make constructor helpers `private` (so subclasses cannot override them) and call them only after `super()` and all required field initializers/assignments; move overridable post-construction hooks into a factory method or explicit lifecycle method called after `new`.
 - **Verified by**: `tests/expect-error/constructor-virtual-dispatch.ts`
 
+### 43. Reserved SKJS-Internal Identifiers (`SKJS_*` and `__SKJS_*`)
+
+- **Rule**: Identifiers starting with `SKJS_` or `__SKJS_` (such as `SKJS_Closed`, `SKJS_Unsound`, `SKJS_Ignorable`, `SKJS_Tuple`, `SKJS_ReadonlyTuple`, `SKJS_ArrayAndTupleBase`, `__SKJS_isArray`, `__SKJS_isFunction`, `__SKJS_show`, `__SKJS_show_expanded`) are reserved for SKJS internals and `@types/skjs`. Referencing or declaring any such identifier in user code outside `@types/skjs` is rejected with `SKJS2091` (`Identifier '...' is reserved for SKJS internals and cannot be used outside '@types/skjs'`).
+- **Public aliases remain available**: User-facing types and standard-library functions declared in `@types/skjs` that internally expand to `SKJS_*` (such as `Closed<T>`, tuple types `[A, B]` / `readonly [A, B]`, `Object.assign`, `Array.prototype.sort`) continue to work normally in user code. String literals and comments containing `SKJS_` or `__SKJS_` are unaffected.
+- **Test/debug escape hatch**: Pass `--allow-internal-names` on the CLI or set `"allowInternalNames": true` in `tsconfig.json` `compilerOptions` when running tests or debugging with `__SKJS_show` / `__SKJS_show_expanded` (default: `false`).
+- **Verified by**: `tests/projects/internal-identifiers/`
+
 ## Coding Guidelines for SKJS
 
 - **Avoid top-level `let`**: Define mutable state inside functions or classes (rule 1).
