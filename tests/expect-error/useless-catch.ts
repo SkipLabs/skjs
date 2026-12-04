@@ -1,16 +1,17 @@
-// Pinning test for `no-useless-catch`: a `catch (e) { throw e; }` clause
-// that only rethrows the caught exception without any other action is
-// redundant and should emit a `no-useless-catch` warning.
+// Test for `no-useless-catch`: a `catch (e) { throw e; }` clause that only
+// rethrows the caught exception without any other action is redundant and
+// emits a `no-useless-catch` warning.
 
 function mayThrow(): void {
   throw new Error("boom");
 }
 
-// --- Currently missing `no-useless-catch` warnings ---
+// --- Useless catches (must warn) ---
 
 function uselessCatchOnly(): void {
   try {
     mayThrow();
+    // @skjs-expect-warning Unnecessary 'catch' clause
   } catch (e) {
     throw e;
   }
@@ -20,6 +21,7 @@ function uselessCatchWithFinally(): void {
   let done = false;
   try {
     mayThrow();
+    // @skjs-expect-warning Unnecessary 'catch' clause
   } catch (err) {
     throw err;
   } finally {
