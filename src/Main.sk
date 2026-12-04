@@ -291,6 +291,12 @@ const checkArgs: Array<Cli.Arg> = Array[
     .about(
       "Allow unreachable statements without reporting TS7027. Turns on the tsconfig 'allowUnreachableCode' option",
     ),
+  Cli.Arg::bool("strict-brand-ownership")
+    .long("strict-brand-ownership")
+    .default(false)
+    .about(
+      "Restrict branding `as` casts that introduce phantom brands to the file defining the branded type (SKJS2089). Turns on the tsconfig 'strictBrandOwnership' option",
+    ),
   Cli.Arg::string("emit-cfg")
     .long("emit-cfg")
     .value_name("FORMAT")
@@ -538,10 +544,17 @@ fun execCheckWithStatus(args: Cli.ParseResults): Int {
   };
   // A CLI `--allow-unreachable-code` flag turns the tsconfig
   // `allowUnreachableCode` option on; it can only enable it, never disable it.
-  checkerCompilerOptionsFinal = if (args.getBool("allow-unreachable-code")) {
+  allowUnreachableOptions = if (args.getBool("allow-unreachable-code")) {
     exemptConstantOptions with {allowUnreachableCode => true}
   } else {
     exemptConstantOptions
+  };
+  // A CLI `--strict-brand-ownership` flag turns the tsconfig
+  // `strictBrandOwnership` option on; it can only enable it, never disable it.
+  checkerCompilerOptionsFinal = if (args.getBool("strict-brand-ownership")) {
+    allowUnreachableOptions with {strictBrandOwnership => true}
+  } else {
+    allowUnreachableOptions
   };
 
   errorFormat = ErrorFormat::ofString(args.getString("error-format")) match {

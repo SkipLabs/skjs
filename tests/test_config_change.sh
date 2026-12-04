@@ -159,6 +159,41 @@ expect_not_contains "dataRunSeesExemptConstantRechecks" "$RECHECK_MSG" "$out"
 out=$(run_recheck --data "$RECHECK_CACHE")
 expect_contains "dataRunSeesRestoredConstantRecheck" "$RECHECK_MSG" "$out"
 
+# Test strictBrandOwnership flag across --data cache runs.
+BRAND_DIR="$TMPDIR/brand-ownership"
+mkdir -p "$BRAND_DIR"
+cat > "$BRAND_DIR/userId.ts" <<'EOF'
+export type UserId = string & { readonly __brand: "UserId" };
+export function makeUserId(s: string): UserId {
+  return s as UserId;
+}
+EOF
+cat > "$BRAND_DIR/consumer.ts" <<'EOF'
+import type { UserId } from "./userId.js";
+export function forge(s: string): UserId {
+  return s as UserId;
+}
+EOF
+
+BRAND_MSG="Cannot cast to branded type 'UserId' outside its defining file"
+BRAND_CACHE="$TMPDIR/brand-cache"
+
+run_brand() {
+  {
+    "$SKJS" check --keep-going --import-stubs "$STUBS" "$@" \
+      "$BRAND_DIR/userId.ts" "$BRAND_DIR/consumer.ts" >/dev/null
+  } 2>&1 || true
+}
+
+out=$(run_brand --init "$BRAND_CACHE")
+expect_not_contains "initDefaultBrandOwnership" "$BRAND_MSG" "$out"
+
+out=$(run_brand --data "$BRAND_CACHE" --strict-brand-ownership)
+expect_contains "dataRunSeesStrictBrandOwnership" "$BRAND_MSG" "$out"
+
+out=$(run_brand --data "$BRAND_CACHE")
+expect_not_contains "dataRunSeesRestoredBrandOwnership" "$BRAND_MSG" "$out"
+
 # Layered --import-stubs directories (e.g. builtins + project node_modules)
 # work without warning, and omitting --import-stubs when node_modules/ exists
 # in the project root includes a suggestion mentioning --import-stubs ./node_modules.

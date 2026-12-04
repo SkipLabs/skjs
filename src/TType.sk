@@ -1430,11 +1430,15 @@ class TObject private (
     entries = mutable Vector<TBrandEntry>[];
     for (field in fields.fields) {
       if (!field.set.isBottom()) return None();
-      entries.push(TBrandEntry(false, field.name, field.isOptional, field.get))
+      entries.push(
+        TBrandEntry(false, field.name, field.isOptional, field.get, field.pos),
+      )
     };
     for (field in fields.symbolFields) {
       if (!field.set.isBottom()) return None();
-      entries.push(TBrandEntry(true, field.name, field.isOptional, field.get))
+      entries.push(
+        TBrandEntry(true, field.name, field.isOptional, field.get, field.pos),
+      )
     };
     if (entries.isEmpty()) None() else {
       Some(ArraySet::createFromMVector(entries))
@@ -4660,7 +4664,34 @@ class TBrandEntry(
   name: FieldNameString,
   isOptional: Bool,
   type: TType,
+  // Provenance of the brand property declaration (used by strictBrandOwnership,
+  // issue #1232). Excluded from equality, ordering, and hashing so structurally
+  // identical brands from different sites still deduplicate and hit caches.
+  declPos: PosRange = PosRange::none,
 ) uses XXHashable, Orderable {
+  fun xxhash(): XXHash {
+    (
+      "TBrandEntry",
+      this.isSymbol,
+      this.name,
+      this.isOptional,
+      this.type,
+    ).xxhash()
+  }
+
+  fun compare(other: TBrandEntry): Order {
+    (this.isSymbol, this.name, this.isOptional, this.type).compare(
+      (other.isSymbol, other.name, other.isOptional, other.type),
+    )
+  }
+
+  fun ==(other: TBrandEntry): Bool {
+    this.isSymbol == other.isSymbol &&
+      this.name == other.name &&
+      this.isOptional == other.isOptional &&
+      this.type == other.type
+  }
+
   fun mapType(f: TType -> TType): TBrandEntry {
     this with {type => f(this.type)}
   }

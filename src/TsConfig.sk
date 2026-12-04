@@ -310,6 +310,10 @@ class TsCompilerOptions{
   // always-true comparison warning (SKJS2074). Off by default: without it,
   // only syntactic inline literals are exempt.
   exemptConstantRechecks: Bool = false,
+  // SKJS-specific option, not a tsc one: restrict branding `as` casts that add
+  // phantom brands to the file that defines the branded type (SKJS2089). Off
+  // by default. See issue #1232.
+  strictBrandOwnership: Bool = false,
 } {
   fun effectiveAllowVar(): Bool {
     this.allowVar.default(this.conformance)
@@ -792,6 +796,13 @@ fun loadTsConfig(fs: Fs, path: String): (TsConfig, Array<TsConfigDiag>) {
       .maybeGetBool("exemptConstantRechecks")
       .default(false);
 
+    // SKJS-specific option, not a tsc one: restrict branding `as` casts to the
+    // file defining the branded type (see
+    // TsCompilerOptions.strictBrandOwnership).
+    strictBrandOwnership = co
+      .maybeGetBool("strictBrandOwnership")
+      .default(false);
+
     noFallthroughCasesInSwitch = co
       .maybeGetBool("noFallthroughCasesInSwitch")
       .default(true);
@@ -884,6 +895,7 @@ fun loadTsConfig(fs: Fs, path: String): (TsConfig, Array<TsConfigDiag>) {
       allowDefiniteAssignmentAssertion,
       userLiteralSpelling,
       exemptConstantRechecks,
+      strictBrandOwnership,
     }
   | None() ->
     diags.push(
