@@ -381,8 +381,6 @@ mutable class TypeReadContext private {
       )
     | TClosed(closedPos, inner) ->
       Some(this.closedObject(useSitePos.default(closedPos), inner))
-    | TAwaited(awaitedPos, inner) ->
-      Some(this.awaited(useSitePos.default(awaitedPos), inner))
     | tv @ TVar _ ->
       variance.map(_ -> {
         this.constrainRead(tv, this.peekRaw(tv).fromSome())
@@ -702,7 +700,6 @@ mutable class TypeReadContext private {
         }
       | TInter _ -> None()
       | TClosed _ -> None()
-      | TAwaited _ -> None()
       | tv @ TVar _ ->
         Some(argContext.constrainRead(tv, argContext.peekRaw(tv).fromSome()))
       | arrLit @ TArrayLit _ -> Some(argContext.literalSelection(arrLit))
@@ -717,37 +714,6 @@ mutable class TypeReadContext private {
       type,
       this.expand(type, Some(Covariant())),
       (messages, code) -> this.scratch.error(messages, code),
-    )
-  }
-
-  mutable fun awaited(pos: PosRange, type: TType): TType {
-    this.lifetime.checkActive();
-    this.tenv.awaitedFrom(
-      pos,
-      type,
-      ty -> this.expandClauses(ty, Covariant()),
-      (fields, callPos) -> this.probeThenable(fields, callPos),
-      (left, right) -> this.intersection(left, right, false),
-      (messages, code) -> this.scratch.error(messages, code),
-    )
-  }
-
-  private mutable fun probeThenable(
-    fields: TFields,
-    pos: PosRange,
-  ): ThenableProbe {
-    TEnv::probeThenableWith(
-      fields,
-      pos,
-      ty -> this.expandClauses(ty, Covariant()),
-      (field, fieldPos) ->
-        TFields::resolveFieldReadWith(field, fieldPos, (type, position) ->
-          TType::unionStructural(
-            type,
-            TType::single(TPrimUnit(TUndefined(), position)),
-          )
-        )
-      ,
     )
   }
 
@@ -859,7 +825,7 @@ mutable class TypeReadContext private {
     cur = ty;
     visited = seen;
     loop {
-      if (cur.insts.any(i -> i is TClosed _ || i is TAwaited _)) break true;
+      if (cur.insts.any(i -> i is TClosed _)) break true;
       cur.getSingleInst() match {
       | Some(TSInst(name, targs)) ->
         if (!this.tenv.isTypeAliasDef(this.declaration(), name)) break false;
