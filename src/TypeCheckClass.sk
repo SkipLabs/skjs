@@ -932,8 +932,9 @@ extension class TypeChecker {
         } else {
           Some(thisType)
         };
+        quiet = this with {suppressTypeWarnings => true};
         implCgNode = CGNode::create(Method(implFd.name, c.name, implIsStatic));
-        implTFuns = this.funDecl(tcenvl, implicitThisOpt, implFd, implCgNode);
+        implTFuns = quiet.funDecl(tcenvl, implicitThisOpt, implFd, implCgNode);
         implTy = TType::single(TObject::createCall(implTFuns));
         for (ovFd in overloadSigs) {
           ovPos = ovFd.name.getPos();
@@ -946,7 +947,7 @@ extension class TypeChecker {
             ovCgNode = CGNode::create(
               Method(ovFd.name, c.name, ovFd.isStatic()),
             );
-            ovTFuns = this.funDecl(tcenvl, ovImplicitThisOpt, ovFd, ovCgNode);
+            ovTFuns = quiet.funDecl(tcenvl, ovImplicitThisOpt, ovFd, ovCgNode);
             ovTy = TType::single(TObject::createCall(ovTFuns));
             subst = Subst::createCheckingOwner(tcenvl);
             sigOk = TType::isSub(subst, this, implTy, ovTy) is STOk();

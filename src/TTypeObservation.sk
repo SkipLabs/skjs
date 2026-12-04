@@ -613,7 +613,11 @@ mutable class TypeReadContext private {
 
   // Projection assembly is structural; primitive boxing borrows this same
   // declaration observation instead of creating an inference environment.
-  mutable fun keyOf(type: TType, pos: PosRange): TType {
+  mutable fun keyOf(
+    type: TType,
+    pos: PosRange,
+    onUnknown: () -> void = () -> void,
+  ): TType {
     this.lifetime.checkActive();
     this.tenv.keyOfFromClauses(
       this.expandClauses(type, Covariant()),
@@ -624,8 +628,8 @@ mutable class TypeReadContext private {
           (this.expandVectors(ty, Some(Covariant())) match {
           | Some((insts, clauses)) -> insts.isEmpty() && clauses.isEmpty()
           | None() -> false
-          })
-      ,
+          }),
+      onUnknown,
     )
   }
 

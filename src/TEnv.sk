@@ -220,6 +220,13 @@ base class TEnv{
   // unwinds.
   typeofValues: SortedSet<String> = SortedSet[],
 
+  // True while normalizing a referenced declaration's signature/fields for a
+  // consumer (callee lookup, class instantiation, alias expansion, `typeof v`,
+  // overload-group re-check) rather than checking the declaration itself, so
+  // declaration-level type warnings (e.g. SKJS2090 on `keyof unknown`) fire
+  // once at the declaration and never leak to callers or other files.
+  suppressTypeWarnings: Bool = false,
+
   // This field keeps track of the intersections that we are in the
   // process of computing. If a cycle occurs, an unexpanded TInter
   // will be returned.
@@ -412,6 +419,7 @@ base class TEnv{
         Some(ta),
       );
       !this.instantiateAt = Some(this.instantiateAt.default(name.pos));
+      !this.suppressTypeWarnings = true;
       this.normalize(tcenvb, this.getTypeDefBody(tcenvb.context, ta))
     | Class _ -> this.new(tcenvb, name, targs.targs)
     | en @ Enum _ -> this.enumUnionType(tcenvb, en)
@@ -1302,6 +1310,7 @@ base class TEnv{
       )
     };
     visitedClasses = SortedSet[];
+    !this.suppressTypeWarnings = true;
     CstrType(
       this.findConstructor(tcenvb, visitedClasses, className, c.tparams, targs),
       targs,
@@ -1534,6 +1543,7 @@ base class TEnv{
     tcenvb: mutable TCEnvBase,
     className: Name,
   ): TObject {
+    !this.suppressTypeWarnings = true;
     c = this.getClass(tcenvb, className);
     targs = Array[];
     visitedClasses = SortedSet[];
@@ -1912,6 +1922,7 @@ base class TEnv{
     newSigs: mutable Vector<TFun>,
     filter: ClassFieldValue ~> Bool,
   ): void {
+    !this.suppressTypeWarnings = true;
     (!this, clss) = this.processClassSetup(
       tcenvb,
       visitedClasses,
@@ -3716,6 +3727,7 @@ base class TEnv{
       );
       if (sameFileSigs.isEmpty()) bodyDefs else sameFileSigs
     };
+    !this.suppressTypeWarnings = true;
     sigs = sigDefs.map(fd -> {
       cgNode = fd.cgNode.fromSome();
       this.funDecl(tcenvb, None(), fd, cgNode).fun_()
@@ -3776,6 +3788,7 @@ base class TEnv{
             return TType::bottom(varName.pos)
           };
           !this.typeofValues = this.typeofValues.set(varName.value);
+          !this.suppressTypeWarnings = true;
           return this.normalize(
             tcenvb,
             t,
@@ -5908,10 +5921,32 @@ base class TEnv{
   // Compute `keyof ty`. Try to keep in sync with `TypeChecker::get` in
   // TypeCheckExpr.
   fun keyOfType(tcenvb: mutable TCEnvBase, ty: TType, pos: PosRange): TType {
+    warnUnknown = () -> {
+      if (this.suppressTypeWarnings) return void;
+      if (pos.fileName.toString().endsWith(".d.ts")) return void;
+      if (tcenvb.inOverloadTrial) return void;
+      canWarn = tcenvb match {
+      | TCEnv _
+      | TCEnvLight _ ->
+        true
+      | subst @ Subst _ -> subst.typeComputationPurpose() is TCPChecking()
+      | _ -> false
+      };
+      if (!canWarn) return void;
+      tcenvb.warning(
+        Array[
+          (
+            pos,
+            "Applying 'keyof' to 'unknown' always yields 'never'; use 'never' directly or narrow the operand first",
+          ),
+        ],
+        SKJSCode(2090),
+      )
+    };
     this.materializeReadContext<TType>(
       tcenvb,
       pos,
-      context -> context.keyOf(ty, pos),
+      context -> context.keyOf(ty, pos, warnUnknown),
       (scratch, readEnv) -> {
         // In detached probe/guidance contexts (`TCPTypeArgumentProbe`,
         // `TCPGuidance`, `TCPDiagnostic`), expanding an unbound `TVar` with
@@ -5952,8 +5987,8 @@ base class TEnv{
               (t.expandToVectors(scratch, readEnv, Some(Covariant())) match {
               | Some((insts, clauses)) -> insts.isEmpty() && clauses.isEmpty()
               | None() -> false
-              })
-          ,
+              }),
+          warnUnknown,
         )
       },
     )
@@ -5976,6 +6011,7 @@ base class TEnv{
     pos: PosRange,
     boxedClass: Name -> TObject,
     isBottomType: TType -> Bool = t -> t.isBottom(),
+    onUnknown: () -> void = () -> void,
   ): TType {
     this.checkAbstractProjection(clauses, pos, "keyof");
     if (clauses.any(clause -> !clause.vars.isEmpty())) {
@@ -5995,6 +6031,7 @@ base class TEnv{
     };
     // `keyof unknown` is `never`: an unknown value guarantees no keys.
     if (clauses.any(clause -> clause.stypes is None())) {
+      onUnknown();
       return TType::bottom(pos)
     };
     // Collect the key set of each union member (clause -> stype -> object
