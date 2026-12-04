@@ -12,14 +12,14 @@ interface OverloadedTupleRest1 {
 export function testTupleRestSourceToPlainTarget(
   f: OverloadedTupleRest1,
 ): string {
-  // Currently accepted (unsound: `spreadParam.isSome()` treats fixed tuple rest as unbounded).
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const g: (a: string, b: number) => string = f;
   return g("hi", 42);
 }
 export function testTupleRestSourceToLongerTupleRestTarget(
   f: OverloadedTupleRest1,
 ): string {
-  // Currently accepted (unsound: 1-element tuple rest treated as unbounded).
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const g: (...args: readonly [string, number]) => string = f;
   return g("hi", 42);
 }
@@ -34,7 +34,7 @@ interface OverloadedMixedTupleRest {
 export function testMixedTupleRestSourceToLongerTarget(
   f: OverloadedMixedTupleRest,
 ): string {
-  // Currently accepted (unsound: fixed tuple rest treated as unbounded).
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const g: (a: string, b: number, c: boolean) => string = f;
   return g("hi", 1, true);
 }
@@ -49,8 +49,6 @@ interface OverloadedPlain {
 export function testPlainSourceToFixedTupleRestTarget(
   f: OverloadedPlain,
 ): string {
-  // Currently rejected (overly strict: `t.spreadParam.isNone()` rejects fixed tuple rest target).
-  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const g: (...args: readonly [string, number]) => string = f;
   return g("hi", 42);
 }
