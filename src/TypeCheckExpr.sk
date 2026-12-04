@@ -4030,6 +4030,7 @@ extension class TypeChecker {
       // `console.assert` only logs — it does not throw — so its condition
       // proves nothing and must not narrow (issue #1042; tsc's lib declares
       // no assertion signature for it either).
+      this.checkRestParamMutatingCallWarning(tcenv, pos, f);
       rty
     | New(subExpr, targsAst, args) ->
       tcenv.markForInImpure(pos);
@@ -6426,6 +6427,9 @@ extension class TypeChecker {
         TSCode(2322),
         this.exprInvalidationNotes(tcenv, e2),
       );
+      if (!ty1.isBottom()) {
+        this.checkRestParamWriteWarning(tcenv, pos, e1)
+      };
       ty2
     }
   }
@@ -6912,16 +6916,105 @@ extension class TypeChecker {
         )
       )
     | _ ->
+      targetSetter = setter.fromSome();
       this.checkSubType(
         tcenv,
         target.pos,
         "Type is not assignable to the assignment target's type",
         result,
-        setter.fromSome(),
+        targetSetter,
         TSCode(2322),
       );
+      if (!targetSetter.isBottom()) {
+        this.checkRestParamWriteWarning(tcenv, target.pos, target)
+      };
       tcenv.forgetObjectRefinements(this, Some(NIPropertyWrite(target.pos)))
     }
+  }
+
+  private static fun isMutatingArrayMethodName(name: String): Bool {
+    name match {
+    | "push" | "pop" | "shift" | "unshift" | "splice" | "reverse" | "fill"
+    | "copyWithin" | "sort" ->
+      true
+    | _ -> false
+    }
+  }
+
+  private fun unwrapRestParamReceiver(tcenv: mutable TCEnv, expr: Expr): ?Name {
+    expr.value match {
+    | Var(name) if (tcenv.scope.isRestParam(name)) -> Some(name)
+    | As(inner, _)
+    | Satisfies(inner, _)
+    | PostOp(POExcl(), inner) ->
+      this.unwrapRestParamReceiver(tcenv, inner)
+    | _ -> None()
+    }
+  }
+
+  private fun warnRestParamMutation(
+    tcenv: mutable TCEnv,
+    pos: PosRange,
+    name: Name,
+  ): void {
+    if (tcenv.inOverloadTrial) return void;
+    tcenv.warning(
+      Array[
+        (
+          pos,
+          `Mutating rest parameter '${
+            name.value
+          }' is discouraged; copy it first (e.g. '[...${
+            name.value
+          }]') or mark it 'readonly'`,
+        ),
+      ],
+      SKJSCode(2089),
+    )
+  }
+
+  private fun checkRestParamWriteWarning(
+    tcenv: mutable TCEnv,
+    pos: PosRange,
+    target: Expr,
+  ): void {
+    recvOpt = target.value match {
+    | Get(recv, _)
+    | Dot(_, recv, _) ->
+      Some(recv)
+    | _ -> None()
+    };
+    recvOpt.each(recv ->
+      this.unwrapRestParamReceiver(tcenv, recv).each(name ->
+        this.warnRestParamMutation(tcenv, pos, name)
+      )
+    )
+  }
+
+  private fun checkRestParamMutatingCallWarning(
+    tcenv: mutable TCEnv,
+    pos: PosRange,
+    callee: Expr,
+  ): void {
+    recvOpt = callee.value match {
+    | Dot(
+      _,
+      recv,
+      fieldName,
+    ) if (static::isMutatingArrayMethodName(fieldName.value)) ->
+      Some(recv)
+    | Get(
+      recv,
+      Expr(_, EString(methodName)),
+    ) if (static::isMutatingArrayMethodName(methodName)) ->
+      Some(recv)
+    | _ -> None()
+    };
+    recvOpt.each(recv ->
+      this.unwrapRestParamReceiver(tcenv, recv).each(name ->
+        this.warnRestParamMutation(tcenv, pos, name)
+      )
+    )
   }
 
   private fun compoundLogical(
