@@ -3607,7 +3607,11 @@ base class TEnv{
   // Preserve both cases for spread overwrites. Any method copied onto a fresh
   // object also loses its attachment to the original carrier (class methods
   // keep their instance requirement explicitly; shape methods become detached).
-  fun propertyCopyFields(subst: mutable Subst, fields: TFields): TFields {
+  fun propertyCopyFields(
+    subst: mutable Subst,
+    fields: TFields,
+    copyOmission: CopyOmission = CopyOmission::none,
+  ): TFields {
     fields
       .asPropertyCopy()
       .map(
@@ -3618,6 +3622,11 @@ base class TEnv{
               get => extracted,
               isOptional => true,
               mayBeOmittedByCopy => false,
+              copyOmission => if (field.isOptional) {
+                field.copyOmission
+              } else {
+                copyOmission
+              },
             }
           } else if (extracted != field.get) {
             field with {get => extracted}

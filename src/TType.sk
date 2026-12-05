@@ -3050,6 +3050,51 @@ base class FieldAccess uses XXHashable, Orderable, Equality {
   }
 }
 
+base class CopyOmissionKind uses XXHashable, Orderable {
+  children =
+  | COSpread()
+  | CORest()
+
+  fun label(): String
+  | COSpread() -> "Object spread"
+  | CORest() -> "Object rest"
+}
+
+// Diagnostic-only provenance recording which spread or object rest turned a
+// required `mayBeOmittedByCopy` property optional. Collides all hashes like
+// `PosRange` so TType identity, memoization, and spread deduplication remain
+// unaffected.
+value class CopyOmission(
+  origin: ?(CopyOmissionKind, PosRange) = None(),
+) uses XXHashable, Orderable {
+  const none: this = CopyOmission(None());
+
+  fun xxhash(): XXHash {
+    XXHash(UInt64::fromInt(2817492031))
+  }
+
+  fun toNote(fieldName: ?String): ?(PosRange, String) {
+    this.origin.map(o -> {
+      (kind, pos) = o;
+      subject = fieldName match {
+      | Some(name) -> `'${name}'`
+      | None() -> "this symbol property"
+      };
+      (
+        pos,
+        `${kind.label()} copies only own enumerable properties, so ${subject} may be undefined (prototype and non-enumerable properties are not copied)`,
+      )
+    })
+  }
+
+  fun combine(other: CopyOmission): CopyOmission {
+    (this.origin, other.origin) match {
+    | (Some _, _) -> this
+    | (None(), _) -> other
+    }
+  }
+}
+
 class TField{
   pos: PosRange,
   name: FieldNameString,
@@ -3059,6 +3104,8 @@ class TField{
   access: FieldAccess,
   // Declaration provenance: lookup can succeed without an own enumerable key.
   mayBeOmittedByCopy: Bool,
+  // Diagnostic-only provenance: spread/rest site that made this field optional.
+  copyOmission: CopyOmission = CopyOmission::none,
 } uses XXHashable, Orderable, Projectable<FieldNameString> {
   static fun create{
     pos: PosRange,
@@ -3068,6 +3115,7 @@ class TField{
     type: TType,
     access: FieldAccess,
     mayBeOmittedByCopy: Bool = false,
+    copyOmission: CopyOmission = CopyOmission::none,
   }: TField {
     setType = isReadonly match {
     | Some(roPos) -> TType::bottom(roPos)
@@ -3081,6 +3129,7 @@ class TField{
       set => setType,
       access,
       mayBeOmittedByCopy,
+      copyOmission,
     }
   }
 
@@ -3162,11 +3211,26 @@ class TField{
   }
 
   fun withGet(get: TType, isOptional: Bool): TField {
-    this with {get, isOptional}
+    this with {
+      get,
+      isOptional,
+      copyOmission => if (isOptional) {
+        this.copyOmission
+      } else {
+        CopyOmission::none
+      },
+    }
   }
 
   fun withIsOptional(isOptional: Bool): TField {
-    this with {isOptional}
+    this with {
+      isOptional,
+      copyOmission => if (isOptional) {
+        this.copyOmission
+      } else {
+        CopyOmission::none
+      },
+    }
   }
 
   fun project(): FieldNameString {

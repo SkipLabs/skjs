@@ -185,6 +185,12 @@ class TCEnvState{
   // i.e. the args of TypeChecker.expr, so that it can be used both for CFG
   // construction and as a generic cache for expression typechecking
   exprTypes: SortedMap<(PosRange, Bool, Bool), TType> = SortedMap[],
+  // Diagnostic notes for member-read expressions that read an optional field
+  // made optional by object spread or object rest (keyed by expression pos).
+  exprCopyOmissionNotes: SortedMap<
+    PosRange,
+    Array<(PosRange, String)>,
+  > = SortedMap[],
   // Observation order prevents condition replay from restoring pre-call facts.
   effectEpoch: Int = 0,
   exprEffectEpochs: SortedMap<PosRange, Int> = SortedMap[],
@@ -376,6 +382,15 @@ mutable class TCEnv private {
   mutable fun setExprType(key: (PosRange, Bool, Bool), ty: TType): void {
     this.!state = this.state with {
       exprTypes => this.state.exprTypes.set(key, ty),
+    }
+  }
+
+  mutable fun setExprCopyOmissionNotes(
+    pos: PosRange,
+    notes: Array<(PosRange, String)>,
+  ): void {
+    this.!state = this.state with {
+      exprCopyOmissionNotes => this.state.exprCopyOmissionNotes.set(pos, notes),
     }
   }
 

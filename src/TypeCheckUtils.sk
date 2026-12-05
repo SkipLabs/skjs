@@ -74,12 +74,14 @@ extension class TypeChecker {
     tcenv: mutable TCEnv,
     e: Expr,
   ): Array<(PosRange, String)> {
-    this.exprRootVar(e).flatMap(name ->
-      tcenv.scope.invalidationNote(name)
-    ) match {
-    | Some(note) -> Array[note]
-    | None() -> Array[]
-    }
+    notes = mutable Vector<(PosRange, String)>[];
+    this.exprRootVar(e)
+      .flatMap(name -> tcenv.scope.invalidationNote(name))
+      .each(note -> notes.push(note));
+    tcenv.state.exprCopyOmissionNotes.maybeGet(e.pos).each(copyNotes ->
+      notes.extend(copyNotes)
+    );
+    notes.toArray()
   }
 
   private fun exprRootVar(e: Expr): ?Name {
