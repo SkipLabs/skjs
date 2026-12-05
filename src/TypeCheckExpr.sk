@@ -9464,16 +9464,14 @@ extension class TypeChecker {
     srcBrands: ArraySet<TBrandEntry>,
     targetBrand: TBrandEntry,
   ): Bool {
-    srcBrands.any(sb -> {
-      probeSaved = tcenv.subst.save();
-      ok =
+    srcBrands.any(sb ->
+      tcenv.subst.withRollbackOnFalse(() ->
         sb.isSymbol == targetBrand.isSymbol &&
-        sb.name == targetBrand.name &&
-        (!sb.isOptional || targetBrand.isOptional) &&
-        TType::isSub(tcenv.subst, this, sb.type, targetBrand.type) is STOk();
-      if (!ok) tcenv.subst.restore(probeSaved);
-      ok
-    })
+          sb.name == targetBrand.name &&
+          (!sb.isOptional || targetBrand.isOptional) &&
+          TType::isSub(tcenv.subst, this, sb.type, targetBrand.type) is STOk()
+      )
+    )
   }
 
   private fun brandsEquivalent(
@@ -9489,12 +9487,10 @@ extension class TypeChecker {
     ) {
       return false
     };
-    probeSaved = tcenv.subst.save();
-    eq =
+    tcenv.subst.withRollback(() ->
       TType::isSub(tcenv.subst, this, a.type, b.type) is STOk() &&
-      TType::isSub(tcenv.subst, this, b.type, a.type) is STOk();
-    tcenv.subst.restore(probeSaved);
-    eq
+        TType::isSub(tcenv.subst, this, b.type, a.type) is STOk()
+    )
   }
 
   // Collect brands introduced by specializing a foreign generic helper (such
@@ -9510,16 +9506,16 @@ extension class TypeChecker {
     castFile: FPath,
   ): Vector<TBrandEntry> {
     out = mutable Vector<TBrandEntry>[];
-    saved = tcenv.subst.save();
-    this.walkOwnedSpecializedBrands(
-      tcenv,
-      target,
-      castFile,
-      false,
-      SortedSet[],
-      out,
+    tcenv.subst.withRollback(() ->
+      this.walkOwnedSpecializedBrands(
+        tcenv,
+        target,
+        castFile,
+        false,
+        SortedSet[],
+        out,
+      )
     );
-    tcenv.subst.restore(saved);
     out.chill()
   }
 
