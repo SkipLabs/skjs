@@ -1166,13 +1166,13 @@ fun testReadContextExpiresOnEveryExit(): void {
     later = subst.gen(SKJS.PosRange::none);
     observationBind(subst, inspected, observationNumber(), false);
     observationBind(subst, later, observationString(), false);
-    escaped = SKJS.SubstReadCell::mcreate();
-    copied = SKJS.SubstReadCell::mcreate();
+    escaped: ?mutable SKJS.TypeReadContext = None();
+    copied: ?mutable SKJS.TypeReadContext = None();
     failed = false;
     try {
       _ = subst.withCommittedReadContext<SKJS.TType>(tenv, context -> {
-        escaped.!value = Some(context);
-        copied.!value = Some(context with {});
+        !escaped = Some(context);
+        !copied = Some(context with {});
         result = context.peekRaw(inspected);
         if (fail) {
           throw ObservationTestFailure()
@@ -1188,7 +1188,7 @@ fun testReadContextExpiresOnEveryExit(): void {
     SKTest.expectEq(!fail, subst.isClosed(inspected));
     blocked = false;
     try {
-      _ = escaped.value.fromSome().peekRaw(later)
+      _ = escaped.fromSome().peekRaw(later)
     } catch {
     | InvariantViolation(_) -> !blocked = true
     | exn -> throw exn
@@ -1197,7 +1197,7 @@ fun testReadContextExpiresOnEveryExit(): void {
     SKTest.expectEq(true, subst.isOpen(later));
     copyBlocked = false;
     try {
-      _ = copied.value.fromSome().peekRaw(later)
+      _ = copied.fromSome().peekRaw(later)
     } catch {
     | InvariantViolation(_) -> !copyBlocked = true
     | exn -> throw exn
@@ -1508,7 +1508,7 @@ fun testDeclarationNormalizationBorrowsFrameAndLifetime(): void {
       SKJS.TAKeyOf(SKJS.Type(pos, SKJS.TAInst(SKJS.Name(pos, name), Array[]))),
     );
   syntax = SKJS.Type(pos, SKJS.TAUnion(key("A"), key("B")));
-  escaped = SKJS.SubstReadCell::mcreate();
+  escaped: ?mutable SKJS.TypeReadDeclaration = None();
   query = () ->
     owner.withCommittedReadDecision(tenv, context -> {
       declaration = SKJS.TypeReadDeclaration::mcreate(
@@ -1516,7 +1516,7 @@ fun testDeclarationNormalizationBorrowsFrameAndLifetime(): void {
         owner.results,
         context,
       );
-      escaped.!value = Some(declaration);
+      !escaped = Some(declaration);
       SKTest.expectEq(
         true,
         SKJS.Subst::testCandidateOwner(declaration).isNone(),
@@ -1541,7 +1541,7 @@ fun testDeclarationNormalizationBorrowsFrameAndLifetime(): void {
   SKTest.expectEq(true, owner.isClosed(second));
   expired = false;
   try {
-    _ = scope.normalize(escaped.value.fromSome(), syntax)
+    _ = scope.normalize(escaped.fromSome(), syntax)
   } catch {
   | InvariantViolation(_) -> !expired = true
   | exn -> throw exn
@@ -1549,7 +1549,7 @@ fun testDeclarationNormalizationBorrowsFrameAndLifetime(): void {
   SKTest.expectEq(true, expired);
   denied = false;
   try {
-    _ = SKJS.Subst::mcreate(escaped.value.fromSome())
+    _ = SKJS.Subst::mcreate(escaped.fromSome())
   } catch {
   | InvariantViolation(_) -> !denied = true
   | exn -> throw exn

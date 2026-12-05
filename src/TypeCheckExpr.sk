@@ -5912,14 +5912,17 @@ extension class TypeChecker {
     tcenvl = mutable TCEnvLight{context => tcenv.context, results => results};
     subst = Subst::createCheckingOwner(tcenvl);
     scratch = TCEnv::mcreate(subst, tcenv.state.callingContext);
-    cell = SubstReadCell<TType>::mcreate();
-    _ = catchError(() -> {
-      !cell.value = Some(this.expr(scratch, e, false))
-    });
-    !this.resolvingToplevelVarInits = this.resolvingToplevelVarInits.remove(
-      e.pos,
-    );
-    cell.value.default(TType::top(e.pos))
+    inferred: ?TType = None();
+    try {
+      _ = catchError(() -> {
+        !inferred = Some(this.expr(scratch, e, false))
+      })
+    } finally {
+      !this.resolvingToplevelVarInits = this.resolvingToplevelVarInits.remove(
+        e.pos,
+      )
+    };
+    inferred.default(TType::top(e.pos))
   }
 
   /* The precise type of a const-foldable expression -- a primitive literal, a
