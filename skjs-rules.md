@@ -212,7 +212,7 @@ let s2: 'urgent' = save(['urgent']);           // ✗ Error: T widened to string
 ### 14. Import System
 - **Rule**: Relative imports must start with `./` or `../`.
 - **Extensions**: In `node16`/`nodenext` `moduleResolution` (default), relative imports must end with `.js`, `.mjs`, or `.cjs`. In `bundler` mode, extensions are optional.
-- **Side-effect imports**: Module specifiers in side-effect imports (`import './side-effect.js'`, `import 'pkg'`) are always resolved (equivalent to tsc's `--noUncheckedSideEffectImports`), reporting TS2307 when the target cannot be found.
+- **Side-effect imports**: Module specifiers in side-effect imports (`import './side-effect.js'`, `import 'pkg'`) are always resolved (equivalent to tsc's `--noUncheckedSideEffectImports`), reporting TS2307 when the target cannot be found. Setting `"noUncheckedSideEffectImports": false` in `tsconfig.json` emits a warning.
 - **Bare imports & `node_modules` resolution**: Bare package specifiers (`pkg`, `pkg/sub`, `@scope/pkg`, `@scope/pkg/sub`) are resolved in TS-compatible order:
   1. **Upward `node_modules` walk**: starting from the importing file's directory up to the project root (inclusive), checking `<ancestor>/node_modules/<pkg>` at each level (first match wins).
   2. **Layered `--import-stubs` fallback**: each `--import-stubs <dir>` directory is searched in order (both flat stub trees like `./import-stubs` and `node_modules/` directories work; passing multiple `--import-stubs` flags is supported for layering, with the first directory providing `@types/skjs/index.d.ts` builtins).

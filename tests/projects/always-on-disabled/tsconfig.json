@@ -5,6 +5,7 @@
     "target": "ES2020",
     // @skjs-expect-error Option 'noImplicitReturns' is always checked by SKJS and cannot be disabled.
     "noImplicitReturns": false,
+    // @skjs-expect-error Option 'noUncheckedSideEffectImports' is always checked by SKJS and cannot be disabled.
     "noUncheckedSideEffectImports": false
   },
   "include": ["src/**/*.ts"]
