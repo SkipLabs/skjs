@@ -5389,10 +5389,16 @@ extension class TypeChecker {
         )
       | BrandCastForeignOwner(unownedBrand) ->
         targetStr = prettyPrintType(false, annot, tcenv.subst, this);
+        scopeWord = this.strictBrandOwnership match {
+        | BODirectory() -> "directory"
+        | BOFile()
+        | BOOff() ->
+          "file"
+        };
         msgs = mutable Vector[
           (
             pos,
-            `Cannot cast to branded type '${targetStr}' outside its defining file`,
+            `Cannot cast to branded type '${targetStr}' outside its defining ${scopeWord}`,
           ),
         ];
         if (unownedBrand.declPos != PosRange::none) {
@@ -8596,7 +8602,7 @@ extension class TypeChecker {
     if (!targetClauses.hasBrands()) return BrandCastNotApplicable();
     saved = tcenv.subst.save();
     sourceClauses = source.expandToClauses(tcenv.subst, this, Covariant());
-    if (!this.strictBrandOwnership) {
+    if (this.strictBrandOwnership is BOOff()) {
       ok = sourceClauses.all(srcClause ->
         targetClauses.any(tgtClause -> {
           branchSaved = tcenv.subst.save();
@@ -8706,8 +8712,18 @@ extension class TypeChecker {
       ) is STOk()
   }
 
+  private fun isBrandOwnerInScope(ownerFile: FPath, castFile: FPath): Bool {
+    this.strictBrandOwnership match {
+    | BOOff() -> true
+    | BOFile() -> ownerFile == castFile
+    | BODirectory() ->
+      ownerFile == castFile ||
+        Path.dirname(ownerFile.toString()) == Path.dirname(castFile.toString())
+    }
+  }
+
   // Return the first brand in `tgtBrands` that is newly added (not already
-  // satisfied by `srcBrands`) and is not owned by `castFile`.
+  // satisfied by `srcBrands`) and is not owned within `castFile`'s scope.
   private fun findUnownedAddedBrand(
     tcenv: mutable TCEnv,
     srcBrands: ArraySet<TBrandEntry>,
@@ -8719,7 +8735,7 @@ extension class TypeChecker {
       if (this.brandSatisfiedBy(tcenv, srcBrands, brand)) {
         continue
       };
-      if (brand.declPos.fileName == castFile) {
+      if (this.isBrandOwnerInScope(brand.declPos.fileName, castFile)) {
         continue
       };
       if (ownedSpecialized.any(ob -> this.brandsEquivalent(tcenv, ob, brand))) {
@@ -8838,7 +8854,7 @@ extension class TypeChecker {
           );
           if (seen.contains(identity)) continue;
           nextSeen = seen.set(identity);
-          if (bodyRef.fileName == castFile) {
+          if (this.isBrandOwnerInScope(bodyRef.fileName, castFile)) {
             bodyTy = this.instantiate(tcenv, tcenv.subst, name, targs);
             this.walkOwnedSpecializedBrands(
               tcenv,

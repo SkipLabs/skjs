@@ -291,11 +291,13 @@ const checkArgs: Array<Cli.Arg> = Array[
     .about(
       "Allow unreachable statements without reporting TS7027. Turns on the tsconfig 'allowUnreachableCode' option",
     ),
-  Cli.Arg::bool("strict-brand-ownership")
+  Cli.Arg::string("strict-brand-ownership")
     .long("strict-brand-ownership")
-    .default(false)
+    .value_name("MODE")
     .about(
-      "Restrict branding `as` casts that introduce phantom brands to the file defining the branded type (SKJS2089). Turns on the tsconfig 'strictBrandOwnership' option",
+      `Ownership scope for branding 'as' casts that introduce phantom brands (SKJS2089). One of: ${BrandOwnership::all()}. Overrides the tsconfig 'strictBrandOwnership' option (default: ${
+        BrandOwnership::default
+      }).`,
     ),
   Cli.Arg::string("emit-cfg")
     .long("emit-cfg")
@@ -549,12 +551,21 @@ fun execCheckWithStatus(args: Cli.ParseResults): Int {
   } else {
     exemptConstantOptions
   };
-  // A CLI `--strict-brand-ownership` flag turns the tsconfig
-  // `strictBrandOwnership` option on; it can only enable it, never disable it.
-  checkerCompilerOptionsFinal = if (args.getBool("strict-brand-ownership")) {
-    allowUnreachableOptions with {strictBrandOwnership => true}
-  } else {
-    allowUnreachableOptions
+  // A CLI `--strict-brand-ownership` value overrides the tsconfig
+  // `strictBrandOwnership` option.
+  checkerCompilerOptionsFinal = args.maybeGetString(
+    "strict-brand-ownership",
+  ) match {
+  | None() -> allowUnreachableOptions
+  | Some(s) ->
+    BrandOwnership::fromString(s) match {
+    | Some(mode) -> allowUnreachableOptions with {strictBrandOwnership => mode}
+    | None() ->
+      print_error(
+        `Unknown strict-brand-ownership mode: ${s}. Available modes: ${BrandOwnership::all()}`,
+      );
+      throw Exit(2)
+    }
   };
 
   errorFormat = ErrorFormat::ofString(args.getString("error-format")) match {

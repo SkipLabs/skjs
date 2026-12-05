@@ -76,10 +76,10 @@ class TypeChecker{
   // constants and enum members from SKJS2074 (CLI `--exempt-constant-rechecks`
   // / tsconfig `exemptConstantRechecks`). Off by default.
   exemptConstantRechecks: Bool = false,
-  // Restrict branding `as` casts that introduce phantom brands to the file
-  // defining the branded type (CLI `--strict-brand-ownership` / tsconfig
+  // Restrict branding `as` casts that introduce phantom brands to the defining
+  // file or directory (CLI `--strict-brand-ownership=<mode>` / tsconfig
   // `strictBrandOwnership`, SKJS2089). Off by default.
-  strictBrandOwnership: Bool = false,
+  strictBrandOwnership: BrandOwnership = BrandOwnership::default,
   // Positions of top-level let/var initializers currently being resolved when
   // allowToplevelLetVar is on (toplevelVarInitType, TypeCheckExpr.sk); guards
   // circular initializers (`var a = b; var b = a;`) — re-entry yields top
