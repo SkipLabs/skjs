@@ -1,0 +1,127 @@
+name: TScert Advisory Audit
+
+# Weekly + manual advisory soundness audit using TScert (@cristianoc/tscert).
+# TScert proves safety relative to its own formal operational model and TCB
+# (see docs/tscert.md), so this workflow is strictly advisory and never blocks
+# pull requests or releases.
+
+on:
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+    inputs:
+      corpus:
+        description: 'Corpus to audit'
+        type: choice
+        default: 'examples'
+        options:
+          - examples
+          - expect-error
+          - all
+      step_limit:
+        description: 'Per-stage TSCERT_STEP_LIMIT in seconds'
+        type: string
+        default: '30'
+
+permissions: {}
+
+concurrency:
+  group: tscert-audit-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26.13.0'
+
+      - name: Install bubblewrap for TScert confinement
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Restore TScert binary cache
+        id: tscert-bin-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/skjs-tscert
+          key: skjs-tscert-bin-linux-x64-${{ hashFiles('devtools/tscert.sh') }}
+
+      - name: Restore TScert stage cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/tscert/stages
+          key: skjs-tscert-stages-${{ hashFiles('devtools/tscert.sh') }}-${{ github.sha }}
+          restore-keys: |
+            skjs-tscert-stages-${{ hashFiles('devtools/tscert.sh') }}-
+
+      - name: Run TScert helper selftests
+        run: |
+          devtools/tscert.sh --selftest
+          node devtools/run-tscert.mjs --selftest
+
+      - name: Run TScert advisory audit
+        env:
+          CORPUS: ${{ inputs.corpus || 'examples' }}
+          STEP_LIMIT: ${{ inputs.step_limit || '30' }}
+        run: |
+          mkdir -p artifacts
+          case "$CORPUS" in
+            examples)
+              targets=(examples/src)
+              ;;
+            expect-error)
+              targets=(tests/expect-error)
+              ;;
+            all)
+              targets=(examples/src tests/expect-error)
+              ;;
+            *)
+              echo "Unknown corpus: $CORPUS" >&2
+              exit 1
+              ;;
+          esac
+
+          node devtools/run-tscert.mjs \
+            --step-limit "$STEP_LIMIT" \
+            --write-json artifacts/tscert-report.json \
+            --write-markdown artifacts/tscert-summary.md \
+            "${targets[@]}"
+
+          cat artifacts/tscert-summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Save TScert binary cache
+        if: steps.tscert-bin-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/skjs-tscert
+          key: skjs-tscert-bin-linux-x64-${{ hashFiles('devtools/tscert.sh') }}
+
+      - name: Save TScert stage cache
+        if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/tscert/stages
+          key: skjs-tscert-stages-${{ hashFiles('devtools/tscert.sh') }}-${{ github.sha }}
+
+      - name: Upload audit report artifact
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tscert-audit-report
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 30
