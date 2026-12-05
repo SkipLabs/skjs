@@ -69,6 +69,7 @@ UPDATE_EXPECT=3 make test-in-docker   # Full rewrite + reorder alphabetically
   - `npx -y -p typescript@7 tsc --strict --noEmit <file>`
 - When TypeScript 7 and TypeScript 5.7 disagree, treat TypeScript 7 as more authoritative than 5.7 — while keeping in mind that neither implies soundness.
 - SKJS must not be more permissive than `tsc --strict` unless documented, and must not copy `tsc`'s soundness holes (see [skjs-rules.md](../skjs-rules.md) and [typescript-soundness-holes.md](typescript-soundness-holes.md)).
+- **Optional soundness guideline (`tscert`)**: When available, [`tscert`](tscert.md) (`@cristianoc/tscert`) can be used as an advisory third cross-check on soundness edge cases. Because TScert proves safety against its own formal operational model and TCB (and has incomplete single-pass proof search), treat its verdicts as a **guideline rather than a 100% ground-truth oracle** — always confirm surprising disagreements with a concrete Node.js runtime counterexample or first-principles ECMAScript semantics.
 - **"Currently rejected" ≠ "handled"**: Over-strict rejection often masks an unimplemented analog of a handled case. Check `tsc --strict` and check structural analogs explicitly across all key kinds (`string` / `number` / `symbol`).
 
 ## TypeScript Conformance Tests

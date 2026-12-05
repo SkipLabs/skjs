@@ -58,7 +58,7 @@ To check a project with `node_modules` dependencies, layer `--import-stubs` (the
 - **No build/debug artifacts**: Never commit `target/`, `tmp_*.ts`, `_skjs-debug/`, or caches (all gitignored).
 - **SKJS is a typechecker, not a runtime**: Tests exercise type-checking only — no `console.log()` or function invocations.
 - **One error per definition**: SKJS reports only the first fatal error per definition unless `--keep-going` is passed (best-effort). Warnings are non-fatal and all are reported.
-- **Match TypeScript, never its unsoundness**: Cross-check against both TypeScript 5.7 (`npx -y -p typescript@5.7.3 tsc --strict --noEmit`) and TypeScript 7 (`npx -y -p typescript@7 tsc --strict --noEmit`). When TS 7 and TS 5.7 disagree, treat TS 7 as more authoritative — though neither guarantees soundness. SKJS must not be more permissive than `tsc --strict --noEmit`, except where documented, and must not follow `tsc` when `tsc` is unsound (see [skjs-rules.md](skjs-rules.md) and [docs/typescript-soundness-holes.md](docs/typescript-soundness-holes.md)).
+- **Match TypeScript, never its unsoundness**: Cross-check against both TypeScript 5.7 (`npx -y -p typescript@5.7.3 tsc --strict --noEmit`) and TypeScript 7 (`npx -y -p typescript@7 tsc --strict --noEmit`). When TS 7 and TS 5.7 disagree, treat TS 7 as more authoritative — though neither guarantees soundness. SKJS must not be more permissive than `tsc --strict --noEmit`, except where documented, and must not follow `tsc` when `tsc` is unsound (see [skjs-rules.md](skjs-rules.md) and [docs/typescript-soundness-holes.md](docs/typescript-soundness-holes.md)). When available, [`tscert`](docs/tscert.md) can also be used as an advisory soundness guideline — keep in mind it proves safety against its own formal model/TCB and is not a 100% ground-truth oracle.
 - **Skip-code lessons log**: Read [SkipLabs/skip `docs/skip-code-notes.md`](https://github.com/SkipLabs/skip/blob/main/docs/skip-code-notes.md) (sibling checkout: `../skip/docs/skip-code-notes.md`) before writing `.sk` code; append Skip-writing lessons there in the Skip repo.
 
 ## Merge bot
@@ -74,6 +74,7 @@ Read the relevant guide before starting a task:
 | [Setup](docs/setup.md) | First-time setup (sibling `../skip`, git hooks) |
 | [TypeScript Subset Rules](skjs-rules.md) | Normative spec of what SKJS accepts/rejects (has ToC — jump to the relevant rule) |
 | [TypeScript Soundness Holes](docs/typescript-soundness-holes.md) | Before deciding whether to follow `tsc` — catalogues unsound programs `tsc --strict` accepts |
+| [TScert Integration](docs/tscert.md) | Using TScert as an advisory, model-based soundness guideline and phased integration plan |
 | [Writing Code](docs/writing-code.md) | Skip style, error message conventions, doc-sync rules |
 | [Skip Code Notes](https://github.com/SkipLabs/skip/blob/main/docs/skip-code-notes.md) | Canonical Skip-writing lessons (in sibling `../skip/docs/skip-code-notes.md`) |
 | [Testing](docs/testing.md) | Annotations, `UPDATE_EXPECT`, conformance tests, test rules |
