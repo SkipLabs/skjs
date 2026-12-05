@@ -257,6 +257,10 @@ class TCEnvState{
   // First-use contents contracts survive child scopes and callback checking.
   // Their symbolic field types remain dependencies of the live substitution.
   localObjectContracts: SortedMap<PosRange, TType> = SortedMap[],
+  // Established contracts for unannotated hoisted `var` bindings, keyed by the
+  // hoisted declaration's PosRange so sibling branches (e.g. `if`/`else`) and
+  // post-merge writes see the contract established by an earlier `var` site.
+  hoistedVarContracts: SortedMap<PosRange, (TType, Bool)> = SortedMap[],
   forInContext: ?ForInContext = None(),
   // Target type for an immediately-enclosed `v[k]!` inside a clean `for..in`
   // loop when the target does not narrow the binding/result to the stripped
@@ -431,6 +435,19 @@ mutable class TCEnv private {
   mutable fun setLocalObject(pos: PosRange, objState: LocalObjectState): void {
     this.!state = this.state with {
       localObjects => this.state.localObjects.set(pos, objState),
+    }
+  }
+
+  mutable fun setHoistedVarContract(
+    pos: PosRange,
+    type: TType,
+    hasContract: Bool,
+  ): void {
+    this.!state = this.state with {
+      hoistedVarContracts => this.state.hoistedVarContracts.set(
+        pos,
+        (type, hasContract),
+      ),
     }
   }
 
@@ -686,6 +703,11 @@ mutable class TCEnv private {
     this.scope.bindingPos(name)
       .flatMap(p -> this.state.localObjectContracts.maybeGet(p))
       .each(contract -> this.scope.establishObjectContract(name, contract));
+    this.scope.bindingPos(name)
+      .flatMap(p -> this.state.hoistedVarContracts.maybeGet(p))
+      .each(contract ->
+        this.scope.refineVarContract(name, contract.i0, contract.i1)
+      );
     this.recordTryWrite(tenv, name, ty);
     for (bounds in this.loopWriteBounds) {
       bounds.maybeGet(name.value).each(previous ->
