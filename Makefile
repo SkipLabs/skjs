@@ -74,6 +74,8 @@ check-sh:
 	git ls-files "*.sh" | xargs shellcheck
 	bin/merge-bot.sh --selftest
 	bin/ci_classify_changes.sh --selftest
+	devtools/tscert.sh --selftest
+	node devtools/run-tscert.mjs --selftest
 
 # Docker targets: run skargo commands inside the Skip Docker image.
 # Override DOCKER_IMAGE or SKIP_DIR if needed:
@@ -118,6 +120,17 @@ test-deadcode-in-docker:
 check-file-in-docker:
 	: $${FILE:?Usage: make check-file-in-docker FILE=path/to/file.ts [BIN=target/host/dev/skjs]}
 	$(DOCKER_RUN) $(if $(BIN),$(BIN),skargo run --) check --import-stubs import-stubs "$(FILE)"
+
+# Run TScert (advisory, model-based soundness guideline; see docs/tscert.md) on one file.
+.PHONY: tscert-file
+tscert-file:
+	: $${FILE:?Usage: make tscert-file FILE=path/to/file.ts [TSCERT_ARGS="..."]}
+	devtools/tscert.sh "$(FILE)" $(TSCERT_ARGS)
+
+# Run the advisory TScert differential audit over examples/src (or TARGETS=...).
+.PHONY: tscert-examples
+tscert-examples:
+	node devtools/run-tscert.mjs $(if $(TARGETS),$(TARGETS),examples/src)
 
 .PHONY: clean
 clean:
