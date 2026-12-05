@@ -2321,6 +2321,7 @@ extension class TypeChecker {
       for (stype in baseStypes.values()) {
         stype match {
         | TObject _
+        | TPrimBool _
         | TPrimValue _
         | TPrimString _ ->
           !optionalChainingIsAlwaysUndefined = false
@@ -2725,6 +2726,7 @@ extension class TypeChecker {
             }
           }
         }
+      | prim @ TPrimBool _
       | prim @ TPrimValue _
       | prim @ TPrimString _ ->
         obj = this.newObject(tcenv.subst, prim.asClassName(), Array[]);
@@ -2935,6 +2937,7 @@ extension class TypeChecker {
         | TPrimUnit(TUndefined(), _) -> tags.insert("undefined")
         | TPrimUnit(TNull(), _) -> tags.insert("object")
         | TPrimString(_, _) -> tags.insert("string")
+        | TPrimBool _ -> tags.insert("boolean")
         | TPrimValue(kind, _, _) -> tags.insert(kind.toString())
         | obj @ TObject _ ->
           for (branch in obj.getBranches()) {
@@ -3287,6 +3290,7 @@ extension class TypeChecker {
       | (TPrimUnit(TNull(), _), TPrimUnit(TNull(), _))
       | (TPrimUnit(TUndefined(), _), TPrimUnit(TUndefined(), _)) ->
         true
+      | (TPrimBool(Some(b1), _), TPrimBool(Some(b2), _)) -> b1 == b2
       | (
         TPrimValue(kind1, Some(lits1), _),
         TPrimValue(kind2, Some(lits2), _),
@@ -3488,7 +3492,7 @@ extension class TypeChecker {
 
     | Var(Name(_, "true"))
     | Var(Name(_, "false")) ->
-      TType::single(TPrimValue::boolean(pos))
+      TType::single(TPrimBool::full(pos))
     | Var(Name(_, "null")) -> TType::single(TPrimUnit(TNull(), pos))
     | Var(Name(_, "undefined")) -> TType::single(TPrimUnit(TUndefined(), pos))
     // An unbound `this` — a function that declares `this: void` / `this: undefined`
@@ -3753,6 +3757,7 @@ extension class TypeChecker {
               | TPrimUnit(TVoid(), _)
               | TPrimString(_, _) ->
                 !invalid = true
+              | TPrimBool _
               | TPrimValue _
               | TPrimUnit _ ->
                 !sawNoopPrimitive = true
@@ -4449,7 +4454,7 @@ extension class TypeChecker {
           ty,
           "Operand of '!' must be of type 'boolean'",
         );
-        TType::single(TPrimValue::boolean(pos))
+        TType::single(TPrimBool::full(pos))
       | nuop @ NumericUnaryOperator() ->
         invalid = false;
         plusOnBigInt = false;
@@ -4479,6 +4484,9 @@ extension class TypeChecker {
                   // ('a' | bigint reads 'bigint | string').
                   !invalid = true;
                   TPrimValue(k, None(), primPos)
+                | TPrimBool(Some _, primPos) ->
+                  !invalid = true;
+                  TPrimBool::full(primPos)
                 | TPrimString(Some _, primPos) ->
                   !invalid = true;
                   TPrimString(None(), primPos)
@@ -4601,7 +4609,7 @@ extension class TypeChecker {
         ty1 = this.nonVoidExpr(pos, tcenv, e1, true);
         ty2 = this.nonVoidExpr(pos, tcenv, e2, true);
         this.checkComparisonOverlap(tcenv, pos, op_, e1, e2, ty1, ty2);
-        TType::single(TPrimValue::boolean(pos))
+        TType::single(TPrimBool::full(pos))
 
       | BOSloppyComparison() ->
         // `==` / `!=` (reported as an `eqeqeq` warning at parse time). Loose
@@ -4613,7 +4621,7 @@ extension class TypeChecker {
         // TypeCheckRefine.sk), since e.g. `x == "1"` holds for `x: 1` too.
         _ = this.nonVoidExpr(pos, tcenv, e1, true);
         _ = this.nonVoidExpr(pos, tcenv, e2, true);
-        TType::single(TPrimValue::boolean(pos))
+        TType::single(TPrimBool::full(pos))
 
       | op_ @ LazyLogicalOperator() ->
         (opStr, continuationTarget) = op_ match {
@@ -4686,6 +4694,7 @@ extension class TypeChecker {
             stypes.singleElt()
           ) match {
           | Some(TPrimValue(k, _, _)) -> Some(k)
+          | Some(TPrimBool _) -> Some(TBool())
           | Some(TPrimString(_, _)) -> Some(TString())
           | _ ->
             tcenv.error(
@@ -4715,7 +4724,7 @@ extension class TypeChecker {
           )
         | _ -> void
         };
-        TType::single(TPrimValue::boolean(pos))
+        TType::single(TPrimBool::full(pos))
 
       | BOOpAssignment(assOp) ->
         assOp match {
@@ -4833,7 +4842,7 @@ extension class TypeChecker {
         rhsTy,
         this.stableAliasExprType(tcenv, e2, rhsTy),
       );
-      TType::single(TPrimValue::boolean(pos))
+      TType::single(TPrimBool::full(pos))
     | In(e1, e2) ->
       t1 = this.expr(tcenv, e1, true);
       (fieldsOpt, symFieldsOpt) = this.inLhsFieldsFromType(
@@ -4860,9 +4869,7 @@ extension class TypeChecker {
         canBeFalse = false;
         for (stype2 in stypes2) {
           stype2 match {
-          | TPrimUnit _
-          | TPrimValue _
-          | TPrimString _ ->
+          | TPrim _ ->
             tcenv.error(
               Array[
                 (
@@ -4991,7 +4998,7 @@ extension class TypeChecker {
           )
         }
       };
-      TType::single(TPrimValue::boolean(pos))
+      TType::single(TPrimBool::full(pos))
     | TypeOf(subExpr) ->
       _ = this.nonVoidExpr(pos, tcenv, subExpr, true);
       TType::single(TPrimString::full(pos))
@@ -5955,38 +5962,18 @@ extension class TypeChecker {
     | Unop(UOExclamationMark(), subE) ->
       this.asConstExpr(tcenv, subE).map(ty ->
         ty.getSingleConstant() match {
-        | Some(TPrimValue(TBool(), lits, _)) ->
-          lits.flatMap(v -> v.singleElt()) match {
-          | Some(lit) ->
-            // Negating a boolean literal is redundant, not wrong: `!true` is a
-            // valid, sound way to write `false`. So this is a warning (a
-            // simplification hint), not a build-breaking error.
-            tcenv.warning(
-              Array[
-                (pos, "This constant expression could have been simplified"),
-                (subE.pos, `This has type '${lit.val}'`),
-              ],
-              SKJSCode(2060),
-            );
-            res = lit.val match {
-            | "true" -> "false"
-            | "false" -> "true"
-            | _ ->
-              internal_error(
-                `asConstExpr on Unop(UOExclamationMark) encountered a non-true non-false boolean: ${
-                  lit.val
-                }`,
-              )
-            };
-            TType::single(TPrimValue::single(TBool(), res, pos))
-          | None() ->
-            internal_error(
-              `asConstExpr returned a non-literal boolean: ${this.ppType(
-                tcenv,
-                ty,
-              )}`,
-            )
-          }
+        | Some(TPrimBool(Some(b), _)) ->
+          // Negating a boolean literal is redundant, not wrong: `!true` is a
+          // valid, sound way to write `false`. So this is a warning (a
+          // simplification hint), not a build-breaking error.
+          tcenv.warning(
+            Array[
+              (pos, "This constant expression could have been simplified"),
+              (subE.pos, `This has type '${b}'`),
+            ],
+            SKJSCode(2060),
+          );
+          TType::single(TPrimBool::single(!b, pos))
         | _ ->
           fatalError(
             Array[
@@ -6529,7 +6516,8 @@ extension class TypeChecker {
           TType::single(
             kind match {
             | TString() -> TPrimString::full(field.pos)
-            | k @ TPrimNonStringKind _ -> TPrimValue::full(k, field.pos)
+            | TBool() -> TPrimBool::full(field.pos)
+            | k @ TPrimValueOnlyKind _ -> TPrimValue::full(k, field.pos)
             },
           ),
         );
@@ -7109,6 +7097,7 @@ extension class TypeChecker {
               stypesOpt.map(stypes ->
                 stypes.mapSTypes(stype ->
                   stype match {
+                  | TPrimBool(Some _, primPos) -> TPrimBool::full(primPos)
                   | TPrimValue(k, Some _, primPos) ->
                     TPrimValue::full(k, primPos)
                   | TPrimString(Some _, primPos) -> TPrimString::full(primPos)
@@ -9020,8 +9009,8 @@ extension base class TEnv {
     | Number(n) -> Some(TPrimValue::single(TNum(), n.val, pos, n.userVal))
     | BigInt(n) -> Some(TPrimValue::single(TBigInt(), n.val, pos, n.userVal))
     | EString(n) -> Some(TPrimString::single(n, pos))
-    | Var(Name(_, "true")) -> Some(TPrimValue::single(TBool(), "true", pos))
-    | Var(Name(_, "false")) -> Some(TPrimValue::single(TBool(), "false", pos))
+    | Var(Name(_, "true")) -> Some(TPrimBool::single(true, pos))
+    | Var(Name(_, "false")) -> Some(TPrimBool::single(false, pos))
     | Unop(nuop @ ArithmeticUnaryOperator(), subE) ->
       // '+' only preserves number literals here: unary '+' on a bigint is a
       // runtime TypeError (TS2736 in tsc), so only '-' preserves bigint

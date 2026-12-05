@@ -395,6 +395,8 @@ extension class STypes {
             (sty1, sty2) match {
             | (TPrimUnit _, TPrimUnit _) -> Some(sty1)
 
+            | (p1 @ TPrimBool _, p2 @ TPrimBool _) -> TPrimBool::inter(p1, p2)
+
             | (p1 @ TPrimValue _, p2 @ TPrimValue _) ->
               TPrimValue::inter(p1, p2)
 
@@ -531,14 +533,22 @@ extension base class SType {
     | (TPrimUnit _, _)
     | (_, TPrimUnit _) ->
       false
+    | (prim1 @ TPrimBool _, prim2 @ TPrimBool _) ->
+      TPrimBool::inter(prim1, prim2).isSome()
     | (prim1 @ TPrimValue _, prim2 @ TPrimValue _) ->
       TPrimValue::inter(prim1, prim2).isSome()
     | (prim1 @ TPrimString _, prim2 @ TPrimString _) ->
       TPrimString::inter(prim1, prim2).isSome()
+    | (TPrimBool _, TPrimValue _)
+    | (TPrimValue _, TPrimBool _)
+    | (TPrimBool _, TPrimString _)
+    | (TPrimString _, TPrimBool _)
     | (TPrimString _, TPrimValue _)
     | (TPrimValue _, TPrimString _) ->
       // Different kinds have no common values.
       false
+    | (prim @ TPrimBool _, obj @ TObject _)
+    | (obj @ TObject _, prim @ TPrimBool _)
     | (prim @ TPrimValue _, obj @ TObject _)
     | (obj @ TObject _, prim @ TPrimValue _)
     | (prim @ TPrimString _, obj @ TObject _)
@@ -779,6 +789,17 @@ extension class TFields {
     | (None(), Some(index)) ->
       Some(index)
     | (Some(index1), Some(index2)) -> Some(meetIndex(index1, index2))
+    }
+  }
+}
+
+extension class TPrimBool {
+  static fun inter(t1: TPrimBool, t2: TPrimBool): ?TPrimBool {
+    (t1.val, t2.val) match {
+    | (None(), _) -> Some(t2)
+    | (_, None()) -> Some(t1)
+    | (Some(b1), Some(b2)) if (b1 == b2) -> Some(t1)
+    | (Some _, Some _) -> None()
     }
   }
 }

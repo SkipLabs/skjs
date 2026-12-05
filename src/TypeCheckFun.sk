@@ -310,8 +310,7 @@ extension class TypeChecker {
       // Static boolean literal detection so `return true` skips the false
       // check and `return false` skips the true check.
       staticBool: ?Bool = expandedRet.getSingleConstant() match {
-      | Some(TPrimValue(TBool(), Some(lits), _)) ->
-        if (lits.contains("true")) Some(true) else Some(false)
+      | Some(TPrimBool(b, _)) -> b
       | _ -> None()
       };
       // Look up the exact original subject binding (shadow-safe).

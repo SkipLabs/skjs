@@ -355,10 +355,9 @@ extension class TypeChecker {
       };
       Some((default, filter))
     | "boolean" ->
-      filter = x ->
-        if ((x is TPrimValue(TBool(), _, _)) == target) Some(x) else None();
+      filter = x -> if ((x is TPrimBool _) == target) Some(x) else None();
       default = if (target) {
-        Some(STypes::single(TPrimValue::boolean(typePos)))
+        Some(STypes::single(TPrimBool::full(typePos)))
       } else {
         None()
       };
@@ -448,7 +447,7 @@ extension class TypeChecker {
         | "string" -> Some(TType::single(TPrimString::full(typePos)))
         | "number" -> Some(TType::single(TPrimValue::number(typePos)))
         | "bigint" -> Some(TType::single(TPrimValue::bigint(typePos)))
-        | "boolean" -> Some(TType::single(TPrimValue::boolean(typePos)))
+        | "boolean" -> Some(TType::single(TPrimBool::full(typePos)))
         | "undefined" -> Some(TType::single(TPrimUnit(TUndefined(), typePos)))
         | "function" ->
           Some(
@@ -1198,10 +1197,7 @@ extension class TypeChecker {
       };
       filterMapSType = stype ~>
         stype match {
-        | TPrimUnit _
-        | TPrimValue _
-        | TPrimString _ ->
-          if (target) None() else Some(stype)
+        | TPrim _ -> if (target) None() else Some(stype)
         | tObj @ TObject(_, _, _pos) ->
           singleKey match {
           | None() -> Some(stype)

@@ -204,6 +204,7 @@ extension class STypes {
         (sty1, sty2) match {
         | (TPrimUnit _, TPrimUnit _) -> sty1
 
+        | (p1 @ TPrimBool _, p2 @ TPrimBool _) -> TPrimBool::union(p1, p2)
         | (p1 @ TPrimValue _, p2 @ TPrimValue _) -> TPrimValue::union(p1, p2)
         | (p1 @ TPrimString _, p2 @ TPrimString _) -> TPrimString::union(p1, p2)
 
@@ -258,6 +259,17 @@ extension class Clauses {
   }
 }
 
+extension class TPrimBool {
+  static fun union(t1: TPrimBool, t2: TPrimBool): TPrimBool {
+    (t1.val, t2.val) match {
+    | (Some(b1), Some(b2)) if (b1 == b2) -> t1
+    | (None(), _) -> t1
+    | (Some _, None()) -> t2
+    | (Some _, Some _) -> TPrimBool(None(), t1.pos)
+    }
+  }
+}
+
 extension class TPrimValue {
   static fun union(t1: TPrimValue, t2: TPrimValue): TPrimValue {
     if (t1.kind != t2.kind) {
@@ -269,11 +281,7 @@ extension class TPrimValue {
     | (None(), _) -> t1
     | (Some _, None()) -> t2
     | (Some(lits1), Some(lits2)) ->
-      litsUnion = lits1.union(lits2);
-      lits = if (t1.kind == TBool() && litsUnion.size() >= 2) None() else {
-        Some(litsUnion)
-      };
-      TPrimValue(t1.kind, lits, t1.pos)
+      TPrimValue(t1.kind, Some(lits1.union(lits2)), t1.pos)
     }
   }
 }

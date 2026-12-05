@@ -603,10 +603,10 @@ class TType private {
   //   - Array destructuring defaults: same pattern
   //   - Constant-based refinement: `x.kind !== "foo"` narrows x.kind
   // For TPrimUnit (undefined/null/void): drops the matching unit entirely.
-  // For TPrimValue with literals: subtracts literals; drops if empty.
-  // For TPrimValue full TBool (no literals): computes exact complement
-  // (boolean - true = false) since the full set is {true, false}.
-  // For TPrimValue full of other kinds: keeps unchanged (over-approximation).
+  // For TPrimBool: subtracts the matching boolean literal; full boolean minus
+  // `true` yields `false` (and vice versa).
+  // For TPrimValue / TPrimString with literals: subtracts literals; drops if empty.
+  // For TPrimValue / TPrimString full: keeps unchanged (over-approximation).
   static fun removeConstant(
     subst: mutable Subst,
     tenv: TEnv,
@@ -630,6 +630,10 @@ class TType private {
         stypes.filterMap(stype ->
           (stype, prim) match {
           | (TPrimUnit(k1, _), TPrimUnit(k2, _)) if (k1 == k2) -> None()
+          | (TPrimBool(Some(b1), _), TPrimBool(Some(b2), _)) if (b1 == b2) ->
+            None()
+          | (TPrimBool(None(), pos), TPrimBool(Some(b), _)) ->
+            Some(TPrimBool(Some(!b), pos))
           | (
             TPrimValue(k1, Some(lits1), pos),
             TPrimValue(k2, Some(lits2), _),
@@ -637,24 +641,6 @@ class TType private {
             lits1.diff(lits2).map(l -> TPrimValue(k1, Some(l), pos))
           | (TPrimString(Some(lits1), pos), TPrimString(Some(lits2), _)) ->
             lits1.diff(lits2).map(l -> TPrimString(Some(l), pos))
-          | (
-            TPrimValue(k1 @ TBool _, None(), pos),
-            TPrimValue(k2, Some(lits2), _),
-          ) if (k1 == k2) ->
-            // lits2 is a non-empty subset of {true, false}; a size-2 lits2
-            // should have been normalized to None() (full).
-            invariant(lits2.size() == 1);
-            other = if (lits2.contains("true")) "false" else {
-              invariant(lits2.contains("false"));
-              "true"
-            };
-            Some(
-              TPrimValue(
-                k1,
-                Some(PrimLiterals::single(PrimLiteral(pos, other))),
-                pos,
-              ),
-            )
           | _ -> Some(stype)
           }
         )
@@ -701,9 +687,7 @@ class TType private {
       | Some(stypes) ->
         filtered = stypes.filterMap(stype -> {
           stype match {
-          | TPrimUnit _
-          | TPrimValue _
-          | TPrimString _ ->
+          | TPrim _ ->
             // Drop if this branded/unbranded primitive is subsumed by `excluded`.
             primTy = if (clause.brands.isEmpty()) {
               TType::single(stype)
@@ -730,6 +714,13 @@ class TType private {
               !cur = cur.flatMap(st ->
                 (st, ep) match {
                 | (
+                  TPrimBool(Some(b1), _),
+                  TPrimBool(Some(b2), _),
+                ) if (b1 == b2) ->
+                  None()
+                | (TPrimBool(None(), pos), TPrimBool(Some(b), _)) ->
+                  Some(TPrimBool(Some(!b), pos))
+                | (
                   TPrimValue(k1, Some(lits1), pos),
                   TPrimValue(k2, Some(lits2), _),
                 ) if (k1 == k2) ->
@@ -739,22 +730,6 @@ class TType private {
                   TPrimString(Some(lits2), _),
                 ) ->
                   lits1.diff(lits2).map(l -> TPrimString(Some(l), pos))
-                | (
-                  TPrimValue(k1 @ TBool _, None(), pos),
-                  TPrimValue(k2, Some(lits2), _),
-                ) if (k1 == k2) ->
-                  invariant(lits2.size() == 1);
-                  other = if (lits2.contains("true")) "false" else {
-                    invariant(lits2.contains("false"));
-                    "true"
-                  };
-                  Some(
-                    TPrimValue(
-                      k1,
-                      Some(PrimLiterals::single(PrimLiteral(pos, other))),
-                      pos,
-                    ),
-                  )
                 | _ -> Some(st)
                 }
               )
@@ -833,7 +808,7 @@ class TType private {
       | _ -> false
       };
       if (!callable) !allCallable = false;
-      if (!(stype is TPrimValue(TBool(), _, _))) !allBoolean = false
+      if (!(stype is TPrimBool _)) !allBoolean = false
     };
     if (incomplete) {
       // An unanalyzable remainder could be any value: it is observable and may
@@ -1106,6 +1081,7 @@ class TType private {
         if (
           !stypes.all(stype ->
             stype is TPrimUnit _ ||
+              stype is TPrimBool _ ||
               stype is TPrimValue _ ||
               stype is TPrimString _
           )
@@ -1124,6 +1100,7 @@ class TType private {
       for (stype in stypes) {
         stype match {
         | TPrimUnit _
+        | TPrimBool _
         | TPrimValue _
         | TPrimString _ ->
           continue
@@ -1657,7 +1634,7 @@ class TObject private (
     if (obj1.branches.size() == 1) {
       obj1.unexpandedType match {
       | Some(TSInst(Name(p, "boolean"), TArgs(targs))) if (targs.isEmpty()) ->
-        TType::single(TPrimValue::boolean(p))
+        TType::single(TPrimBool::full(p))
       | Some(TSInst(Name(p, "number"), TArgs(targs))) if (targs.isEmpty()) ->
         TType::single(TPrimValue::number(p))
       | Some(TSInst(Name(p, "string"), TArgs(targs))) if (targs.isEmpty()) ->
@@ -2534,13 +2511,12 @@ base class TPrimValueKind uses XXHashable, Orderable {
   }
 }
 
-// Non-string primitive value kinds carried by `TPrimValue` (strings live in
-// `TPrimString` so template literal pattern types extend only the string side).
-base class TPrimNonStringKind extends TPrimValueKind
-extension class TNum extends TPrimNonStringKind
-extension class TBool extends TPrimNonStringKind
-extension class TBigInt extends TPrimNonStringKind
-extension class TSymbol extends TPrimNonStringKind
+// Primitive value kinds still carried by `TPrimValue` (strings live in
+// `TPrimString`, booleans live in `TPrimBool`).
+base class TPrimValueOnlyKind extends TPrimValueKind
+extension class TNum extends TPrimValueOnlyKind
+extension class TBigInt extends TPrimValueOnlyKind
+extension class TSymbol extends TPrimValueOnlyKind
 
 // Restricted key kind for FKName: only string or number
 base class FKNameKind extends TPrimValueKind
@@ -2695,7 +2671,7 @@ base class SType private (
     | TPrimUnit(TUndefined(), _) -> TagUndefined()
     | TPrimUnit(TVoid(), _) -> TagVoid()
     | TPrimUnit(TNull(), _) -> TagNull()
-    | TPrimValue(TBool(), _, _) -> TagBool()
+    | TPrimBool _ -> TagBool()
     | TPrimValue(TNum(), _, _) -> TagNum()
     | TPrimString(_, _) -> TagString()
     | TPrimValue(TBigInt(), _, _) -> TagBigInt()
@@ -2731,11 +2707,13 @@ base class SType private (
     | TObject _
     | TPrimValue(TSymbol(), _, _) ->
       SFValues(FZero(), true)
-    | TPrimValue(TBool(), None(), _)
+    | TPrimBool(None(), _)
     | TPrimString(None(), _)
     | TPrimValue(TBigInt(), None(), _) ->
       // boolean has only `false`, string only `""`, bigint only `0n`.
       SFValues(FOne(), true)
+    | TPrimBool(Some(true), _) -> SFValues(FZero(), true)
+    | TPrimBool(Some(false), _) -> SFValues(FOne(), false)
     | TPrimValue(TNum(), None(), _) ->
       // number ranges over the falsy values 0, -0 and NaN (i.e. more than one).
       SFValues(FMany(), true)
@@ -2789,8 +2767,8 @@ base class SType private (
     | TPrimValue(TNum(), None(), _)
     | TPrimValue(TBigInt(), None(), _) ->
       Some(this)
-    | TPrimValue(TBool(), None(), pos) ->
-      Some(TPrimValue::single(TBool(), if (target) "true" else "false", pos))
+    | TPrimBool(None(), pos) -> Some(TPrimBool(Some(target), pos))
+    | TPrimBool(Some(b), _) -> if (b == target) Some(this) else None()
     | TPrimValue(kind, Some(lits), pos) ->
       // Each side keeps the literals that may take it (a literal whose value
       // cannot be determined is kept on both sides).
@@ -2855,6 +2833,7 @@ base class TPrim extends SType {
   fun sameConstant(other: TPrim): Bool {
     (this, other) match {
     | (TPrimUnit(k1, _), TPrimUnit(k2, _)) -> k1 == k2
+    | (TPrimBool(Some(b1), _), TPrimBool(Some(b2), _)) -> b1 == b2
     | (TPrimValue(k1, Some(l1), _), TPrimValue(k2, Some(l2), _)) ->
       k1 == k2 && l1.size() == 1 && l1 == l2
     | (TPrimString(Some(l1), _), TPrimString(Some(l2), _)) ->
@@ -2864,17 +2843,38 @@ base class TPrim extends SType {
   }
 }
 extension class TPrimUnit extends TPrim
+extension class TPrimBool extends TPrim
 extension class TPrimValue extends TPrim
 extension class TPrimString extends TPrim
 
 class TPrimUnit(kind: TPrimUnitKind) extends SType
 
+// The boolean primitive: either the full `boolean` (`val == None()`) or a
+// single boolean literal (`Some(true)` / `Some(false)`).
+class TPrimBool(val: ?Bool) extends SType {
+  static fun single(val: Bool, pos: PosRange): TPrimBool {
+    TPrimBool(Some(val), pos)
+  }
+
+  static fun full(pos: PosRange): TPrimBool {
+    TPrimBool(None(), pos)
+  }
+
+  fun asClassName(): Name {
+    Name(this.pos, TBool().toString())
+  }
+
+  fun asPrimValueKind(): TPrimValueKind {
+    TBool()
+  }
+}
+
 class TPrimValue(
-  kind: TPrimNonStringKind,
+  kind: TPrimValueOnlyKind,
   literals: ?PrimLiterals,
 ) extends SType {
   static fun single(
-    kind: TPrimNonStringKind,
+    kind: TPrimValueOnlyKind,
     value: String,
     pos: PosRange,
     userVal: ?String = None(),
@@ -2886,12 +2886,8 @@ class TPrimValue(
     )
   }
 
-  static fun full(kind: TPrimNonStringKind, pos: PosRange): TPrimValue {
+  static fun full(kind: TPrimValueOnlyKind, pos: PosRange): TPrimValue {
     TPrimValue(kind, None(), pos)
-  }
-
-  static fun boolean(pos: PosRange): TPrimValue {
-    TPrimValue::full(TBool(), pos)
   }
 
   static fun number(pos: PosRange): TPrimValue {
@@ -3682,12 +3678,7 @@ class TFields protected {
     | Some(brandField) ->
       fields.remove(brandKey);
       brandField.get.getSingleConstant() match {
-      | Some(TPrimValue(TBool(), Some(lits), _)) ->
-        lits.singleElt() match {
-        | Some(PrimLiteral(_pos, "true", _)) -> Some(true)
-        | Some(PrimLiteral(_pos, "false", _)) -> Some(false)
-        | _ -> None()
-        }
+      | Some(TPrimBool(Some(b), _)) -> Some(b)
       | _ -> None()
       } match {
       | None() ->
@@ -3712,11 +3703,7 @@ class TFields protected {
     | Some(brandField) ->
       fields.remove(functionBrandKey);
       isTrue = brandField.get.getSingleConstant() match {
-      | Some(TPrimValue(TBool(), Some(lits), _)) ->
-        lits.singleElt() match {
-        | Some(PrimLiteral(_pos, "true", _)) -> true
-        | _ -> false
-        }
+      | Some(TPrimBool(Some(b), _)) -> b
       | _ -> false
       };
       if (!isTrue) {
@@ -4659,6 +4646,7 @@ class STypes private (
   fun getSingleConstant(): ?TPrim {
     this.singleElt().flatMap(stype ->
       stype match {
+      | prim @ TPrimBool(Some _, _) -> Some(prim)
       | prim @ TPrimValue(_, Some(lits), _) if (lits.size() == 1) -> Some(prim)
       | prim @ TPrimString(Some(lits), _) if (lits.size() == 1) -> Some(prim)
       | prim @ TPrimUnit _ -> Some(prim)
@@ -4709,6 +4697,7 @@ class STypes private (
 
   fun staticValue(): ?String {
     this.singleElt() match {
+    | Some(TPrimBool(Some(b), _)) -> Some(b.toString())
     | Some(TPrimValue(_, Some(lits), _)) -> lits.singleElt().map(lit -> lit.val)
     | Some(TPrimString(Some(lits), _)) -> lits.singleElt().map(lit -> lit.val)
     | _ -> None()
@@ -5442,7 +5431,7 @@ class Clauses private (
   }
 
   // Intersect a primitive-only `Clauses` (every clause has `Some(stypes)`
-  // containing only `TPrimValue` / `TPrimString`) with an object type `obj`.
+  // containing only `TPrimBool` / `TPrimValue` / `TPrimString`) with an object type `obj`.
   // Returns `None()` if `this` is empty or contains any non-primitive stype.
   // Otherwise returns `Some((result, allUnchanged))` where `allUnchanged` is
   // true when every primitive satisfied `isBoxedSub` unchanged.
@@ -5463,6 +5452,7 @@ class Clauses private (
       | Some(stypes) ->
         for (stype in stypes) {
           stype match {
+          | TPrimBool _
           | TPrimValue _
           | TPrimString _ ->
             void
@@ -5491,6 +5481,7 @@ class Clauses private (
       branded = STypes::empty();
       for (stype in stypes) {
         prim = stype match {
+        | p @ TPrimBool _ -> p
         | p @ TPrimValue _ -> p
         | p @ TPrimString _ -> p
         | _ -> invariant_violation("checked primitive above")
@@ -5528,8 +5519,10 @@ class Clauses private (
       | Some(stypes) ->
         for (stype in stypes) {
           (stype, cand) match {
+          | (prim @ TPrimBool _, None()) -> !cand = Some(prim)
           | (prim @ TPrimValue _, None()) -> !cand = Some(prim)
           | (prim @ TPrimString _, None()) -> !cand = Some(prim)
+          | (TPrimBool _, Some(TPrimBool _)) -> void
           | (
             TPrimValue(kind, _, _),
             Some(TPrimValue(candKind, _, _)),
@@ -5642,9 +5635,7 @@ mutable class TVarScan{seen: mutable Set<XXHash> = mutable Set[]} {
     | obj @ TObject(_, unexpandedType, _) ->
       obj.getBranches().any(fields -> this.scanTFields(fields)) ||
         unexpandedType.map(inst -> this.scanInst(inst)).default(false)
-    | TPrimUnit _ -> false
-    | TPrimValue _ -> false
-    | TPrimString _ -> false
+    | TPrim _ -> false
     }
   }
 
