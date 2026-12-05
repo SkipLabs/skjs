@@ -22,6 +22,10 @@ on:
         description: 'Per-stage TSCERT_STEP_LIMIT in seconds'
         type: string
         default: '30'
+      notify_issue:
+        description: 'Post summary to the rolling TScert GitHub issue'
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -35,6 +39,7 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
+      issues: write
     defaults:
       run:
         shell: bash
@@ -125,3 +130,54 @@ jobs:
           path: artifacts/
           if-no-files-found: warn
           retention-days: 30
+
+      - name: Notify rolling GitHub issue
+        if: >-
+          success() &&
+          (github.event_name == 'schedule' || inputs.notify_issue == true)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RUN_SHA: ${{ github.sha }}
+          ISSUE_TITLE: 'TScert weekly advisory audit'
+        run: |
+          if [ ! -f artifacts/tscert-summary.md ]; then
+            echo "No summary file generated; skipping issue update."
+            exit 0
+          fi
+
+          node -e '
+            const fs = require("node:fs");
+            const summary = fs.readFileSync("artifacts/tscert-summary.md", "utf8");
+            const header = [
+              `Run: ${process.env.RUN_URL} (\`${process.env.RUN_SHA.slice(0, 12)}\`)`,
+              "",
+              "",
+            ].join("\n");
+            const maxChars = 60000;
+            const full = header + summary;
+            const body = full.length > maxChars
+              ? full.slice(0, maxChars) + "\n\n_(Truncated — download the workflow artifact for the full report.)_\n"
+              : full;
+            fs.writeFileSync("artifacts/issue-update.md", body);
+          '
+
+          issue_num=$(gh issue list \
+            --state open \
+            --search "\"${ISSUE_TITLE}\" in:title" \
+            --json number,title \
+            --jq ".[] | select(.title == \"${ISSUE_TITLE}\") | .number" \
+            | head -n 1)
+
+          if [ -z "$issue_num" ]; then
+            gh issue create \
+              --title "$ISSUE_TITLE" \
+              --label soundness \
+              --body-file artifacts/issue-update.md
+          else
+            # Edit the top body so the issue stays an up-to-date dashboard,
+            # and post a comment because GitHub only sends notifications on
+            # new issues and comments (not body edits).
+            gh issue edit "$issue_num" --body-file artifacts/issue-update.md
+            gh issue comment "$issue_num" --body-file artifacts/issue-update.md
+          fi
