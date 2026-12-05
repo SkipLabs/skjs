@@ -179,10 +179,31 @@ extension class TypeChecker {
       subst = Subst::createCheckingOwner(tcenvl);
       this.funDef(subst, None(), fd, fd.cgNode.fromSome());
       this.checkFunOverloadGroup(tcenvl, fd)
-    | Declare(VarDefs(_, varDefs))
-    | ExportDeclare(VarDefs(_, varDefs)) ->
+    | Declare(VarDefs(kind, varDefs))
+    | ExportDeclare(VarDefs(kind, varDefs)) ->
+      // An ambient variable declaration has no runtime body, but its type
+      // annotation still needs normalizing so reference-site errors (unknown
+      // types, type-argument constraint violations, invalid rest parameter
+      // types, circular `typeof`, non-const `unique symbol`, etc.) fire at the
+      // declaration site instead of escaping when the binding is unused
+      // (mirroring ambient functions and classes below).
       for (varDef in varDefs) {
-        varDef.type.each(t -> checkUniqueSymbolReadonly(tcenvl, t))
+        bindingName = varDef.pat.value match {
+        | PVar(name) -> Some(name.value)
+        | _ -> None()
+        };
+        varDef.type.each(t -> {
+          tcenvl.collectErrors(() -> {
+            checkUniqueSymbolReadonly(tcenvl, t);
+            subst = Subst::createCheckingOwner(tcenvl);
+            checker = bindingName match {
+            | Some(name) ->
+              this with {typeofValues => this.typeofValues.set(name)}
+            | None() -> this
+            };
+            _ = checker.normalize(subst, t, kind is VDKConst _, bindingName)
+          })
+        })
       }
     | Declare(fd @ TopLevelFunDef _)
     | ExportDeclare(fd @ TopLevelFunDef _) ->

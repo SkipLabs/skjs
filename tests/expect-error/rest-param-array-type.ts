@@ -235,7 +235,7 @@ declare class BadDeclareClassCtor {
   constructor(...x: number);
 }
 
-// Ambient `declare const` annotations are normalized lazily on first use.
+// Ambient `declare const` annotations are normalized at the declaration site.
 // @ts-expect-error A rest parameter must be of an array type.
 declare const badDeclareConst: (...x: number) => void;
 function useBadDeclareConst(): void {
