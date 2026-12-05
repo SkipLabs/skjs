@@ -474,6 +474,28 @@ class VariadicTyping() {
                 ],
                 SKJSCode(2048),
               )
+            } else {
+              cstrIsArray = tenv.materializeReadContext<Bool>(
+                tcenvb,
+                restPos,
+                context -> context.isRestParamArrayType(normalizedCstr),
+                (scratch, readEnv) ->
+                  VariadicTyping::isRestParamArrayTypeDetached(
+                    scratch,
+                    readEnv,
+                    normalizedCstr,
+                  )
+                ,
+              );
+              if (cstrIsArray) {
+                static::checkRestParamPlainArray(
+                  tcenvb,
+                  tenv,
+                  restPos,
+                  normalizedCstr,
+                  true,
+                )
+              }
             }
           })
         })
@@ -510,7 +532,228 @@ class VariadicTyping() {
         Array[(restPos, "A rest parameter must be of an array type.")],
         TSCode(2370),
       )
+    } else {
+      static::checkRestParamPlainArray(tcenvb, tenv, restPos, paramType, false)
     }
+  }
+
+  static private fun isPlainArrayOrTupleInst(ty: TType): Bool {
+    ty.getSingleInst() match {
+    | Some(inst) ->
+      name = inst.name.value;
+      name == "Array" ||
+        name == "ReadonlyArray" ||
+        name.startsWith(tupleName) ||
+        name.startsWith(readonlyTupleName)
+    | None() -> false
+    }
+  }
+
+  static private fun hasTopLevelTParam(ty: TType): Bool {
+    if (ty.clauses.any(c -> !c.vars.isEmpty())) return true;
+    ty.getSingleInter() match {
+    | Some(inter) -> inter.tys.any(m -> static::hasTopLevelTParam(m))
+    | None() -> false
+    }
+  }
+
+  static private fun containsTypeParamOrVar(ty: TType): Bool {
+    if (ty.clauses.any(c -> !c.vars.isEmpty())) return true;
+    for (inst in ty.insts) {
+      inst match {
+      | TVar _
+      | TArrayLit _ ->
+        return true
+      | TSInst(_, targs) ->
+        if (targs.targs.any(t -> static::containsTypeParamOrVar(t))) {
+          return true
+        }
+      | TInter(tys) ->
+        if (tys.any(t -> static::containsTypeParamOrVar(t))) {
+          return true
+        }
+      | TClosed(_, inner)
+      | TAwaited(_, inner) ->
+        if (static::containsTypeParamOrVar(inner)) return true
+      }
+    };
+    false
+  }
+
+  // Checks that a declared rest parameter type (or generic rest parameter
+  // constraint when `isConstraint` is true) can actually be satisfied by a
+  // plain JS `Array` at runtime. Rejects Array subclasses with extra members,
+  // sub-interfaces / intersections with required extra properties, branded
+  // arrays, and unions where no branch is plain-Array satisfiable.
+  static private fun checkRestParamPlainArray(
+    tcenvb: mutable TCEnvBase,
+    tenv: TEnv,
+    restPos: PosRange,
+    targetType: TType,
+    isConstraint: Bool,
+  ): void {
+    if (static::isPlainArrayOrTupleInst(targetType)) return void;
+    if (!isConstraint && static::containsTypeParamOrVar(targetType)) {
+      return void
+    };
+    if (
+      isConstraint &&
+      !static::hasTopLevelTParam(targetType) &&
+      static::containsTypeParamOrVar(targetType)
+    ) {
+      return void
+    };
+    satisfiable = tenv.materializeReadContext<Bool>(
+      tcenvb,
+      restPos,
+      context ->
+        VariadicTyping::canPlainArraySatisfyContext(
+          context,
+          restPos,
+          targetType,
+          isConstraint,
+        ),
+      (scratch, readEnv) ->
+        VariadicTyping::canPlainArraySatisfyDetached(
+          scratch,
+          readEnv,
+          restPos,
+          targetType,
+          isConstraint,
+        )
+      ,
+    );
+    if (!satisfiable) {
+      tcenvb.error(
+        Array[
+          (
+            restPos,
+            "A rest parameter type must be satisfiable by a plain Array at runtime",
+          ),
+        ],
+        TSCode(2370),
+      )
+    }
+  }
+
+  private static fun isArrayIndexName(name: String): Bool {
+    name.toIntOption() match {
+    | Some(n) -> n >= 0 && n.toString() == name
+    | None() -> false
+    }
+  }
+
+  private static fun branchSatisfiableByPlainArray(
+    branch: TFields,
+    plainFields: TFields,
+  ): Bool {
+    if (
+      branch.call is (CFunction _ | CPresent _) ||
+      branch.new is (CFunction _ | CPresent _)
+    ) {
+      return false
+    };
+    for (field in branch.fields) {
+      if (
+        !field.isOptional &&
+        !plainFields.fields.containsKey(field.name) &&
+        !static::isArrayIndexName(field.name.value)
+      ) {
+        return false
+      }
+    };
+    for (field in branch.symbolFields) {
+      if (
+        !field.isOptional &&
+        !plainFields.symbolFields.containsKey(field.name)
+      ) {
+        return false
+      }
+    };
+    true
+  }
+
+  private static fun extractSingleBranch(stypesOpt: ?STypes): ?TFields {
+    stypesOpt match {
+    | Some(stypes) ->
+      for (stype in stypes) {
+        stype match {
+        | obj @ TObject _ ->
+          for (branch in obj.getBranches()) {
+            return Some(branch)
+          }
+        | _ -> void
+        }
+      };
+      None()
+    | None() -> None()
+    }
+  }
+
+  private static fun stypesSatisfiableByPlainArray(
+    stypesOpt: ?STypes,
+    plainFieldsOpt: ?TFields,
+  ): Bool {
+    plainFields = plainFieldsOpt match {
+    | Some(pf) -> pf
+    | None() -> return true
+    };
+    stypesOpt match {
+    | None() -> true
+    | Some(stypes) ->
+      if (stypes.isEmpty()) return true;
+      for (stype in stypes) {
+        stype match {
+        | obj @ TObject _ ->
+          for (branch in obj.getBranches()) {
+            if (static::branchSatisfiableByPlainArray(branch, plainFields)) {
+              return true
+            }
+          }
+        | _ -> void
+        }
+      };
+      false
+    }
+  }
+
+  private static fun canPlainArraySatisfyContext(
+    context: mutable TypeReadContext,
+    restPos: PosRange,
+    targetType: TType,
+    _isConstraint: Bool,
+  ): Bool {
+    plainArrayTy = TType::inst(
+      Name(restPos, "Array"),
+      TArgs(Array[TType::top(restPos)]),
+    );
+    plainFieldsOpt = static::extractSingleBranch(
+      context.concreteTypes(plainArrayTy, Covariant()),
+    );
+    static::stypesSatisfiableByPlainArray(
+      context.concreteTypes(targetType, Covariant()),
+      plainFieldsOpt,
+    )
+  }
+
+  private static fun canPlainArraySatisfyDetached(
+    scratch: mutable Subst,
+    readEnv: TEnv,
+    restPos: PosRange,
+    targetType: TType,
+    _isConstraint: Bool,
+  ): Bool {
+    plainArrayTy = TType::inst(
+      Name(restPos, "Array"),
+      TArgs(Array[TType::top(restPos)]),
+    );
+    plainFieldsOpt = static::extractSingleBranch(
+      plainArrayTy.getSTypes(scratch, readEnv, Covariant()),
+    );
+    static::stypesSatisfiableByPlainArray(
+      targetType.getSTypes(scratch, readEnv, Covariant()),
+      plainFieldsOpt,
+    )
   }
 
   private static fun isRestParamArrayTypeDetached(
