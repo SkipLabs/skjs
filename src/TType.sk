@@ -827,9 +827,21 @@ class TType private {
             cur
           | obj @ TObject _ ->
             obj.mapOpt(fields -> {
-              branchTy = TType::single(
-                TObject::createSingleBranch(fields, None(), obj.pos),
-              );
+              branchObj = TObject::createSingleBranch(fields, None(), obj.pos);
+              branchTy = if (clause.brands.isEmpty()) {
+                TType::single(branchObj)
+              } else {
+                TType::ofClauses(
+                  resultPos,
+                  Clauses::singleClause(
+                    Clause::create(
+                      ArraySet::empty(),
+                      Some(STypes::single(branchObj)),
+                      clause.brands,
+                    ).fromSome(),
+                  ),
+                )
+              };
               if (isSub(branchTy, expandedExcluded)) None() else Some(fields)
             })
           }
@@ -1762,6 +1774,88 @@ class TObject private (
     if (entries.isEmpty()) None() else {
       Some(ArraySet::createFromMVector(entries))
     }
+  }
+
+  // Extract phantom brand entries when `this` is an uninhabited unique-symbol
+  // object-brand marker (issue #1259): a single-branch structural object with
+  // no named fields, at least one required `readonly` unique-symbol field, and
+  // every symbol field having an uninhabited payload (`never`, or a readonly
+  // structural object containing at least one required `never` field —
+  // covering `{ readonly [sym]: never }`, type-fest's
+  // `{ readonly [tag]: { readonly [P in K]: never } }`, and
+  // `{ readonly [tag]: { readonly tag: K; readonly __phantom: never } }`).
+  //
+  // Requiring both `unique symbol` keys and uninhabited payloads prevents
+  // spurious brands on ordinary object intersections while preserving full
+  // soundness (no runtime object can inhabit a required `never` property).
+  fun asObjectBrandEntries(expand: TType -> Clauses): ?ArraySet<TBrandEntry> {
+    branches = this.getBranches();
+    if (branches.size() != 1) return None();
+    fields = branches[0];
+    if (fields.classIds.isSome() || fields.isArray.isSome()) return None();
+    if (fields.hasNonSyntheticIndex()) return None();
+    if (fields.call is CPresent _ || fields.call is CFunction()) return None();
+    if (fields.new is CPresent _ || fields.new is CFunction()) return None();
+    if (!fields.fields.isEmpty() || fields.symbolFields.isEmpty()) {
+      return None()
+    };
+    entries = mutable Vector<TBrandEntry>[];
+    for (field in fields.symbolFields) {
+      if (field.isOptional || !field.set.isBottom()) return None();
+      if (!TObject::isUninhabitedBrandPayload(field.get, expand)) {
+        return None()
+      };
+      entries.push(TBrandEntry(true, field.name, false, field.get, field.pos))
+    };
+    Some(ArraySet::createFromMVector(entries))
+  }
+
+  private static fun isUninhabitedBrandPayload(
+    ty: TType,
+    expand: TType -> Clauses,
+  ): Bool {
+    if (ty.isBottom()) return true;
+    clauses = expand(ty);
+    if (clauses.isEmpty()) return true;
+    for (clause in clauses) {
+      clause.stypes match {
+      | None() -> return false
+      | Some(stypes) ->
+        for (stype in stypes) {
+          stype match {
+          | obj @ TObject _ ->
+            for (fields in obj.getBranches()) {
+              if (fields.classIds.isSome() || fields.isArray.isSome()) {
+                return false
+              };
+              if (fields.hasNonSyntheticIndex()) return false;
+              if (fields.call is CPresent _ || fields.call is CFunction()) {
+                return false
+              };
+              if (fields.new is CPresent _ || fields.new is CFunction()) {
+                return false
+              };
+              hasRequiredNever = false;
+              for (f in fields.fields) {
+                if (!f.set.isBottom()) return false;
+                if (!f.isOptional && f.get.isBottom()) {
+                  !hasRequiredNever = true
+                }
+              };
+              for (f in fields.symbolFields) {
+                if (!f.set.isBottom()) return false;
+                if (!f.isOptional && f.get.isBottom()) {
+                  !hasRequiredNever = true
+                }
+              };
+              if (!hasRequiredNever) return false
+            }
+          | _ -> return false
+          }
+        }
+      }
+    };
+    true
   }
 
   /* Transformers */
@@ -6052,6 +6146,71 @@ class Clauses private (
         Clause::create(clause.vars.union(vars), clause.stypes, clause.brands)
       )
     }
+  }
+
+  // Like `getObject()`, but requires the single clause to carry neither type
+  // parameters nor phantom brands (used to recognize standalone brand markers).
+  fun getUnbrandedObject(): ?TObject {
+    this.clauses.singleElt().flatMap(clause -> {
+      if (!clause.vars.isEmpty() || !clause.brands.isEmpty()) return None();
+      clause.stypes.flatMap(stypes -> {
+        stypes.singleElt() match {
+        | Some(obj @ TObject _) -> Some(obj)
+        | _ -> None()
+        }
+      })
+    })
+  }
+
+  // Intersect an object-only `Clauses` (objects, interfaces, classes, arrays,
+  // tuples, or `T extends object`) with an uninhabited unique-symbol brand
+  // marker `brandObj` (issue #1259). Returns `None()` when `brandObj` is not
+  // a valid object-brand marker, when `this` itself is a standalone object-
+  // brand marker (so `BrandA & BrandB` merges into one combined marker), when
+  // `this` is empty or contains non-object stypes, or when any branch of
+  // `this` already declares one of the brand symbols or a non-synthetic
+  // symbol index signature.
+  fun intersectObjectWithBrand(
+    brandObj: TObject,
+    expand: TType -> Clauses,
+  ): ?Clauses {
+    if (this.clauses.isEmpty()) return None();
+    brands = brandObj.asObjectBrandEntries(expand) match {
+    | Some(b) -> b
+    | None() -> return None()
+    };
+    this.getUnbrandedObject() match {
+    | Some(selfObj) ->
+      if (selfObj.asObjectBrandEntries(expand).isSome()) {
+        return None()
+      }
+    | None() -> void
+    };
+    for (clause in this.clauses) {
+      clause.stypes match {
+      | None() -> return None()
+      | Some(stypes) ->
+        for (stype in stypes) {
+          stype match {
+          | obj @ TObject _ ->
+            for (fields in obj.getBranches()) {
+              if (
+                fields.symbolIndex.map(f -> !f.isSynthetic()).default(false)
+              ) {
+                return None()
+              };
+              for (brand in brands) {
+                if (fields.symbolFields.maybeGet(brand.name).isSome()) {
+                  return None()
+                }
+              }
+            }
+          | _ -> return None()
+          }
+        }
+      }
+    };
+    Some(this.withBrands(brands))
   }
 
   fun any(f: Clause -> Bool): Bool {
