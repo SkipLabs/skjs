@@ -270,19 +270,16 @@ class TCEnvState{
   forInExclTarget: ?(PosRange, TType) = None(),
 }
 
-// Full trial snapshot of `TCEnv` (pure-value `state` plus the remaining
-// mutable containers and subst/publication checkpoints). Errors and warnings
-// are left untouched by `restore` so callers can inspect trial diagnostics
-// before popping them.
-mutable class SavedTCEnv{
+// Immutable snapshot of `TCEnv`'s value state, subst/publication checkpoints,
+// and frozen escape/write-log tables. Errors and warnings are left untouched
+// by `restore` so callers can inspect trial diagnostics before popping them.
+class SavedTCEnv{
   subst: SavedSubst,
   publication: TypePublicationState,
   state: TCEnvState,
-  scope: mutable Scope,
-  jumpCatchers: mutable Vector<mutable JumpCatcher>,
-  hiddenEscapeChecks: mutable Vector<HiddenEscapeCheck>,
-  tryWriteLogs: mutable Vector<mutable Map<String, TType>>,
-  loopWriteBounds: mutable Vector<mutable Map<String, TType>>,
+  hiddenEscapeChecks: Vector<HiddenEscapeCheck>,
+  tryWriteLogs: Array<Map<String, TType>>,
+  loopWriteBounds: Array<Map<String, TType>>,
 }
 
 mutable class TCEnv private {
@@ -335,32 +332,50 @@ mutable class TCEnv private {
     mutable static{context, subst, state, scope, results}
   }
 
-  mutable fun save(): mutable SavedTCEnv {
-    mutable SavedTCEnv{
+  readonly fun save(): SavedTCEnv {
+    SavedTCEnv{
       subst => this.subst.save(),
       publication => this.results.savePublication(),
       state => this.state,
-      scope => this.scope,
-      jumpCatchers => this.jumpCatchers,
-      hiddenEscapeChecks => this.hiddenEscapeChecks.clone(),
-      tryWriteLogs => Vector::mcreateFromIterator(
-        this.tryWriteLogs.values().map(m -> m.clone()),
-      ),
-      loopWriteBounds => Vector::mcreateFromIterator(
-        this.loopWriteBounds.values().map(m -> m.clone()),
-      ),
+      hiddenEscapeChecks => this.hiddenEscapeChecks.chill(),
+      tryWriteLogs => this.tryWriteLogs.map(m -> m.chill()).toArray(),
+      loopWriteBounds => this.loopWriteBounds.map(m -> m.chill()).toArray(),
     }
   }
 
-  mutable fun restore(saved: mutable SavedTCEnv): void {
+  mutable fun restore(saved: SavedTCEnv): void {
     this.subst.restore(saved.subst);
     this.results.restorePublication(saved.publication);
     this.!state = saved.state;
-    this.!scope = saved.scope;
-    this.!jumpCatchers = saved.jumpCatchers;
-    this.!hiddenEscapeChecks = saved.hiddenEscapeChecks;
-    this.!tryWriteLogs = saved.tryWriteLogs;
-    this.!loopWriteBounds = saved.loopWriteBounds
+    this.!hiddenEscapeChecks = saved.hiddenEscapeChecks.clone();
+    this.!tryWriteLogs = Vector::mcreateFromIterator(
+      saved.tryWriteLogs.values().map(m -> m.clone()),
+    );
+    this.!loopWriteBounds = Vector::mcreateFromIterator(
+      saved.loopWriteBounds.values().map(m -> m.clone()),
+    )
+  }
+
+  // Run `f` with a `rollback` callback that restores `TCEnv` to its entry
+  // snapshot (including the live `scope` and `jumpCatchers` pointers, kept
+  // stack-local so `SavedTCEnv` stays strictly immutable). Any uncaught
+  // exception rolls back before rethrowing.
+  mutable fun withRollback<T>(f: (() -> void) -> T): T {
+    saved = this.save();
+    savedScope = this.scope;
+    savedJumpCatchers = this.jumpCatchers;
+    rollback = () -> {
+      this.restore(saved);
+      this.!scope = savedScope;
+      this.!jumpCatchers = savedJumpCatchers
+    };
+    try {
+      f(rollback)
+    } catch {
+    | exn ->
+      rollback();
+      throw exn
+    }
   }
 
   mutable fun setCallingContext(callingContext: CGNode): void {

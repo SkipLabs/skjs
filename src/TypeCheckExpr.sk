@@ -8765,39 +8765,39 @@ extension class TypeChecker {
     pos: PosRange,
     f: () -> TType,
   ): (Bool, TType, Array<(PosRange, String)>) {
-    saved = tcenv.save();
     entryErrors = tcenv.results.errors.size();
     entryWarnings = tcenv.results.warnings.size();
-    exnMsgs: ?Array<(PosRange, String)> = None();
-    result: ?TType = None();
-    try {
-      !result = Some(f())
-    } catch {
-    | ErrorExn(err) -> !exnMsgs = Some(this.trialErrorMessages(tcenv, err))
-    | exn ->
-      tcenv.restore(saved);
-      throw exn
-    };
-    accepted = result.isSome() && tcenv.results.errors.size() == entryErrors;
-    if (accepted) {
-      return (true, result.fromSome(), Array[])
-    };
-    // Rejected: capture the trial's diagnostics, then roll everything back.
-    trialMsgs = mutable Vector<(PosRange, String)>[];
-    for (i in Range(entryErrors, tcenv.results.errors.size())) {
-      for (m in this.trialErrorMessages(tcenv, tcenv.results.errors[i])) {
-        trialMsgs.push(m)
+    tcenv.withRollback(rollback -> {
+      exnMsgs: ?Array<(PosRange, String)> = None();
+      result: ?TType = None();
+      try {
+        !result = Some(f())
+      } catch {
+      | ErrorExn(err) -> !exnMsgs = Some(this.trialErrorMessages(tcenv, err))
+      | exn -> throw exn
+      };
+      accepted = result.isSome() && tcenv.results.errors.size() == entryErrors;
+      if (accepted) {
+        (true, result.fromSome(), Array[])
+      } else {
+        // Rejected: capture the trial's diagnostics, then roll everything back.
+        trialMsgs = mutable Vector<(PosRange, String)>[];
+        for (i in Range(entryErrors, tcenv.results.errors.size())) {
+          for (m in this.trialErrorMessages(tcenv, tcenv.results.errors[i])) {
+            trialMsgs.push(m)
+          }
+        };
+        msgs = exnMsgs.default(trialMsgs.toArray());
+        rollback();
+        while (tcenv.results.errors.size() > entryErrors) {
+          _ = tcenv.results.errors.pop()
+        };
+        while (tcenv.results.warnings.size() > entryWarnings) {
+          _ = tcenv.results.warnings.pop()
+        };
+        (false, result.default(TType::top(pos)), msgs)
       }
-    };
-    msgs = exnMsgs.default(trialMsgs.toArray());
-    tcenv.restore(saved);
-    while (tcenv.results.errors.size() > entryErrors) {
-      _ = tcenv.results.errors.pop()
-    };
-    while (tcenv.results.warnings.size() > entryWarnings) {
-      _ = tcenv.results.warnings.pop()
-    };
-    (false, result.default(TType::top(pos)), msgs)
+    })
   }
 
   // The messages of a trial failure, including a subtyping error's rendered
