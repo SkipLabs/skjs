@@ -4200,10 +4200,10 @@ base class TEnv{
       tcenvl = mutable TCEnvLight{context => tcenvb.context, results};
       subst = Subst::createCheckingOwner(tcenvl);
       scratch = TCEnv::mcreate(subst, CGNode::toplevel(declName.pos.fileName));
-      cell = SubstReadCell<TType>::mcreate();
+      inferred: ?TType = None();
       _ = catchError(() -> {
         ty = tc.expr(scratch, init, isConst);
-        !cell.value = Some(
+        !inferred = Some(
           (mutable MaterializeScratchType()).type((subst, tc), ty),
         )
       });
@@ -4215,7 +4215,7 @@ base class TEnv{
         };
         TType::bottom(varName.pos)
       } else {
-        cell.value match {
+        inferred match {
         | Some(ty) if (!typeContainsTVar(ty)) -> ty
         | Some _ ->
           // A genuinely unbound scratch TVar remains (e.g. `let a = []` or

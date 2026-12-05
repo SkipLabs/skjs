@@ -473,20 +473,19 @@ mutable class Subst private {
     saved = this.save();
     wasProposing = this.subtypeProposal;
     this.!subtypeProposal = true;
-    result = try {
-      TType::subtypeProposal(this, tenv, source, target)
+    try {
+      TType::subtypeProposal(this, tenv, source, target) match {
+      | STOk() -> SubtypeProposed()
+      | err @ STErrorOnTType _ ->
+        this.restore(saved);
+        SubtypeProposalRejected(err)
+      }
     } catch {
     | exn ->
-      this.!subtypeProposal = wasProposing;
       this.restore(saved);
       throw exn
-    };
-    this.!subtypeProposal = wasProposing;
-    result match {
-    | STOk() -> SubtypeProposed()
-    | err @ STErrorOnTType _ ->
-      this.restore(saved);
-      SubtypeProposalRejected(err)
+    } finally {
+      this.!subtypeProposal = wasProposing
     }
   }
 
@@ -629,17 +628,14 @@ mutable class Subst private {
     this.queryReads.frames.push(
       mutable TypeQueryFrame{depth, dependencyDepth => depth + 1},
     );
-    cell = SubstReadCell::mcreate();
+    success = false;
     try {
-      cell.!value = Some(compute())
-    } catch {
-    | exn ->
-      this.queryReads.finish(false);
-      throw exn
-    };
-    (result, success) = cell.value.fromSome();
-    this.queryReads.finish(success);
-    result
+      (result, ok) = compute();
+      !success = ok;
+      result
+    } finally {
+      this.queryReads.finish(success)
+    }
   }
 
   // Successful queries may discharge only premises introduced in their own
@@ -836,15 +832,14 @@ mutable class Subst private {
       entryFreeze = this.freezeCandidates;
       frame = SubstReadObservation::mcreate(this.snapshot());
       scratch = Subst::observationScratch(this, frame);
-      cell = SubstReadCell::mcreate();
+      result: ?T = None();
       try {
-        cell.!value = read(scratch)
+        !result = read(scratch)
       } catch {
       // block() already latched the frame before throwing.
       | SubstObservationBlocked() -> void
       | exn -> throw exn
       };
-      result = cell.value;
       if (
         frame.isBlocked() ||
         this.semanticEpoch != entryEpoch ||
