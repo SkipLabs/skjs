@@ -248,6 +248,7 @@ class VariadicTyping() {
     totalSize: Int,
     args: readonly Vector<TType>,
     moreArgs: ?TType,
+    singleRestSpread: ?(Int, TType) = None(),
   ): void {
     spreadParam match {
     | None() ->
@@ -308,7 +309,17 @@ class VariadicTyping() {
               ],
               TSCode(2345),
             );
-          }
+          };
+          static::proposeRigidRestCheck(
+            tcenv,
+            plan,
+            tenv,
+            pos,
+            spreadType,
+            totalSize,
+            singleRestSpread,
+            TType::tuple(pos, tupleElts, false),
+          )
         }
       | Some(RCSArray(eltType)) ->
         // Projection is already committed. Proposals may infer symbolic
@@ -332,7 +343,17 @@ class VariadicTyping() {
             Array[(pos, "Argument is not assignable to the parameter's type")],
             TSCode(2345),
           );
-        })
+        });
+        static::proposeRigidRestCheck(
+          tcenv,
+          plan,
+          tenv,
+          pos,
+          spreadType,
+          totalSize,
+          singleRestSpread,
+          TType::inst(Name(pos, "Array"), TArgs(Array[eltType])),
+        )
       | None() ->
         tcenv.error(
           Array[
@@ -344,6 +365,69 @@ class VariadicTyping() {
           ],
           SKJSCode(2045),
         )
+      }
+    }
+  }
+
+  // When a call's rest parameter is a rigid (abstract) generic type parameter
+  // `T`, checking elements against `T`'s constraint is insufficient because
+  // `T` may be instantiated with a narrower tuple/literal subtype at runtime
+  // (e.g. `readonly ["only"]`). Allow forwarding a single spread `...expr`
+  // whose type is assignable to `T` (with no extra rest arguments); otherwise
+  // require the plain array/tuple candidate to be assignable to `T`.
+  static private fun proposeRigidRestCheck(
+    tcenv: mutable TCEnv,
+    plan: mutable CallSubtypePlan,
+    tenv: TEnv,
+    pos: PosRange,
+    spreadType: TType,
+    totalSize: Int,
+    singleRestSpread: ?(Int, TType),
+    plainCandidate: TType,
+  ): void {
+    if (
+      plan.hasFailed() ||
+      !static::isRigidRestTarget(tcenv.subst, tenv, spreadType)
+    ) {
+      return void
+    };
+    actualRestTy = singleRestSpread match {
+    | Some((spreadStartIdx, spreadArgTy)) if (spreadStartIdx == totalSize) ->
+      spreadArgTy
+    | _ -> plainCandidate
+    };
+    plan.propose(
+      tcenv,
+      tenv,
+      actualRestTy,
+      spreadType,
+      Array[
+        (
+          pos,
+          "Rest arguments cannot satisfy generic rest parameter type; pass a single spread of a compatible type",
+        ),
+      ],
+      TSCode(2345),
+    )
+  }
+
+  static private fun isRigidRestTarget(
+    subst: mutable Subst,
+    tenv: TEnv,
+    ty: TType,
+  ): Bool {
+    ty.getSingleVar() match {
+    | Some(tv) ->
+      subst.peek(tenv, tv) match {
+      | Some(bound) -> static::isRigidRestTarget(subst, tenv, bound)
+      | None() -> false
+      }
+    | None() ->
+      if (ty.clauses.any(c -> !c.vars.isEmpty())) return true;
+      ty.getSingleInter() match {
+      | Some(inter) ->
+        inter.tys.any(m -> static::isRigidRestTarget(subst, tenv, m))
+      | None() -> false
       }
     }
   }

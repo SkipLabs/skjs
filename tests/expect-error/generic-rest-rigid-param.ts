@@ -16,9 +16,9 @@ function makeTupleRest<T extends readonly [string, number]>(...args: T): T {
   return args;
 }
 
-// PINNED SOUNDNESS HOLE: passing literal args to a rigid generic rest param
-// forges any subtype of `readonly string[]` (e.g. `readonly ["only"]`).
+// Passing literal args to a rigid generic rest param must be rejected.
 function evilRigid<T extends readonly string[]>(): T {
+  // @skjs-expect-error Rest arguments cannot satisfy generic rest parameter type; pass a single spread of a compatible type
   return makeRest<T>("a", "b");
 }
 
@@ -27,30 +27,31 @@ function exploitEvilRigidLiteral(): "only" {
   return r[0];
 }
 
-// PINNED SOUNDNESS HOLE: passing zero args to a rigid generic rest param
-// forges non-empty tuple types like `readonly [string]`.
+// Passing zero args to a rigid generic rest param must be rejected.
 function evilEmpty<T extends readonly string[]>(): T {
+  // @skjs-expect-error Rest arguments cannot satisfy generic rest parameter type; pass a single spread of a compatible type
   return makeRest<T>();
 }
 
-// PINNED SOUNDNESS HOLE: spreading a plain `readonly string[]` into a rigid
-// `T` rest param forges narrower tuple/literal types.
+// Spreading a plain `readonly string[]` into a rigid `T` rest param must be
+// rejected.
 function evilSpreadPlain<T extends readonly string[]>(
   arr: readonly string[],
 ): T {
+  // @skjs-expect-error Rest arguments cannot satisfy generic rest parameter type; pass a single spread of a compatible type
   return makeRest<T>(...arr);
 }
 
-// PINNED SOUNDNESS HOLE: prepending an extra rest arg before `...t` breaks
-// tuple length and element positions of `T`.
+// Prepending an extra rest arg before `...t` must be rejected.
 function evilExtraPlusSpread<T extends readonly string[]>(t: T): T {
+  // @skjs-expect-error Rest arguments cannot satisfy generic rest parameter type; pass a single spread of a compatible type
   return makeRest<T>("a", ...t);
 }
 
-// PINNED SOUNDNESS HOLE: passing widened tuple args `("a", 1)` to a rigid
-// tuple rest param `T extends readonly [string, number]` forges literal
-// tuples like `readonly ["only", 42]`.
+// Passing widened tuple args `("a", 1)` to a rigid tuple rest param must be
+// rejected.
 function evilRigidTuple<T extends readonly [string, number]>(): T {
+  // @skjs-expect-error Rest arguments cannot satisfy generic rest parameter type; pass a single spread of a compatible type
   return makeTupleRest<T>("a", 1);
 }
 

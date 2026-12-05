@@ -8489,16 +8489,20 @@ extension class TypeChecker {
     argNotes = mutable Vector<Array<(PosRange, String)>>[];
     argFreshKinds = mutable Vector<?FreshParamKind>[];
     moreArgs: ?TType = None();
+    singleRestSpread: ?(Int, TType) = None();
     isOverloaded = tfuns.allFuns().size() > 1;
     deferredClosures = mutable Vector<DeferredClosureArg>[];
 
-    for (argExpr in argExprs) {
+    for (argIdx => argExpr in argExprs) {
       argExpr.value match {
       | Spread(spreadExpr) ->
         currentSpreadTy = this.expr(tcenv, spreadExpr, mostPrecise);
         spreadTy = this.stableAliasExprType(tcenv, spreadExpr, currentSpreadTy);
         // Consume the iterator before evaluating the following argument.
         tcenv.invalidateCallEffects(this, Some(argExpr.pos));
+        if (moreArgs is None() && argIdx == argExprs.size() - 1) {
+          !singleRestSpread = Some((args.size(), spreadTy))
+        };
         stypes = spreadTy.getSTypes(tcenv.subst, this, Covariant());
         if (moreArgs is None()) {
           stypes.flatMap(s -> s.getSingleTuple(tcenv.subst, this)) match {
@@ -8652,6 +8656,7 @@ extension class TypeChecker {
       argNotes,
       deferredClosures.toArray(),
       argFreshKinds,
+      singleRestSpread,
     )
   }
 
@@ -8717,6 +8722,7 @@ extension class TypeChecker {
     argNotes: readonly Vector<Array<(PosRange, String)>> = Vector[],
     deferredClosures: Array<DeferredClosureArg> = Array[],
     argFreshKinds: readonly Vector<?FreshParamKind> = Vector[],
+    singleRestSpread: ?(Int, TType) = None(),
   ): TType {
     sigs = tfuns.allFuns();
     if (sigs.size() == 1) {
@@ -8732,6 +8738,7 @@ extension class TypeChecker {
         argumentCheck,
         argNotes,
         argFreshKinds,
+        singleRestSpread,
       )
     };
     failureMsgs = mutable Vector<(PosRange, String)>[];
@@ -8768,6 +8775,7 @@ extension class TypeChecker {
         argumentCheck,
         deferredClosures,
         argFreshKinds,
+        singleRestSpread,
       );
       result match {
       | Some(rty) ->
@@ -8826,6 +8834,7 @@ extension class TypeChecker {
     argumentCheck: TypeArgumentCheck,
     deferredClosures: Array<DeferredClosureArg> = Array[],
     argFreshKinds: readonly Vector<?FreshParamKind> = Vector[],
+    singleRestSpread: ?(Int, TType) = None(),
   ): (?TType, Array<(PosRange, String)>) {
     (accepted, result, msgs) = this.runCallTrial(tcenv, pos, () -> {
       trialArgs = this.resolveDeferredClosures(
@@ -8848,6 +8857,7 @@ extension class TypeChecker {
         tcenv.results.errors.size(),
         Vector[],
         argFreshKinds,
+        singleRestSpread,
       )
     });
     if (accepted) (Some(result), Array[]) else (None(), msgs)
@@ -8935,6 +8945,7 @@ extension class TypeChecker {
     argumentCheck: TypeArgumentCheck,
     argNotes: readonly Vector<Array<(PosRange, String)>> = Vector[],
     argFreshKinds: readonly Vector<?FreshParamKind> = Vector[],
+    singleRestSpread: ?(Int, TType) = None(),
   ): TType {
     saved = tcenv.subst.save();
     publication = tcenv.results.savePublication();
@@ -8954,6 +8965,7 @@ extension class TypeChecker {
         entryErrors,
         argNotes,
         argFreshKinds,
+        singleRestSpread,
       )
     } catch {
     | exn ->
@@ -9039,6 +9051,7 @@ extension class TypeChecker {
     entryErrors: Int,
     argNotes: readonly Vector<Array<(PosRange, String)>> = Vector[],
     argFreshKinds: readonly Vector<?FreshParamKind> = Vector[],
+    singleRestSpread: ?(Int, TType) = None(),
   ): TType {
     for ((idx, expectedKind) in tfun.freshParams) {
       ok =
@@ -9266,6 +9279,7 @@ extension class TypeChecker {
           totalSize,
           args,
           moreArgs,
+          singleRestSpread,
         );
       };
       if (tcenv.subst.inferenceVersion() == version) {
