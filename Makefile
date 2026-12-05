@@ -75,6 +75,7 @@ check-sh:
 	bin/merge-bot.sh --selftest
 	bin/ci_classify_changes.sh --selftest
 	devtools/tscert.sh --selftest
+	node devtools/run-tscert.mjs --selftest
 
 # Docker targets: run skargo commands inside the Skip Docker image.
 # Override DOCKER_IMAGE or SKIP_DIR if needed:
@@ -125,6 +126,11 @@ check-file-in-docker:
 tscert-file:
 	: $${FILE:?Usage: make tscert-file FILE=path/to/file.ts [TSCERT_ARGS="..."]}
 	devtools/tscert.sh "$(FILE)" $(TSCERT_ARGS)
+
+# Run the advisory TScert differential audit over examples/src (or TARGETS=...).
+.PHONY: tscert-examples
+tscert-examples:
+	node devtools/run-tscert.mjs $(if $(TARGETS),$(TARGETS),examples/src)
 
 .PHONY: clean
 clean:
