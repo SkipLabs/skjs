@@ -464,6 +464,14 @@ class VariadicTyping() {
         Some(
           readEnv.awaitedType(scratch, useSitePos.default(awaitedPos), inner),
         )
+      | TWritablePatch(patchPos, inner) ->
+        Some(
+          readEnv.writablePatchType(
+            scratch,
+            useSitePos.default(patchPos),
+            inner,
+          ),
+        )
       | TVar _ -> None()
       | arrLit @ TArrayLit _ ->
         Some(ArrayLitTyping::expand(scratch, readEnv, arrLit))

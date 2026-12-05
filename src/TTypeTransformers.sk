@@ -166,6 +166,8 @@ mutable base class ApplyType(
       | None() -> mapped
       };
       Success(TAwaited(pos, unwrapped))
+    | TWritablePatch(pos, inner) ->
+      Success(TWritablePatch(pos, this.type(env, inner)))
     | tvar @ TVar _ -> Success(tvar.mapConstraints(ty -> this.type(env, ty)))
     | TArrayLit(selector, tupleElts, freshElts) ->
       Success(
@@ -306,6 +308,8 @@ mutable class StripSyntheticIndexes(
       | None() -> mapped
       };
       Success(TAwaited(pos, unwrapped))
+    | TWritablePatch(pos, inner) ->
+      Success(TWritablePatch(pos, this.type(env, inner)))
     | tvar @ TVar _ -> Success(tvar.mapConstraints(ty -> this.type(env, ty)))
     | TArrayLit(selector, tupleElts, freshElts) ->
       Success(
@@ -401,6 +405,8 @@ mutable class MaterializeScratchType(
     | tInter @ TInter _ -> tInter.map(x -> this.type(env, x))
     | TClosed(pos, inner) -> Success(TClosed(pos, this.type(env, inner)))
     | TAwaited(pos, inner) -> Success(TAwaited(pos, this.type(env, inner)))
+    | TWritablePatch(pos, inner) ->
+      Success(TWritablePatch(pos, this.type(env, inner)))
     }
   }
 }
