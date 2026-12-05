@@ -513,4 +513,60 @@ fun testNodeModulesWalk(): void {
   );
 }
 
+@test
+fun testResolveRelativeAndPathAliasEdgeCases(): void {
+  fs = mkStubMem(
+    Array[
+      ("/project/src/index.ts", "export const root: number = 1;"),
+      ("/project/src/sub/index.ts", "export const sub: number = 2;"),
+      ("/project/src/sub/app.ts", ""),
+    ],
+  );
+  projectRoot = SKJS.DAbsolute::create("/project");
+  rootMap = SKJS.RootMap(projectRoot, Array[]);
+  subDir = SKJS.DPath(SKJS.RootId::project, SKJS.DRelative::create("src/sub"));
+
+  // Pre-change behavior: `.` and `./` return None() even when index.ts exists.
+  SKTest.expectEq(
+    SKJS.resolveName(fs, subDir, rootMap, "."),
+    None(),
+    "pre-change: resolveName('.') returns None",
+  );
+  SKTest.expectEq(
+    SKJS.resolveName(fs, subDir, rootMap, "./"),
+    None(),
+    "pre-change: resolveName('./') returns None",
+  );
+
+  // Pre-change behavior: splitBarePackageSpecifier accepts traversal / empty-scope names.
+  SKTest.expectEq(
+    SKJS.splitBarePackageSpecifier("."),
+    Some((".", ".")),
+    "pre-change: splitBarePackageSpecifier('.') returns Some",
+  );
+  SKTest.expectEq(
+    SKJS.splitBarePackageSpecifier(".."),
+    Some(("..", ".")),
+    "pre-change: splitBarePackageSpecifier('..') returns Some",
+  );
+  SKTest.expectEq(
+    SKJS.splitBarePackageSpecifier("@scope/.."),
+    Some(("@scope/..", ".")),
+    "pre-change: splitBarePackageSpecifier('@scope/..') returns Some",
+  );
+  SKTest.expectEq(
+    SKJS.splitBarePackageSpecifier("@/pkg"),
+    Some(("@/pkg", ".")),
+    "pre-change: splitBarePackageSpecifier('@/pkg') returns Some",
+  );
+
+  // Pre-change behavior: resolvePathAlias matches directory 'src/sub' before 'src/sub/index.ts'.
+  opts = SKJS.TsCompilerOptions{paths => Map["@/*" => Array["src/*"]]};
+  SKTest.expectEq(
+    SKJS.resolvePathAlias(fs, projectRoot, opts, "@/sub"),
+    Some(SKJS.FPath::create(SKJS.RootId::project, "src/sub")),
+    "pre-change: resolvePathAlias returns directory path",
+  );
+}
+
 module end;
