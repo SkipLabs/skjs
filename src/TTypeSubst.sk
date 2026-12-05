@@ -494,6 +494,47 @@ mutable class Subst private {
     this.readObservation.isSome()
   }
 
+  // Run `f` and unconditionally roll `Subst` back to its entry snapshot on exit
+  // (including exceptions).
+  mutable fun withRollback<T>(f: () -> T): T {
+    saved = this.save();
+    try {
+      f()
+    } finally {
+      this.restore(saved)
+    }
+  }
+
+  // Run `f` and roll `Subst` back on an `STError` result or an exception,
+  // committing changes only on `STOk()`.
+  mutable fun withRollbackOnError<T>(f: () -> STResult<T>): STResult<T> {
+    saved = this.save();
+    result = try {
+      f()
+    } catch {
+    | exn ->
+      this.restore(saved);
+      throw exn
+    };
+    if (result is STError _) this.restore(saved);
+    result
+  }
+
+  // Run `f` and roll `Subst` back if it returns `false` or throws, committing
+  // changes only when `f` returns `true`.
+  mutable fun withRollbackOnFalse(f: () -> Bool): Bool {
+    saved = this.save();
+    ok = try {
+      f()
+    } catch {
+    | exn ->
+      this.restore(saved);
+      throw exn
+    };
+    if (!ok) this.restore(saved);
+    ok
+  }
+
   // Extracting the live mutable owner from an environment is `Subst`'s own
   // business: `computationOwner` is what a consumer asks for, and it refuses
   // a declaration environment, which has no owner to hand out.
