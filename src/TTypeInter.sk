@@ -185,8 +185,11 @@ extension class TType {
     // Returning the primitive requires a live subtype justification against
     // the object's constraint, which may itself contain inference candidates.
     // Keep its commitments; a discarded clone's success is not sufficient.
-    clauses2.getObject() match {
-    | Some(stype) ->
+    // If the object clause carries rigid type parameters (e.g. `T extends {}`),
+    // preserve them on the resulting clauses so `string & T` never drops `T`
+    // into an over-approximation reused in contravariant positions (#72).
+    clauses2.getObjectClause() match {
+    | Some((vars, stype)) ->
       clauses1.intersectPrimWithObject(
         stype,
         primKind ->
@@ -198,14 +201,14 @@ extension class TType {
           ) is STOk(),
         true,
       ) match {
-      | Some((_, true)) -> return ty1
-      | Some((res, false)) -> return TType::fromClauses(ty1.pos, res)
+      | Some((_, true)) if (vars.isEmpty()) -> return ty1
+      | Some((res, _)) -> return TType::fromClauses(ty1.pos, res.withVars(vars))
       | None() -> void
       }
     | None() -> void
     };
-    clauses1.getObject() match {
-    | Some(stype) ->
+    clauses1.getObjectClause() match {
+    | Some((vars, stype)) ->
       clauses2.intersectPrimWithObject(
         stype,
         primKind ->
@@ -217,8 +220,8 @@ extension class TType {
           ) is STOk(),
         true,
       ) match {
-      | Some((_, true)) -> return ty2
-      | Some((res, false)) -> return TType::fromClauses(ty2.pos, res)
+      | Some((_, true)) if (vars.isEmpty()) -> return ty2
+      | Some((res, _)) -> return TType::fromClauses(ty2.pos, res.withVars(vars))
       | None() -> void
       }
     | None() -> void

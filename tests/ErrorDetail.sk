@@ -607,4 +607,136 @@ fun testCustomHasInstanceErrorNotes(): void {
   );
 }
 
+@test
+fun testMissingTParamInterErrorDetail(): void {
+  // Aliased primitive-object type-parameter intersection (`Inter<string, T>`
+  // where `T extends { readonly length: number }`).
+  aliasSource =
+    "type Inter<A, B> = A & B;\n" +
+    "function primLeftAlias<T extends { readonly length: number }>(\n" +
+    "  s: string,\n" +
+    "): Inter<string, T> {\n" +
+    "  return s;\n" +
+    "}\n";
+  aliasHint = "'T' could be instantiated with a subtype of constraint '{ readonly length: number; }' which could be unrelated to 'string'";
+  SKTest.expectEq(
+    renderSingleSubtypingErrorAt(aliasSource, SKJS.STErrorDetail::default),
+    Array[
+      "Type 'string'",
+      "is not assignable to type 'Inter<string, T extends { readonly length: ...; }>'",
+      aliasHint,
+    ],
+    "alias default detail",
+  );
+  SKTest.expectEq(
+    renderSingleSubtypingErrorAt(aliasSource, SKJS.STErrorDetail::normal),
+    Array[
+      "Type 'string'",
+      "is not assignable to type 'Inter<string, T extends { readonly length: ...; }>'",
+      aliasHint,
+    ],
+    "alias normal detail",
+  );
+  SKTest.expectEq(
+    renderSingleSubtypingErrorAt(aliasSource, SKJS.STErrorDetail::full),
+    Array[
+      "Type 'string'",
+      "is not assignable to type 'Inter<string, T extends { readonly length: ...; }>'",
+      "Type 'string'",
+      "is not assignable to type 'T extends string'",
+      aliasHint,
+    ],
+    "alias full detail",
+  );
+
+  // Direct `string & T` (no alias).
+  directSource =
+    "function primLeftDirect<T extends { readonly length: number }>(\n" +
+    "  s: string,\n" +
+    "): string & T {\n" +
+    "  return s;\n" +
+    "}\n";
+  SKTest.expectEq(
+    renderSingleSubtypingErrorAt(directSource, SKJS.STErrorDetail::default),
+    Array[
+      "Type 'string'",
+      "is not assignable to type 'T extends string'",
+      aliasHint,
+    ],
+    "direct default detail",
+  );
+
+  // Source is assignable to `T`'s constraint (`T extends string`), matching
+  // tsc's constraint-subtype wording.
+  assignableToConstraintSource =
+    "function f<T extends string>(s: string): T {\n" +
+    "  return s;\n" +
+    "}\n";
+  SKTest.expectEq(
+    renderSingleSubtypingErrorAt(
+      assignableToConstraintSource,
+      SKJS.STErrorDetail::default,
+    ),
+    Array[
+      "Type 'string'",
+      "is not assignable to type 'T extends string'",
+      "'string' is assignable to the constraint of type 'T', but 'T' could be instantiated with a different subtype of constraint 'string'",
+    ],
+    "assignable to constraint default detail",
+  );
+
+  // Named interface constraint (`T extends HasLen`).
+  namedSource =
+    "interface HasLen { readonly length: number; }\n" +
+    "type Inter<A, B> = A & B;\n" +
+    "function f<T extends HasLen>(s: string): Inter<string, T> {\n" +
+    "  return s;\n" +
+    "}\n";
+  SKTest.expectEq(
+    renderSingleSubtypingErrorAt(namedSource, SKJS.STErrorDetail::default),
+    Array[
+      "Type 'string'",
+      "is not assignable to type 'Inter<string, T extends HasLen>'",
+      "'T' could be instantiated with a subtype of constraint 'HasLen' which could be unrelated to 'string'",
+    ],
+    "named constraint default detail",
+  );
+
+  // Unconstrained type parameter (`Inter<string, T>`).
+  unconstrainedSource =
+    "type Inter<A, B> = A & B;\n" +
+    "function f<T>(s: string): Inter<string, T> {\n" +
+    "  return s;\n" +
+    "}\n";
+  SKTest.expectEq(
+    renderSingleSubtypingErrorAt(
+      unconstrainedSource,
+      SKJS.STErrorDetail::default,
+    ),
+    Array[
+      "Type 'string'",
+      "is not assignable to type 'Inter<string, T>'",
+      "'T' could be instantiated with an arbitrary type which could be unrelated to 'string'",
+    ],
+    "unconstrained default detail",
+  );
+
+  // Source does not even satisfy the concrete primitive part (`number` into
+  // `Inter<string, T extends {}>`): must not claim `number` only failed `T`'s
+  // constraint.
+  wrongPrimSource =
+    "type Inter<A, B> = A & B;\n" +
+    "function f<T extends {}>(n: number): Inter<string, T> {\n" +
+    "  return n;\n" +
+    "}\n";
+  SKTest.expectEq(
+    renderSingleSubtypingErrorAt(wrongPrimSource, SKJS.STErrorDetail::default),
+    Array[
+      "Type 'number'",
+      "is not assignable to type 'Inter<string, T extends {}>'",
+    ],
+    "wrong primitive default detail",
+  );
+}
+
 module end;

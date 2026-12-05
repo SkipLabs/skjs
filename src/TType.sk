@@ -5545,14 +5545,32 @@ class Clauses private (
   }
 
   fun getObject(): ?TObject {
+    this.getObjectClause().map(pair -> pair.i1)
+  }
+
+  // Returns the single object clause together with its type-parameter guards.
+  // Callers that collapse an intersection against this object must preserve
+  // `vars` — dropping non-empty `vars` turns `string & T` (for `T extends {}`)
+  // into bare `string`, an unsound over-approximation (SkipLabs/skjs#72).
+  fun getObjectClause(): ?(ArraySet<TParam>, TObject) {
     this.clauses.singleElt().flatMap(clause ->
       clause.stypes.flatMap(stypes -> {
         stypes.singleElt() match {
-        | Some(obj @ TObject _) -> Some(obj)
+        | Some(obj @ TObject _) -> Some((clause.vars, obj))
         | _ -> None()
         }
       })
     )
+  }
+
+  // Intersect every clause with the given rigid type parameters, merging
+  // clauses whose combined `(vars, brands)` keys collide.
+  fun withVars(vars: ArraySet<TParam>): Clauses {
+    if (vars.isEmpty()) this else {
+      this.filterMap(clause ->
+        Clause::create(clause.vars.union(vars), clause.stypes, clause.brands)
+      )
+    }
   }
 
   fun any(f: Clause -> Bool): Bool {
