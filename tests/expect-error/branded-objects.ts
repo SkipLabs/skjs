@@ -39,39 +39,33 @@ type GenericTagged<T, K extends string> = T & {
   readonly [tagSym]: { readonly tag: K; readonly __phantom: never };
 };
 
-// --- 1. Construction via `as` (pinned as rejected before #1259) ---
+// --- 1. Construction via `as` ---
 
 function makeCat(name: string): Cat {
   const raw = { name };
-  // @skjs-expect-error This 'as' cast is unsound: the source type is not assignable to the target type
   return raw as Cat;
 }
 
 function makeValidatedConfig(host: string, port: number): ValidatedConfig {
   const cfg = { host, port };
-  // @skjs-expect-error This 'as' cast is unsound: the source type is not assignable to the target type
   return cfg as ValidatedConfig;
 }
 
 function freezeConfig(cfg: ValidatedConfig): FrozenConfig {
-  // @skjs-expect-error This 'as' cast is unsound: the source type is not assignable to the target type
   return cfg as FrozenConfig;
 }
 
 function makeSavedUser(u: UserRecord): SavedUser {
-  // @skjs-expect-error This 'as' cast is unsound: the source type is not assignable to the target type
   return u as SavedUser;
 }
 
 function makeSortedNums(xs: readonly number[]): SortedNums {
-  // @skjs-expect-error This 'as' cast is unsound: the source type is not assignable to the target type
   return xs as SortedNums;
 }
 
 function makeGenericTagged<T extends object, K extends string>(
   x: T,
 ): GenericTagged<T, K> {
-  // @skjs-expect-error This 'as' cast is unsound: the source type is not assignable to the target type
   return x as GenericTagged<T, K>;
 }
 
@@ -111,9 +105,9 @@ function wrongBaseCastRejected(): Cat {
   return bad as Cat;
 }
 
-// Spread must drop phantom brands (currently pinned as accepted because
-// `[tagSym]` is still treated as a real symbol field on the TObject).
+// Spread drops phantom brands (a copy with modified fields is no longer validated).
 function spreadDropsBrand(cfg: ValidatedConfig): ValidatedConfig {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return { ...cfg, port: -1 };
 }
 
@@ -128,13 +122,30 @@ function narrowBrandedObjectUnion(x: Cat | Dog): Dog {
   return x;
 }
 
-// --- 3. Soundness: phantom symbol brand must NOT be readable after #1259 ---
-// Currently pinned as accepted (readable as `never` / `{ Cat: never }`).
+// Combining two brand markers & intersecting a branded object with extra fields
+type CombinedBrand = { readonly [catBrand]: never } & {
+  readonly [frozenBrand]: never;
+};
+type FrozenCat = { readonly name: string } & CombinedBrand;
+function makeFrozenCat(name: string): FrozenCat {
+  return { name } as FrozenCat;
+}
+function frozenCatIsCat(fc: FrozenCat): Cat {
+  return fc;
+}
+type NamedCat = Cat & { readonly age: number };
+function namedCatIsCat(nc: NamedCat): Cat {
+  return nc;
+}
+
+// --- 3. Soundness: phantom symbol brand must NOT be readable ---
 function readCatBrand(cat: Cat): unknown {
+  // @skjs-expect-error This symbol property does not exist on the object
   return cat[catBrand];
 }
 
 function readTaggedBrand(cfg: ValidatedConfig): unknown {
+  // @skjs-expect-error This symbol property does not exist on the object
   return cfg[tagSym];
 }
 
