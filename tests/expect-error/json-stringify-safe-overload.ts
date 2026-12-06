@@ -128,3 +128,145 @@ export function stringifyUnsafeToJSONBadThis(): string {
     },
   });
 }
+
+// --- Safe non-callable closed objects and fresh array literals (#1227) ---
+// Currently pinned to pre-change behavior (return `string | undefined`).
+
+export function stringifyPlainObjectLiteral(): string {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return JSON.stringify({ a: 1, b: "ok" });
+}
+
+export function stringifyEmptyObjectLiteral(): string {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return JSON.stringify({});
+}
+
+export function stringifyObjectLiteralBinding(): string {
+  const obj = { a: 1 };
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return JSON.stringify(obj);
+}
+
+export function stringifyObjectWithUnserializableFieldValues(): string {
+  // In JS, JSON.stringify({ a: undefined, f: () => 1, s: Symbol() }) === "{}" (still a string).
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return JSON.stringify({ a: undefined, f: (): number => 1, s: Symbol() });
+}
+
+export function stringifyObjectOrNullUnion(flag: boolean): string {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return JSON.stringify(flag ? { a: 1 } : null);
+}
+
+export function stringifyPlainObjectWithArrayReplacer(): string {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return JSON.stringify({ a: 1 }, ["a"], 2);
+}
+
+export function stringifyFreshAssignedObject(): string {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return JSON.stringify(Object.assign({}, { a: 1 }));
+}
+
+class PlainPoint {
+  x: number = 1;
+  y: number = 2;
+}
+
+export function stringifyClosedClassInstance(p: Closed<PlainPoint>): string {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return JSON.stringify(p);
+}
+
+export function stringifyFreshArrayLiteral(): string {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return JSON.stringify([1, 2, 3]);
+}
+
+export function stringifyEmptyArrayLiteral(): string {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return JSON.stringify([]);
+}
+
+export function stringifyFreshArrayWithUnserializableElements(): string {
+  // In JS, JSON.stringify([undefined, () => 1, Symbol()]) === "[null,null,null]" (still a string).
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return JSON.stringify([undefined, (): number => 1, Symbol()]);
+}
+
+export function stringifyFreshArrayWithSpace(): string {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return JSON.stringify([1, 2], null, 2);
+}
+
+export function stringifyAliasedPlainObject(): string {
+  const s = JSON.stringify;
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return s({ a: 1 });
+}
+
+export function stringifyAliasedFreshArray(): string {
+  const s = JSON.stringify;
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return s([1, 2]);
+}
+
+// --- Additional unsafe cases that must stay `string | undefined` ---
+
+export function stringifyOpenSpreadObject(open: { a: number }): string {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return JSON.stringify({ ...open });
+}
+
+export function stringifyObjectWithProtoToJSON(): string {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return JSON.stringify({
+    __proto__: {
+      toJSON(): undefined {
+        return undefined;
+      },
+    },
+  });
+}
+
+export function stringifyCallableClosedObject(): string {
+  const fn = Object.assign((x: number): number => x, { a: 1 });
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return JSON.stringify(fn);
+}
+
+export function stringifyPlainObjectWithFunctionReplacer(): string {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return JSON.stringify({ a: 1 }, (_k: string, _v: unknown): unknown => {
+    return undefined;
+  });
+}
+
+export function stringifyFreshArrayWithFunctionReplacer(): string {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return JSON.stringify([1, 2], (_k: string, _v: unknown): unknown => {
+    return undefined;
+  });
+}
+
+export function stringifyIndexedObjectLiteral(): string {
+  const obj = { a: 1 };
+  const m: { [k: string]: number } = obj;
+  m["b"] = 2;
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return JSON.stringify(obj);
+}
+
+class PrivateToJson {
+  private toJSON(): undefined {
+    return undefined;
+  }
+}
+
+export function stringifyClosedClassWithPrivateToJSON(
+  p: Closed<PrivateToJson>,
+): string {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return JSON.stringify(p);
+}
