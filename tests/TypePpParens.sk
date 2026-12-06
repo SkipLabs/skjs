@@ -274,4 +274,108 @@ fun testCompactPreservesSpacesInStringLiterals(): void {
   );
 }
 
+fun stringType(): SKJS.TType {
+  SKJS.TType::single(SKJS.TPrimString(SKJS.PDFull(), SKJS.PosRange::none))
+}
+
+fun undefinedType(): SKJS.TType {
+  SKJS.TType::single(SKJS.TPrimUnit(SKJS.TUndefined(), SKJS.PosRange::none))
+}
+
+fun brandEntry(name: String, brandTy: SKJS.TType): SKJS.TBrandEntry {
+  SKJS.TBrandEntry(
+    false,
+    SKJS.FieldNameString(name),
+    false,
+    brandTy,
+    SKJS.PosRange::none,
+  )
+}
+
+fun brandedString(brandTy: SKJS.TType): SKJS.TType {
+  SKJS.TType::interBrands(
+    stringType(),
+    ArraySet::single(brandEntry("__brand", brandTy)),
+  )
+}
+
+fun findTParamsStraddling(
+  target: SKJS.TType,
+  prefix: String,
+): (SKJS.TType, SKJS.TType) {
+  below: ?SKJS.TType = None();
+  above: ?SKJS.TType = None();
+  i = 0;
+  while (below.isNone() || above.isNone()) {
+    tp = tparamType("Cell#T", `${prefix}:${i}`);
+    if (below.isNone() && tp < target) !below = Some(tp);
+    if (above.isNone() && tp > target) !above = Some(tp);
+    !i = i + 1;
+    invariant(i < 100000, `failed to find synthetic Ids straddling hash`)
+  };
+  (below.fromSome(), above.fromSome())
+}
+
+// Clauses is keyed by ClauseKey(vars, brands), and TBrandEntry::compare
+// compares TBrandEntry.type (TType) by XXHash. A union of two branded
+// primitives with the same brand name therefore iterates in hash order.
+@test
+fun testBrandedClausesOrderIndependentOfHash(): void {
+  pos = SKJS.PosRange::none;
+  num = numberType();
+  (tpBelow, tpAbove) = findTParamsStraddling(num, "brand-clause");
+  uBelow = SKJS.TType::unionStructuralN(
+    pos,
+    Array[brandedString(num), brandedString(tpBelow)],
+  );
+  uAbove = SKJS.TType::unionStructuralN(
+    pos,
+    Array[brandedString(num), brandedString(tpAbove)],
+  );
+  // FIXME: Clauses iterates ClauseKey.brands in XXHash order, flipping output.
+  SKTest.expectEq(
+    "string & { readonly __brand: Cell#T; } | string & { readonly __brand: number; }",
+    renderType(uBelow),
+  );
+  SKTest.expectEq(
+    "string & { readonly __brand: number; } | string & { readonly __brand: Cell#T; }",
+    renderType(uAbove),
+  );
+  // Unbranded clauses stay ahead of branded clauses with the same `vars`
+  // even when alphabetically later (`undefined` > `string & ...`).
+  withUnbranded = SKJS.TType::unionStructuralN(
+    pos,
+    Array[undefinedType(), brandedString(tpBelow)],
+  );
+  SKTest.expectEq(
+    "undefined | string & { readonly __brand: Cell#T; }",
+    renderType(withUnbranded),
+  );
+}
+
+// Clause.brands is an ArraySet<TBrandEntry> ordered by TBrandEntry::compare,
+// which compares `type: TType` by XXHash when `(isSymbol, name, isOptional)`
+// match. Iterating `brands` directly in TypePp::brandEntries is therefore
+// hash-dependent.
+@test
+fun testBrandEntriesOrderIndependentOfHash(): void {
+  num = numberType();
+  (tpBelow, tpAbove) = findTParamsStraddling(num, "brand-entry");
+  entriesBelow = ArraySet::createFromMVector(
+    mutable Vector[brandEntry("__brand", num), brandEntry("__brand", tpBelow)],
+  );
+  entriesAbove = ArraySet::createFromMVector(
+    mutable Vector[brandEntry("__brand", num), brandEntry("__brand", tpAbove)],
+  );
+  // FIXME: brandEntries iterates its hash-ordered ArraySet directly.
+  SKTest.expectEq(
+    "string & { readonly __brand: Cell#T; readonly __brand: number; }",
+    renderType(SKJS.TType::interBrands(stringType(), entriesBelow)),
+  );
+  SKTest.expectEq(
+    "string & { readonly __brand: number; readonly __brand: Cell#T; }",
+    renderType(SKJS.TType::interBrands(stringType(), entriesAbove)),
+  );
+}
+
 module end;
