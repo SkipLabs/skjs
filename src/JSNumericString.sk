@@ -16,15 +16,9 @@
 /*                                                                         */
 /* Printing and parsing rely on the stdlib's Ryu-based Float.toString      */
 /* (shortest round-trip form, since std 0.5.0 / SkipLabs/skip#1288) and    */
-/* its correctly-rounded float parser.                                    */
-/*                                                                         */
-/* Limitations / TODO:                                                      */
-/*   - Literals whose decimal form is 250 characters or longer exceed the  */
-/*     runtime float parser and keep their spelled form, so two such       */
-/*     spellings of one double stay distinct (sound, stricter than tsc)    */
-/*   - Radix-to-decimal conversion of validated 0x/0o/0b literals goes     */
-/*     through the skbigint library (SKBigInt.BigInt::fromStringRadix),    */
-/*     so it is exact at any magnitude (SkipLabs/skip#1731, #1740)         */
+/* its correctly-rounded float parser, with an exact SKBigInt-based        */
+/* IEEE-754 round-to-nearest-even fallback for decimals of 250+ chars      */
+/* (and SKBigInt radix conversion for 0x/0o/0b literals).                  */
 /***************************************************************************/
 
 module SKJS;
@@ -73,10 +67,119 @@ fun jsNumberLiteralDouble(name: String): ?Float {
     }
   };
   // The runtime parser rejects inputs of 255 bytes or more: drop the zero
-  // padding of a long spelling first, which does not change its value.
+  // padding of a long spelling first, which does not change its value. If the
+  // compacted spelling is still >= 250 bytes (many significant digits or a
+  // huge exponent), fall back to exact SKBigInt IEEE-754 rounding.
   short = if (decimal.length() >= 250) compactDecimal(decimal) else decimal;
-  if (short.length() >= 250) return None();
-  short.toFloatOption().map(f -> if (negative) -f else f)
+  fOpt = if (short.length() >= 250) {
+    unsignedDecimalToFloatExact(decimal)
+  } else {
+    short.toFloatOption()
+  };
+  fOpt.map(f -> if (negative) -f else f)
+}
+
+// Exact IEEE-754 power of 2 for -1022 <= e <= 1023.
+private fun floatPow2(e: Int): Float {
+  base = if (e < 0) 0.5 else 2.0;
+  n = if (e < 0) -e else e;
+  acc = 1.0;
+  while (n > 0) {
+    if (n.and(1) != 0) !acc = acc * base;
+    !n = n.shr(1);
+    if (n > 0) !base = base * base;
+  };
+  acc
+}
+
+// Compare positive rational `num / den` against `2^e`.
+private fun cmpRationalPow2(
+  num: SKBigInt.BigInt,
+  den: SKBigInt.BigInt,
+  e: Int,
+): Order {
+  two = SKBigInt.BigInt::fromInt(2);
+  if (e >= 0) {
+    num.compare(den.mul(two.pow(e)))
+  } else {
+    num.mul(two.pow(-e)).compare(den)
+  }
+}
+
+// Exact IEEE-754 round-to-nearest-even conversion of a validated unsigned
+// decimal literal of arbitrary length (including >=250 significant digits).
+private fun unsignedDecimalToFloatExact(s: String): ?Float {
+  (mantissa, expPart) = splitExponent(s);
+  (intPart, fracPart) = mantissa.splitFirst(".");
+  allChars = (intPart + fracPart).chars();
+  for (c in allChars) {
+    if (c < '0' || c > '9') return None()
+  };
+  (digits, baseExp10) = decimalDigitsExp(allChars, intPart.length());
+  if (digits == "0") return Some(0.0);
+  exp = if (expPart == "") {
+    0
+  } else {
+    expStr = expPart.stripPrefix("+");
+    expStr.toIntOption() match {
+    | Some(n) if (n >= -1000000 && n <= 1000000) -> n
+    | _ ->
+      // Huge exponent outside [-1e6, 1e6]: non-zero mantissa either underflows
+      // to 0 or overflows to Infinity.
+      return Some(if (expStr.startsWith("-")) 0.0 else Float::inf)
+    }
+  };
+  exp10 = baseExp10 + exp;
+  if (exp10 > 308) return Some(Float::inf);
+  if (exp10 < -325) return Some(0.0);
+  // Every exact IEEE-754 double midpoint has at most 768 significant decimal
+  // digits. Since `digits` has no trailing zeros, truncating past 768 digits
+  // and appending a sticky '1' preserves exact rounding against every midpoint.
+  sigDigits = if (digits.length() > 768) {
+    digits.sub(digits.getIter(), 768) + "1"
+  } else {
+    digits
+  };
+  dBig = SKBigInt.BigInt::fromString(sigDigits) match {
+  | Some(bi) -> bi
+  | None() -> return None()
+  };
+  ten = SKBigInt.BigInt::fromInt(10);
+  two = SKBigInt.BigInt::fromInt(2);
+  p = exp10 + 1 - sigDigits.length();
+  (num, den) = if (p >= 0) {
+    (dBig.mul(ten.pow(p)), SKBigInt.BigInt::fromInt(1))
+  } else {
+    (dBig, ten.pow(-p))
+  };
+  // Find exact k = floor(log2(num / den)).
+  k = (exp10 * 3321928) / 1000000;
+  while (cmpRationalPow2(num, den, k) is LT()) !k = k - 1;
+  while (!(cmpRationalPow2(num, den, k + 1) is LT())) !k = k + 1;
+  // Scale to 53-bit significand (or subnormal grid at 2^-1074).
+  exp2 = max(k - 52, -1074);
+  (scaledNum, scaledDen) = if (exp2 >= 0) {
+    (num, den.mul(two.pow(exp2)))
+  } else {
+    (num.mul(two.pow(-exp2)), den)
+  };
+  (qBig, rBig) = scaledNum.divMod(scaledDen);
+  q = qBig.toInt().fromSome();
+  cmpHalf = rBig.mul(two).compare(scaledDen);
+  if (cmpHalf is GT() || (cmpHalf is EQ() && q.and(1) == 1)) {
+    !q = q + 1
+  };
+  if (q == 1.shl(53)) {
+    !q = q.shr(1);
+    !exp2 = exp2 + 1
+  };
+  if (exp2 > 1023 - 52) return Some(Float::inf);
+  f = if (exp2 < -1022) {
+    (q.toFloat() * floatPow2(-52)) * floatPow2(exp2 + 52)
+  } else {
+    q.toFloat() * floatPow2(exp2)
+  };
+  Some(f)
 }
 
 // Split a raw literal spelling into (negative, unsigned) with the numeric
