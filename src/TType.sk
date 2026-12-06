@@ -6179,15 +6179,15 @@ class Clauses private (
   }
 
   // Intersect a primitive-only `Clauses` (every clause has `Some(stypes)`
-  // containing only `TPrimBoxable`) with an object type `obj`.
+  // containing only `TPrimBoxable` or `TPrimUnit`) with an object type `obj`.
+  // Nullish/void units (`TPrimUnit`) have no boxed object wrapper and drop
+  // cleanly out of the intersection (distributing `&` over unions such as
+  // `(string | undefined) & { readonly __brand: "Id" }` ->
+  // `string & { readonly __brand: "Id" }` and `(string | undefined) & {}` ->
+  // `string`).
   // Returns `None()` if `this` is empty or contains any non-primitive stype.
   // Otherwise returns `Some((result, allUnchanged))` where `allUnchanged` is
-  // true when every primitive satisfied `isBoxedSub` unchanged.
-  //
-  // Supports both single-kind primitives (`string & { readonly __brand: "Id" }`)
-  // and multi-kind primitive unions / primitive-constrained type parameters
-  // (`(string | number) & { readonly __brand: "FlexId" }`,
-  // `T extends string | number | bigint | boolean` in `Brand<T, K>`).
+  // true when every stype was a non-unit primitive satisfying `isBoxedSub`.
   fun intersectPrimWithObject(
     obj: TObject,
     isBoxedSub: Name -> Bool,
@@ -6200,7 +6200,9 @@ class Clauses private (
       | Some(stypes) ->
         for (stype in stypes) {
           stype match {
-          | TPrimBoxable _ -> void
+          | TPrimBoxable _
+          | TPrimUnit _ ->
+            void
           | _ -> return None()
           }
         }
@@ -6225,6 +6227,12 @@ class Clauses private (
       unbranded = STypes::empty();
       branded = STypes::empty();
       for (stype in stypes) {
+        stype match {
+        | TPrimUnit _ ->
+          !allUnchanged = false;
+          continue
+        | _ -> void
+        };
         prim = stype match {
         | p @ TPrimBoxable _ -> p
         | _ -> invariant_violation("checked primitive above")
