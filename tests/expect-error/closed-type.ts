@@ -676,3 +676,69 @@ declare function withClosedCallback<T>(v: T, cb: (x: Closed<T>) => void): void;
 function testGenericClosedCallback(): void {
   withClosedCallback({ a: 1 }, (x: { readonly [k: string]: number }) => {});
 }
+
+// ============================================================================
+// Additional validation & composition edge cases for Closed<T>.
+// ============================================================================
+
+function testClosedReadonlyArrayAndTuple(): void {
+  // @skjs-expect-error Closed<T> is not supported on array or tuple types
+  const a: Closed<readonly number[]> = [1];
+  // @skjs-expect-error Closed<T> is not supported on array or tuple types
+  const b: Closed<ReadonlyArray<number>> = [1];
+  // @skjs-expect-error Closed<T> is not supported on array or tuple types
+  const t: Closed<readonly [number, string]> = [1, "a"];
+}
+
+function testClosedNumberSymbolAndPartialNeverIndexes(): void {
+  // @skjs-expect-error Closed<T> requires an object type without index signatures
+  const n: Closed<{ [k: number]: number }> = { 0: 1 };
+  // @skjs-expect-error Closed<T> requires an object type without index signatures
+  const s: Closed<{ [k: symbol]: number }> = {};
+  // @skjs-expect-error Closed<T> requires an object type without index signatures
+  const p: Closed<{ readonly a: number; readonly [k: string]: never }> = {
+    a: 1,
+  };
+  // @skjs-expect-error Closed<T> requires an object type without index signatures
+  const all3: Closed<{
+    readonly a: number;
+    readonly [k: number]: never;
+    readonly [k: string]: never;
+    readonly [k: symbol]: never;
+  }> = { a: 1 };
+}
+
+function testClosedNeverUnknownAndMixedUnions(neverVal: never): void {
+  // @skjs-expect-error Closed<T> requires a statically known object type
+  const nev: Closed<never> = neverVal;
+  // @skjs-expect-error Closed<T> requires a statically known object type
+  const unk: Closed<unknown> = {};
+  // @skjs-expect-error Closed<T> requires a statically known object type
+  const primUnion: Closed<{ a: number } | number> = { a: 1 };
+  // @skjs-expect-error Closed<T> is not supported on array or tuple types
+  const arrUnion: Closed<{ a: number } | number[]> = { a: 1 };
+}
+
+function testClosedUnionOfClosedAndOpen(): void {
+  const lit = { a: 1 } as const;
+  const x: Closed<typeof lit | { readonly b: string }> = { b: "s" };
+  const j: Json = x;
+}
+
+function testClosedWithAwaited(): void {
+  const x: Closed<Awaited<Promise<{ readonly a: number }>>> = { a: 1 };
+  const j1: Json = x;
+  const y: Awaited<Promise<Closed<{ readonly a: number }>>> = { a: 1 };
+  const j2: Json = y;
+}
+
+type ClosedTestReadonly<T> = { readonly [K in keyof T]: T[K] };
+type ClosedTestPartial<T> = { [K in keyof T]?: T[K] };
+
+function testClosedWithMappedTypes(): void {
+  const r: ClosedTestReadonly<Closed<{ a: number }>> = { a: 1 };
+  const p: ClosedTestPartial<Closed<{ a: number }>> = {};
+  const v: Closed<{ a: number }>["a"] = 1;
+  const c: Closed<ClosedTestReadonly<{ a: number }>> = { a: 1 };
+  const j: Json = c;
+}
