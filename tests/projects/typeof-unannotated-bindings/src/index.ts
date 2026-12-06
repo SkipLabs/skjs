@@ -102,3 +102,22 @@ export function testValuePositionConcreteValueRefs(): number {
   void _bad;
   return _a;
 }
+
+// Branded primitive literals on open object fields must NOT widen in `typeof`.
+type BrandedOne = 1 & { readonly __brand: "One" };
+type BrandedRole = "admin" & { readonly __brand: "Role" };
+declare const brandedOne: BrandedOne;
+declare const brandedRole: BrandedRole;
+let brandedNumBox = { v: brandedOne };
+let brandedStrBox = { r: brandedRole };
+type TBrandedNumBox = typeof brandedNumBox;
+type TBrandedStrBox = typeof brandedStrBox;
+
+export function testBrandedLiteralTypeof(
+  twoBranded: number & { readonly __brand: "One" },
+  otherRole: string & { readonly __brand: "Role" },
+): [TBrandedNumBox, TBrandedStrBox] {
+  // Pinned as accepted before fix: MaterializeScratchType widened branded
+  // literals while keeping their phantom brands.
+  return [{ v: twoBranded }, { r: otherRole }];
+}
