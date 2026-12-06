@@ -1121,7 +1121,17 @@ class TType private {
         if (clause0.brands.isEmpty()) {
           clause1
         } else {
-          TType::interBrands(clause1, clause0.brands)
+          brandOnlyTy = TType::fromClauses(
+            this.pos,
+            Clauses::singleClause(
+              Clause::create(
+                ArraySet::empty(),
+                None(),
+                clause0.brands,
+              ).fromSome(),
+            ),
+          );
+          TType::interForTypeConstruction(subst, tenv, clause1, brandOnlyTy)
         }
       | Some(stypes) ->
         sty = TType::fromClauses(
@@ -6019,6 +6029,75 @@ class Clause private (
     this with {brands => this.brands.union(brands)}
   }
 
+  // Intersect two brand sets. Entries with distinct `(isSymbol, name)` keys
+  // are both kept. Entries sharing `(isSymbol, name)` intersect their payload
+  // types via `meetType`:
+  // - Compatible payloads merge into one entry (e.g. multi-tag `{ A: true } &
+  //   { B: true }` -> `{ A: true; B: true }`).
+  // - Disjoint non-bottom payloads (`"UserId" & "OrderId" = never`) collapse
+  //   to `None()` (`never`) when `collapseContradiction` is true (type
+  //   construction). When `collapseContradiction` is false (runtime equality
+  //   narrowing such as `if (u === o)`), both entries are kept without
+  //   collapsing to `never`, because distinct phantom brands can denote equal
+  //   runtime primitives.
+  static fun interBrands(
+    brands1: ArraySet<TBrandEntry>,
+    brands2: ArraySet<TBrandEntry>,
+    meetType: (TType, TType) -> TType,
+    collapseContradiction: Bool,
+  ): ?ArraySet<TBrandEntry> {
+    if (brands1.isEmpty()) return Some(brands2);
+    if (brands2.isEmpty()) return Some(brands1);
+    merged = mutable Vector<TBrandEntry>[];
+    for (b1 in brands1) {
+      merged.push(b1)
+    };
+    for (b2 in brands2) {
+      matchedIdx: ?Int = None();
+      for (i in Range(0, merged.size())) {
+        b1 = merged[i];
+        if (b1.isSymbol == b2.isSymbol && b1.name == b2.name) {
+          if (b1.type == b2.type) {
+            !matchedIdx = Some(i);
+            break void
+          };
+          if (matchedIdx is None()) {
+            !matchedIdx = Some(i)
+          }
+        }
+      };
+      matchedIdx match {
+      | None() -> merged.push(b2)
+      | Some(idx) ->
+        b1 = merged[idx];
+        isOptional = b1.isOptional && b2.isOptional;
+        declPos = if (b1.declPos.fileName == b2.declPos.fileName) {
+          b1.declPos
+        } else {
+          PosRange::none
+        };
+        if (b1.type == b2.type) {
+          merged.set(
+            idx,
+            TBrandEntry(b1.isSymbol, b1.name, isOptional, b1.type, declPos),
+          )
+        } else {
+          met = meetType(b1.type, b2.type);
+          if (!b1.type.isBottom() && !b2.type.isBottom() && met.isBottom()) {
+            if (collapseContradiction) return None();
+            merged.push(b2)
+          } else {
+            merged.set(
+              idx,
+              TBrandEntry(b1.isSymbol, b1.name, isOptional, met, declPos),
+            )
+          }
+        }
+      }
+    };
+    Some(ArraySet::createFromMVector(merged))
+  }
+
   fun withoutBrands(): Clause {
     if (this.brands.isEmpty()) this else this with {brands => ArraySet::empty()}
   }
@@ -6192,6 +6271,8 @@ class Clauses private (
     obj: TObject,
     isBoxedSub: Name -> Bool,
     allowBranding: Bool,
+    meetType: (TType, TType) -> TType,
+    collapseContradiction: Bool,
   ): ?(Clauses, Bool) {
     if (this.clauses.isEmpty()) return None();
     for (clause in this.clauses) {
@@ -6251,11 +6332,16 @@ class Clauses private (
       );
       brandEntriesOpt match {
       | Some(brands) ->
-        Clause::create(
-          clause.vars,
-          Some(branded),
-          clause.brands.union(brands),
-        ).each(c -> !acc = Clauses::union(acc, Clauses::singleClause(c)))
+        Clause::interBrands(
+          clause.brands,
+          brands,
+          meetType,
+          collapseContradiction,
+        ).each(mergedBrands ->
+          Clause::create(clause.vars, Some(branded), mergedBrands).each(c ->
+            !acc = Clauses::union(acc, Clauses::singleClause(c))
+          )
+        )
       | None() -> void
       }
     };
@@ -6338,6 +6424,8 @@ class Clauses private (
   fun intersectObjectWithBrand(
     brandObj: TObject,
     expand: TType -> Clauses,
+    meetType: (TType, TType) -> TType,
+    collapseContradiction: Bool,
   ): ?Clauses {
     if (this.clauses.isEmpty()) return None();
     brands = brandObj.asObjectBrandEntries(expand) match {
@@ -6375,7 +6463,20 @@ class Clauses private (
         }
       }
     };
-    Some(this.withBrands(brands))
+    acc = Clauses::empty();
+    for (clause in this.clauses) {
+      Clause::interBrands(
+        clause.brands,
+        brands,
+        meetType,
+        collapseContradiction,
+      ).each(mergedBrands ->
+        Clause::create(clause.vars, clause.stypes, mergedBrands).each(c ->
+          !acc = Clauses::union(acc, Clauses::singleClause(c))
+        )
+      )
+    };
+    Some(acc)
   }
 
   fun any(f: Clause -> Bool): Bool {

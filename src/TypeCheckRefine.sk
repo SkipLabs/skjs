@@ -126,7 +126,12 @@ extension class TypeChecker {
             local.pos,
             context -> context.intersection(comparisonType, otherType, true),
             (scratch, readEnv) ->
-              TType::inter(scratch, readEnv, comparisonType, otherType)
+              TType::interForNarrowing(
+                scratch,
+                readEnv,
+                comparisonType,
+                otherType,
+              )
             ,
           );
           tcenv.scope.set(local, common, (_, _) -> void)
@@ -239,7 +244,12 @@ extension class TypeChecker {
           local.pos,
           context -> context.intersection(branchFieldType, otherType, true),
           (scratch, readEnv) ->
-            TType::inter(scratch, readEnv, branchFieldType, otherType)
+            TType::interForNarrowing(
+              scratch,
+              readEnv,
+              branchFieldType,
+              otherType,
+            )
           ,
         );
         if (overlap.isBottom()) {
@@ -681,7 +691,12 @@ extension class TypeChecker {
           local.pos,
           context -> context.intersection(expandedLocal, expandedTarget, true),
           (scratch, readEnv) ->
-            TType::inter(scratch, readEnv, expandedLocal, expandedTarget)
+            TType::interForNarrowing(
+              scratch,
+              readEnv,
+              expandedLocal,
+              expandedTarget,
+            )
           ,
         )
       } else {
@@ -1437,7 +1452,12 @@ extension class TypeChecker {
         local.pos,
         context -> context.intersection(expandedLocal, expandedTarget, true),
         (scratch, readEnv) ->
-          TType::inter(scratch, readEnv, expandedLocal, expandedTarget)
+          TType::interForNarrowing(
+            scratch,
+            readEnv,
+            expandedLocal,
+            expandedTarget,
+          )
         ,
       );
       tcenv.scope.set(local, narrowed, (_, _) -> void);

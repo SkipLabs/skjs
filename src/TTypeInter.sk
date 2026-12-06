@@ -98,9 +98,31 @@ extension class TType {
     ty1: TType,
     ty2: TType,
   ): TType {
+    TType::interWithMode(subst, tenv, ty1, ty2, false)
+  }
+
+  // Control-flow narrowing intersection (equality / predicate narrowing):
+  // disjoint phantom brands do not collapse to `never`, and results are not
+  // memoized into the type-construction intersection cache.
+  static fun interForNarrowing(
+    subst: mutable Subst,
+    tenv: TEnv,
+    ty1: TType,
+    ty2: TType,
+  ): TType {
+    TType::interWithMode(subst, tenv, ty1, ty2, true)
+  }
+
+  private static fun interWithMode(
+    subst: mutable Subst,
+    tenv: TEnv,
+    ty1: TType,
+    ty2: TType,
+    narrowing: Bool,
+  ): TType {
     if (ty1 == ty2) return ty1;
     hasTVar = ty1.getSingleVar().isSome() || ty2.getSingleVar().isSome();
-    if (!hasTVar) {
+    if (!hasTVar && !narrowing) {
       subst.memoizedIntersection(ty1, ty2) match {
       | Some(ty) -> return ty
       | None() -> void
@@ -108,8 +130,8 @@ extension class TType {
     };
     subst.withTypeQuery(() -> {
       readStamp = subst.typeQueryReadStamp();
-      result = TType::inter_(subst, tenv, ty1, ty2);
-      if (!hasTVar && subst.canCacheTypeQuerySince(readStamp)) {
+      result = TType::inter_(subst, tenv, ty1, ty2, narrowing);
+      if (!hasTVar && !narrowing && subst.canCacheTypeQuerySince(readStamp)) {
         subst.memoizedIntersection(ty1, ty2) match {
         | Some(ty) -> !result = ty
         | None() -> subst.memoizeIntersection(ty1, ty2, result)
@@ -140,6 +162,7 @@ extension class TType {
     tenv: TEnv,
     ty1: TType,
     ty2: TType,
+    narrowing: Bool = false,
   ): TType {
     expandPrim = (primClassName) -> TType::inst(primClassName, TArgs(Array[]));
     if (ty2.isTop() || ty1.isBottom()) return ty1;
@@ -201,6 +224,8 @@ extension class TType {
     // into an over-approximation reused in contravariant positions (#72).
     // Only branches that can be inhabited by a primitive can match a boxed
     // primitive (excludes `object`, object literals, mutable shapes, etc.).
+    meetBrand = (l: TType, r: TType) ->
+      TType::interWithMode(subst, tenv, l, r, narrowing);
     clauses2.getObjectClause() match {
     | Some((vars, stype)) ->
       boxableOpt = stype.mapOpt(b ->
@@ -224,7 +249,9 @@ extension class TType {
             ) is STOk()
           | None() -> false
           },
-        true,
+        !narrowing,
+        meetBrand,
+        !narrowing,
       ) match {
       | Some((_, true)) if (vars.isEmpty()) -> return ty1
       | Some((res, _)) -> return TType::fromClauses(ty1.pos, res.withVars(vars))
@@ -255,7 +282,9 @@ extension class TType {
             ) is STOk()
           | None() -> false
           },
-        true,
+        !narrowing,
+        meetBrand,
+        !narrowing,
       ) match {
       | Some((_, true)) if (vars.isEmpty()) -> return ty2
       | Some((res, _)) -> return TType::fromClauses(ty2.pos, res.withVars(vars))
@@ -263,28 +292,43 @@ extension class TType {
       }
     | None() -> void
     };
-    expandPayload = (ty: TType) -> ty.expandToClauses(subst, tenv, Covariant());
-    clauses2.getUnbrandedObject() match {
-    | Some(brandObj) ->
-      clauses1.intersectObjectWithBrand(brandObj, expandPayload) match {
-      | Some(res) -> return TType::fromClauses(ty1.pos, res)
+    if (!narrowing) {
+      expandPayload = (ty: TType) ->
+        ty.expandToClauses(subst, tenv, Covariant());
+      clauses2.getUnbrandedObject() match {
+      | Some(brandObj) ->
+        clauses1.intersectObjectWithBrand(
+          brandObj,
+          expandPayload,
+          meetBrand,
+          true,
+        ) match {
+        | Some(res) -> return TType::fromClauses(ty1.pos, res)
+        | None() -> void
+        }
+      | None() -> void
+      };
+      clauses1.getUnbrandedObject() match {
+      | Some(brandObj) ->
+        clauses2.intersectObjectWithBrand(
+          brandObj,
+          expandPayload,
+          meetBrand,
+          true,
+        ) match {
+        | Some(res) -> return TType::fromClauses(ty2.pos, res)
+        | None() -> void
+        }
       | None() -> void
       }
-    | None() -> void
-    };
-    clauses1.getUnbrandedObject() match {
-    | Some(brandObj) ->
-      clauses2.intersectObjectWithBrand(brandObj, expandPayload) match {
-      | Some(res) -> return TType::fromClauses(ty2.pos, res)
-      | None() -> void
-      }
-    | None() -> void
     };
     clauses = Clauses::interWith(
       clauses1,
       clauses2,
       (left, right) -> TFields::inter(subst, tenv, left, right),
       (prim, obj) -> obj.admitsPrimitiveKind(subst, tenv, prim.asClassName()),
+      meetBrand,
+      !narrowing,
     );
     TType::fromClauses(ty1.pos, clauses);
   }
@@ -659,9 +703,19 @@ extension class Clause {
     clause2: Clause,
     meetFields: (TFields, TFields) -> ?TFields,
     primInhabitsObj: (TPrimBoxable, TObject) -> Bool,
+    meetBrandType: (TType, TType) -> TType,
+    collapseBrandContradiction: Bool,
   ): ?Clause {
     vars = clause1.vars.union(clause2.vars);
-    brands = clause1.brands.union(clause2.brands);
+    brands = Clause::interBrands(
+      clause1.brands,
+      clause2.brands,
+      meetBrandType,
+      collapseBrandContradiction,
+    ) match {
+    | Some(b) -> b
+    | None() -> return None()
+    };
     (clause1.stypes, clause2.stypes) match {
     | (None(), stypes)
     | (stypes, None()) ->
@@ -681,11 +735,20 @@ extension class Clauses {
     clauses2: Clauses,
     meetFields: (TFields, TFields) -> ?TFields,
     primInhabitsObj: (TPrimBoxable, TObject) -> Bool,
+    meetBrandType: (TType, TType) -> TType,
+    collapseBrandContradiction: Bool,
   ): Clauses {
     result = SortedMap[];
     for (clause1 in clauses1) {
       for (clause2 in clauses2) {
-        Clause::interWith(clause1, clause2, meetFields, primInhabitsObj) match {
+        Clause::interWith(
+          clause1,
+          clause2,
+          meetFields,
+          primInhabitsObj,
+          meetBrandType,
+          collapseBrandContradiction,
+        ) match {
         | None() -> void
         | Some(inter) ->
           key = inter.project();

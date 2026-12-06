@@ -15,24 +15,20 @@ type Both = UserId & OrderId;
 type DirectConflict = UserId & { readonly __brand: "OrderId" };
 type GenericConflict = Brand<UserId, "OrderId">;
 
-// Pinned before fix: `UserId & OrderId` was inhabited with two brand entries,
-// allowing `"x" as Both` and rejecting `Both <: never`.
 function forgeBoth(): Both {
+  // @skjs-expect-error This 'as' cast is unsound: the source type is not assignable to the target type
   return "x" as Both;
 }
 
 function bothIsNever(x: Both): never {
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return x;
 }
 
 function directConflictIsNever(x: DirectConflict): never {
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return x;
 }
 
 function genericConflictIsNever(x: GenericConflict): never {
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return x;
 }
 
@@ -45,10 +41,7 @@ type TagA = MultiTag<string, "A">;
 type TagB = MultiTag<string, "B">;
 type TagAB = TagA & TagB;
 
-// Pinned before fix: TagA & TagB kept two separate brand entries instead of
-// intersecting `{ A: true }` & `{ B: true }` into `{ A: true; B: true }`.
 function multiTagSubCombined(x: TagAB): MultiTag<string, "A" | "B"> {
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return x;
 }
 
