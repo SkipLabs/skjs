@@ -385,16 +385,7 @@ mutable class MaterializeScratchType(
             !tvar.identity().isCandidate() &&
             subst.isOpen(tvar)
           ) {
-            bound.mapSTypes(subst, tenv, None(), stypesOpt ->
-              stypesOpt.map(stypes ->
-                stypes.mapSTypes(stype ->
-                  stype match {
-                  | p @ TPrimBoxable _ -> p.widenToFull()
-                  | _ -> stype
-                  }
-                )
-              )
-            )
+            bound.widenUnbrandedLiterals(subst, tenv)
           } else {
             bound
           };

@@ -113,11 +113,23 @@ let brandedStrBox = { r: brandedRole };
 type TBrandedNumBox = typeof brandedNumBox;
 type TBrandedStrBox = typeof brandedStrBox;
 
-export function testBrandedLiteralTypeof(
+export function testBrandedLiteralTypeofRejectsWidened(
   twoBranded: number & { readonly __brand: "One" },
+): TBrandedNumBox {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return { v: twoBranded };
+}
+
+export function testBrandedStringTypeofRejectsWidened(
   otherRole: string & { readonly __brand: "Role" },
-): [TBrandedNumBox, TBrandedStrBox] {
-  // Pinned as accepted before fix: MaterializeScratchType widened branded
-  // literals while keeping their phantom brands.
-  return [{ v: twoBranded }, { r: otherRole }];
+): TBrandedStrBox {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return { r: otherRole };
+}
+
+export function testBrandedLiteralTypeofAcceptsExact(): [
+  TBrandedNumBox,
+  TBrandedStrBox,
+] {
+  return [{ v: brandedOne }, { r: brandedRole }];
 }

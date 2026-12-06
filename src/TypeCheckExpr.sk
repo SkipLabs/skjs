@@ -7791,16 +7791,7 @@ extension class TypeChecker {
         if (!tv.identity().isCandidate() && tcenv.subst.isOpen(tv)) {
           tcenv.subst.peekRaw(tv) match {
           | Some(ty) ->
-            widened = ty.mapSTypes(tcenv.subst, this, None(), stypesOpt ->
-              stypesOpt.map(stypes ->
-                stypes.mapSTypes(stype ->
-                  stype match {
-                  | p @ TPrimBoxable _ -> p.widenToFull()
-                  | _ -> stype
-                  }
-                )
-              )
-            );
+            widened = ty.widenUnbrandedLiterals(tcenv.subst, this);
             if (widened != ty) {
               tcenv.subst.grow(this, tv, widened, Covariant())
             }

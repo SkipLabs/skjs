@@ -1036,6 +1036,48 @@ class TType private {
     }
   }
 
+  // Widen fresh primitive literals (`1` -> `number`, `"hi"` -> `string`) on
+  // unbranded clauses only, preserving branded literal types such as
+  // `1 & { readonly __brand: "One" }` (whose brand is not valid for arbitrary
+  // numbers or strings). Returns `this` unchanged when nothing widens.
+  fun widenUnbrandedLiterals(subst: mutable Subst, tenv: TEnv): TType {
+    this.expandGraph((inst, useSitePos) ->
+      this.expandInstance(subst, tenv, None(), inst, useSitePos)
+    ) match {
+    | None() -> this
+    | Some((insts, clauses)) ->
+      changed = false;
+      mappedClauses = mutable Vector<Clause>[];
+      for (clause0 in clauses) {
+        if (!clause0.brands.isEmpty()) {
+          mappedClauses.push(clause0)
+        } else {
+          widenedStypes = clause0.stypes.map(stypes ->
+            stypes.mapSTypes(stype ->
+              stype match {
+              | p @ TPrimBoxable _ ->
+                widened = p.widenToFull();
+                if (widened != stype) !changed = true;
+                widened
+              | _ -> stype
+              }
+            )
+          );
+          Clause::create(clause0.vars, widenedStypes, clause0.brands).each(c ->
+            mappedClauses.push(c)
+          )
+        }
+      };
+      if (!changed) this else {
+        TType::create(
+          this.pos,
+          TInsts::unionN(insts),
+          Clauses::unionN(mappedClauses),
+        )
+      }
+    }
+  }
+
   private fun mapClauses(
     subst: mutable Subst,
     tenv: TEnv,
