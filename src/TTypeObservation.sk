@@ -40,14 +40,6 @@ base class TypeReadResult<T> {
   | TRBlocked()
 }
 
-// Holds a read's payload so the observation boundary can catch Blocked around
-// a void-typed try. The payload never crosses the exception handler.
-mutable class SubstReadCell<T>{mutable value: ?T} {
-  static fun mcreate(): mutable SubstReadCell<T> {
-    mutable SubstReadCell{value => None()}
-  }
-}
-
 base class SubtypeValidationFailure uses Equality {
   children =
   | SVFUnresolved()
@@ -236,16 +228,11 @@ mutable class TypeReadContext private {
     invariant(scratch.isObservingTypeReads());
     lifetime = TypeReadLifetime::mcreate();
     context = mutable TypeReadContext{scratch, tenv, lifetime};
-    result = SubstReadCell::mcreate();
     try {
-      result.!value = Some(read(context))
-    } catch {
-    | exn ->
-      lifetime.expire();
-      throw exn
-    };
-    lifetime.expire();
-    result.value.fromSome()
+      read(context)
+    } finally {
+      lifetime.expire()
+    }
   }
 
   // There is no arbitrary success callback here: the restricted relation

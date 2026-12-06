@@ -312,9 +312,11 @@ mutable class Lexer private {
 
   mutable fun lookAhead(f: () -> Bool): Bool {
     saved = this.save();
-    result = f();
-    this.restore(saved);
-    result
+    try {
+      f()
+    } finally {
+      this.restore(saved)
+    }
   }
 
   mutable fun tryAhead<T>(f: () -> ?T): ?T {

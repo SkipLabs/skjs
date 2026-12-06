@@ -6574,17 +6574,20 @@ extension class TypeChecker {
     tcenvl = mutable TCEnvLight{context => tcenv.context, results => results};
     subst = Subst::createCheckingOwner(tcenvl);
     scratch = TCEnv::mcreate(subst, tcenv.state.callingContext);
-    cell = SubstReadCell<TType>::mcreate();
-    _ = catchError(() -> {
-      ty = this.expr(scratch, e, false);
-      !cell.value = Some(
-        (mutable MaterializeScratchType()).type((subst, this), ty),
+    inferred: ?TType = None();
+    try {
+      _ = catchError(() -> {
+        ty = this.expr(scratch, e, false);
+        !inferred = Some(
+          (mutable MaterializeScratchType()).type((subst, this), ty),
+        )
+      })
+    } finally {
+      !this.resolvingToplevelVarInits = this.resolvingToplevelVarInits.remove(
+        e.pos,
       )
-    });
-    !this.resolvingToplevelVarInits = this.resolvingToplevelVarInits.remove(
-      e.pos,
-    );
-    cell.value match {
+    };
+    inferred match {
     | Some(ty) if (!typeContainsTVar(ty)) -> ty
     | Some _ ->
       if (results.errors.isEmpty() && this.instantiateAt is None()) {
