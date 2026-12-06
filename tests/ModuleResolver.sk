@@ -1084,4 +1084,33 @@ fun testFilesCreateMissingImportStubsDir(): void {
   };
 }
 
+@test
+fun testResolveStubsAtTypesSubpaths(): void {
+  fs = mkStubMem(
+    Array[
+      (
+        "/stubs/@types/sub-pkg/sub/helper.d.ts",
+        "export declare const h: number;",
+      ),
+      (
+        "/stubs/@types/acme__scoped/utils.d.ts",
+        "export declare const u: string;",
+      ),
+    ],
+  );
+  stubs = Array[SKJS.DAbsolute::create("/stubs")];
+
+  // Pre-fix: atTypesPackageName returns None() for subpath imports.
+  SKTest.expectEq(
+    SKJS.resolveStubs(fs, stubs, "sub-pkg/sub/helper"),
+    SKJS.StubNotFound(),
+    "pre-fix: unscoped @types subpath not resolved",
+  );
+  SKTest.expectEq(
+    SKJS.resolveStubs(fs, stubs, "@acme/scoped/utils"),
+    SKJS.StubNotFound(),
+    "pre-fix: scoped @types subpath not resolved",
+  );
+}
+
 module end;
