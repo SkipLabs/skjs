@@ -625,6 +625,66 @@ fun testMissingPropertyNeverIndexMessages(): void {
     )
   | _ -> invariant_violation("expected NamingError")
   };
+
+  // Symbol key declared on Closed branch, missing on open branch: currently
+  // falsely emits the never-index note.
+  SKTest.expectEq(
+    singleErrorMessages(
+      "declare const sym: unique symbol;\n" +
+        "function f(x: Closed<{ readonly [sym]: number }> | { readonly a: number }): void { const v = x[sym]; }\n",
+    ),
+    Array[
+      "This symbol property does not exist on the object",
+      "This key is provably absent: its covering index signature is never",
+    ],
+    "symbol key present on closed branch, missing on open branch",
+  );
+
+  // Type-level T[typeof sym] on Closed<T> and never symbol index: currently
+  // omits closed / never-index notes.
+  SKTest.expectEq(
+    singleErrorMessages(
+      "declare const sym: unique symbol;\n" +
+        "type T = Closed<{ readonly a: number }>[typeof sym];\n",
+    ),
+    Array["This symbol property does not exist on this type"],
+    "T[typeof sym] on Closed<T>",
+  );
+  SKTest.expectEq(
+    singleErrorMessages(
+      "declare const sym: unique symbol;\n" +
+        "type T = { readonly a: number; readonly [k: symbol]: never }[typeof sym];\n",
+    ),
+    Array["This symbol property does not exist on this type"],
+    "T[typeof sym] on never symbol index",
+  );
+
+  // Mixed literal union ("0" | "b") on never number index: currently falsely
+  // emits the never-index note even though "b" is uncovered.
+  SKTest.expectEq(
+    singleErrorMessages(
+      "function f(x: { readonly a: number; [k: number]: never }, k: \"0\" | \"b\"): void { const v = x[k]; }\n",
+    ),
+    Array[
+      "Property '0 | b' does not exist on this type",
+      "Possible options are:\na",
+      "This key is provably absent: its covering index signature is never",
+    ],
+    "mixed literal union on never number index",
+  );
+
+  // Destructuring on Closed | open union: currently claims the union is closed.
+  SKTest.expectEq(
+    singleErrorMessages(
+      "function f(x: Closed<{ readonly a: number }> | { readonly b: string }): void { const { b } = x; }\n",
+    ),
+    Array[
+      "Property 'b' does not exist on this type",
+      "Out of '{ readonly b: string; } | Closed<{ readonly a: ...; }>'",
+      "The object type is closed: its unnamed keys are provably absent",
+    ],
+    "destructuring on closed | open union",
+  );
 }
 
 @test
