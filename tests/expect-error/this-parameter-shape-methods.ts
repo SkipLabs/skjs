@@ -392,12 +392,10 @@ function aliasedMethodSwapWithShapeMethod(other: MethodShape): MethodShape {
 type InterMethodShape = MethodShape & { m(): number };
 
 function classIntoIntersectedShape(): InterMethodShape {
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return carrier;
 }
 
 function inlineLiteralSatisfiedThisIntoIntersectedShape(): InterMethodShape {
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return { x: 42, m: readX };
 }
 
@@ -408,8 +406,8 @@ function inlineLiteralUnsatisfiedThisIntoIntersectedShape(): InterMethodShape {
 
 function aliasedMethodSwapIntoIntersectedShape(): InterMethodShape {
   const raw = { x: 42, m: readX };
-  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const o: InterMethodShape = raw;
+  // @skjs-expect-error Type is not assignable to the field's type
   raw.m = readY;
   return o;
 }
