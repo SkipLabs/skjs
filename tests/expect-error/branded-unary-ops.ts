@@ -1,6 +1,4 @@
 // Unary numeric operators (-, ~, +) must strip phantom brands (follow-up to #630).
-// Pinned before fix: NumericUnaryOperator preserves clause.brands via mapSTypes,
-// allowing e.g. `-pos` to keep type `PositiveNum`.
 
 type PositiveNum = number & { readonly __brand: "Positive" };
 type PositiveBig = bigint & { readonly __brand: "PositiveBig" };
@@ -8,28 +6,32 @@ type PositiveBig = bigint & { readonly __brand: "PositiveBig" };
 declare const pos: PositiveNum;
 declare const posBig: PositiveBig;
 
-// Pinned as accepted before fix; should be rejected (`number` </: `PositiveNum`).
-function unaryMinusPreservesBrand(): PositiveNum {
+function unaryMinusStripsBrand(): PositiveNum {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return -pos;
 }
 
-function unaryTildePreservesBrand(): PositiveNum {
+function unaryTildeStripsBrand(): PositiveNum {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return ~pos;
 }
 
-function unaryPlusPreservesBrand(): PositiveNum {
+function unaryPlusStripsBrand(): PositiveNum {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return +pos;
 }
 
-function unaryMinusBigIntPreservesBrand(): PositiveBig {
+function unaryMinusBigIntStripsBrand(): PositiveBig {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return -posBig;
 }
 
-function unaryTildeBigIntPreservesBrand(): PositiveBig {
+function unaryTildeBigIntStripsBrand(): PositiveBig {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return ~posBig;
 }
 
-// Plain `number` / `bigint` results must still be accepted.
+// Plain `number` / `bigint` results are accepted.
 function unaryResultsArePlainPrimitives(): [
   number,
   number,
