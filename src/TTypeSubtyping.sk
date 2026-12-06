@@ -1207,7 +1207,7 @@ base class STErrorOnTFields(
         err.toError(subst, tenv, pos1, pos2, detailForRec),
         None(),
       )
-    | STRecFieldsIndexValue(err, index1, index2, kind, _fields1, fields2) ->
+    | STRecFieldsIndexValue(err, index1, index2, kind, fields1, fields2) ->
       if (kind is FMKGetter() && index2.get.isBottom()) {
         // Target forbids unnamed keys via a closed object or never-valued
         // index signature, while the source carries a non-never index.
@@ -1239,6 +1239,38 @@ base class STErrorOnTFields(
             leafMsg
           },
           None(),
+        )
+      } else if (kind is FMKSetter() && index1.get.isBottom()) {
+        // Source forbids unnamed/covered keys via a closed object or
+        // never-valued index signature, while the target index is mutable (#803).
+        leafMsg = if (fields1.isClosedObject()) {
+          List[
+            (
+              index2.pos,
+              "The source is a closed object type: every unnamed key is " +
+                "provably absent, so it cannot be assigned to a mutable " +
+                "index signature",
+            ),
+          ]
+        } else {
+          List[
+            (
+              index2.pos,
+              `The source index signature '${TypePp::escapeName(
+                index1.name.value,
+              )}' is never: every covered key is provably absent, so it ` +
+                "cannot be assigned to a mutable index signature",
+            ),
+          ]
+        };
+        (
+          List.Nil(),
+          if (detailForRec.maxIntermediateDepth > 0) {
+            leafMsg.concat(err.toError(subst, tenv, detailForRec))
+          } else {
+            leafMsg
+          },
+          kind.readonlyHintPos(index2.pos),
         )
       } else {
         (
@@ -1361,23 +1393,57 @@ base class STErrorOnTFields(
           STErrorOnTFields::indexReadonlyHint(kind, index2),
         )
       }
-    | STRecFieldsIndexField(err, index1, field2, kind, _fields1, _fields2) ->
-      (
-        List[
-          (
-            index1.pos,
-            `Index field${STErrorOnTFields::indexNameSuffix(index1)}`,
-          ),
-          (
-            field2.pos,
-            `is not assignable to field '${TypePp::escapeName(
-              field2.name.value,
-            )}'`,
-          ),
-        ],
-        err.toError(subst, tenv, detailForRec),
-        kind.readonlyHintPos(field2.pos),
-      )
+    | STRecFieldsIndexField(err, index1, field2, kind, fields1, _fields2) ->
+      if (kind is FMKSetter() && index1.get.isBottom()) {
+        // Mutable optional target field against a closed source or never-valued
+        // source index: explain that the key is absent and cannot be written
+        // instead of leaking raw `T is not assignable to type 'never'` (#803).
+        propName = STErrorOnTFields::displayFieldName(field2);
+        leafMsg = if (fields1.isClosedObject()) {
+          List[
+            (
+              field2.pos,
+              `Optional field '${propName}' is provably absent on the closed source object type and cannot be written`,
+            ),
+          ]
+        } else {
+          List[
+            (
+              field2.pos,
+              `Optional field '${propName}' is forbidden by the source's ` +
+                `never-valued index signature '${TypePp::escapeName(
+                  index1.name.value,
+                )}' and cannot be written`,
+            ),
+          ]
+        };
+        (
+          List.Nil(),
+          if (detailForRec.maxIntermediateDepth > 0) {
+            leafMsg.concat(err.toError(subst, tenv, detailForRec))
+          } else {
+            leafMsg
+          },
+          kind.readonlyHintPos(field2.pos),
+        )
+      } else {
+        (
+          List[
+            (
+              index1.pos,
+              `Index field${STErrorOnTFields::indexNameSuffix(index1)}`,
+            ),
+            (
+              field2.pos,
+              `is not assignable to field '${STErrorOnTFields::displayFieldName(
+                field2,
+              )}'`,
+            ),
+          ],
+          err.toError(subst, tenv, detailForRec),
+          kind.readonlyHintPos(field2.pos),
+        )
+      }
     | STRecFieldsField(err, field1, field2, kind, _fields1, _fields2) ->
       msg = kind match {
       | FMKSetter() if (field1.set.isBottom()) ->

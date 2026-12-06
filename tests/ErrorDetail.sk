@@ -432,8 +432,8 @@ fun testClosedExcessAndNeverIndexSubtypingDetail(): void {
 
 @test
 fun testClosedSourceIntoMutableTargetsSubtypingDetail(): void {
-  // Closed<T> into mutable string index signature: currently prints raw
-  // `Type 'number' is not assignable to type 'never'` at default detail.
+  // Closed<T> into mutable string index signature: explains closedness and
+  // preserves the readonly hint and full-detail `number <: never` witness.
   closedIntoMutableIndex =
     "function f(x: Closed<{ a: number }>): { [k: string]: number } {\n" +
     "  return x;\n" +
@@ -444,11 +444,29 @@ fun testClosedSourceIntoMutableTargetsSubtypingDetail(): void {
       SKJS.STErrorDetail::default,
     ),
     Array[
+      "Type 'Closed<{ a: number; }>'",
+      "is not assignable to type '{ [k: string]: number; }'",
+      "The source is a closed object type: every unnamed key is provably absent, so it cannot be assigned to a mutable index signature",
+      "This would not be an error if this field were readonly",
+    ],
+    "default detail for Closed<T> into mutable index",
+  );
+  SKTest.expectEq(
+    renderSingleSubtypingErrorAt(
+      closedIntoMutableIndex,
+      SKJS.STErrorDetail::full,
+    ),
+    Array[
+      "Type 'Closed<{ a: ...; }>'",
+      "is not assignable to type '{ [k: string]: number; }'",
+      "Type 'Closed<{ a: number; }>'",
+      "is not assignable to type '{ [k: string]: number; }'",
+      "The source is a closed object type: every unnamed key is provably absent, so it cannot be assigned to a mutable index signature",
       "Type 'number'",
       "is not assignable to type 'never'",
       "This would not be an error if this field were readonly",
     ],
-    "default detail for Closed<T> into mutable index",
+    "full detail for Closed<T> into mutable index",
   );
 
   // Never-valued source index into mutable index signature.
@@ -462,8 +480,9 @@ fun testClosedSourceIntoMutableTargetsSubtypingDetail(): void {
       SKJS.STErrorDetail::default,
     ),
     Array[
-      "Type 'number'",
-      "is not assignable to type 'never'",
+      "Type '{ a: number; readonly [k: string]: never; }'",
+      "is not assignable to type '{ [k: string]: number; }'",
+      "The source index signature 'k' is never: every covered key is provably absent, so it cannot be assigned to a mutable index signature",
       "This would not be an error if this field were readonly",
     ],
     "default detail for never-index source into mutable index",
@@ -480,11 +499,29 @@ fun testClosedSourceIntoMutableTargetsSubtypingDetail(): void {
       SKJS.STErrorDetail::default,
     ),
     Array[
+      "Type 'Closed<{ readonly a: number; }>'",
+      "is not assignable to type '{ readonly a: number; b?: number; }'",
+      "Optional field 'b' is provably absent on the closed source object type and cannot be written",
+      "This would not be an error if this field were readonly",
+    ],
+    "default detail for Closed<T> into mutable optional field",
+  );
+  SKTest.expectEq(
+    renderSingleSubtypingErrorAt(
+      closedIntoMutableOptField,
+      SKJS.STErrorDetail::full,
+    ),
+    Array[
+      "Type 'Closed<{ readonly a: ...; }>'",
+      "is not assignable to type '{ readonly a: number; b?: number; }'",
+      "Type 'Closed<{ readonly a: number; }>'",
+      "is not assignable to type '{ readonly a: number; b?: number; }'",
+      "Optional field 'b' is provably absent on the closed source object type and cannot be written",
       "Type 'number'",
       "is not assignable to type 'never'",
       "This would not be an error if this field were readonly",
     ],
-    "default detail for Closed<T> into mutable optional field",
+    "full detail for Closed<T> into mutable optional field",
   );
 
   // Closed<T> into mutable optional unique-symbol field.
@@ -499,8 +536,9 @@ fun testClosedSourceIntoMutableTargetsSubtypingDetail(): void {
       SKJS.STErrorDetail::default,
     ),
     Array[
-      "Type 'number'",
-      "is not assignable to type 'never'",
+      "Type 'Closed<{ readonly a: number; }>'",
+      "is not assignable to type '{ readonly a: number; [typeof sym]?: number; }'",
+      "Optional field '[typeof sym]' is provably absent on the closed source object type and cannot be written",
       "This would not be an error if this field were readonly",
     ],
     "default detail for Closed<T> into mutable optional symbol field",
@@ -517,8 +555,9 @@ fun testClosedSourceIntoMutableTargetsSubtypingDetail(): void {
       SKJS.STErrorDetail::default,
     ),
     Array[
-      "Type 'number'",
-      "is not assignable to type 'never'",
+      "Type '{ readonly a: number; readonly [k: string]: never; }'",
+      "is not assignable to type '{ readonly a: number; b?: number; }'",
+      "Optional field 'b' is forbidden by the source's never-valued index signature 'k' and cannot be written",
       "This would not be an error if this field were readonly",
     ],
     "default detail for never-index source into mutable optional field",

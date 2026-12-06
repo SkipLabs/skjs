@@ -556,9 +556,10 @@ function testClosedMutableFieldIntoMutableIndex(
   x: Closed<{ a: number }>,
 ): void {
   // @skjs-expect-error Type of value is not assignable to the variable's type annotation
-  // @skjs-expect-error-line2 Type 'number'
-  // @skjs-expect-error-line3 is not assignable to type 'never'
-  // @skjs-expect-error-line4 This would not be an error if this field were readonly
+  // @skjs-expect-error-line2 Type 'Closed<{ a: number; }>'
+  // @skjs-expect-error-line3 is not assignable to type '{ [k: string]: number; }'
+  // @skjs-expect-error-line4 The source is a closed object type: every unnamed key is provably absent, so it cannot be assigned to a mutable index signature
+  // @skjs-expect-error-line5 This would not be an error if this field were readonly
   const m: { [k: string]: number } = x;
 }
 
@@ -805,52 +806,53 @@ function testClosedOpenUnionDestructuringMissingKey(
 
 // ============================================================================
 // Closed / never-index source into mutable targets (SkipLabs/skjs#803):
-// Pinning current behavior for Closed<T> / never-valued source indexes into
-// mutable index signatures and mutable optional fields.
+// Closed<T> / never-valued source indexes into mutable index signatures and
+// mutable optional fields explain closedness / never-index absence and keep
+// the readonly hint.
 // ============================================================================
 
 function testNeverIndexSourceIntoMutableIndex(x: {
   a: number;
   readonly [k: string]: never;
 }): void {
-  // Currently prints raw `Type 'number' is not assignable to type 'never'`.
   // @skjs-expect-error Type of value is not assignable to the variable's type annotation
-  // @skjs-expect-error-line2 Type 'number'
-  // @skjs-expect-error-line3 is not assignable to type 'never'
-  // @skjs-expect-error-line4 This would not be an error if this field were readonly
+  // @skjs-expect-error-line2 Type '{ a: number; readonly [k: string]: never; }'
+  // @skjs-expect-error-line3 is not assignable to type '{ [k: string]: number; }'
+  // @skjs-expect-error-line4 The source index signature 'k' is never: every covered key is provably absent, so it cannot be assigned to a mutable index signature
+  // @skjs-expect-error-line5 This would not be an error if this field were readonly
   const m: { [k: string]: number } = x;
 }
 
 function testClosedIntoMutableNumberIndex(
   x: Closed<{ readonly a: number }>,
 ): void {
-  // Currently prints raw `Type 'number' is not assignable to type 'never'`.
   // @skjs-expect-error Type of value is not assignable to the variable's type annotation
-  // @skjs-expect-error-line2 Type 'number'
-  // @skjs-expect-error-line3 is not assignable to type 'never'
-  // @skjs-expect-error-line4 This would not be an error if this field were readonly
+  // @skjs-expect-error-line2 Type 'Closed<{ readonly a: number; }>'
+  // @skjs-expect-error-line3 is not assignable to type '{ [k: number]: number; }'
+  // @skjs-expect-error-line4 The source is a closed object type: every unnamed key is provably absent, so it cannot be assigned to a mutable index signature
+  // @skjs-expect-error-line5 This would not be an error if this field were readonly
   const m: { [k: number]: number } = x;
 }
 
 function testClosedIntoMutableOptionalField(
   x: Closed<{ readonly a: number }>,
 ): void {
-  // Currently prints raw `Type 'number' is not assignable to type 'never'` without naming `b`.
   // @skjs-expect-error Type of value is not assignable to the variable's type annotation
-  // @skjs-expect-error-line2 Type 'number'
-  // @skjs-expect-error-line3 is not assignable to type 'never'
-  // @skjs-expect-error-line4 This would not be an error if this field were readonly
+  // @skjs-expect-error-line2 Type 'Closed<{ readonly a: number; }>'
+  // @skjs-expect-error-line3 is not assignable to type '{ readonly a: number; b?: number; }'
+  // @skjs-expect-error-line4 Optional field 'b' is provably absent on the closed source object type and cannot be written
+  // @skjs-expect-error-line5 This would not be an error if this field were readonly
   const o: { readonly a: number; b?: number } = x;
 }
 
 function testClosedIntoMutableOptionalSymbolField(
   x: Closed<{ readonly a: number }>,
 ): void {
-  // Currently prints raw `Type 'number' is not assignable to type 'never'` without naming `[typeof sym]`.
   // @skjs-expect-error Type of value is not assignable to the variable's type annotation
-  // @skjs-expect-error-line2 Type 'number'
-  // @skjs-expect-error-line3 is not assignable to type 'never'
-  // @skjs-expect-error-line4 This would not be an error if this field were readonly
+  // @skjs-expect-error-line2 Type 'Closed<{ readonly a: number; }>'
+  // @skjs-expect-error-line3 is not assignable to type '{ readonly a: number; [typeof sym]?: number; }'
+  // @skjs-expect-error-line4 Optional field '[typeof sym]' is provably absent on the closed source object type and cannot be written
+  // @skjs-expect-error-line5 This would not be an error if this field were readonly
   const o: { readonly a: number; [sym]?: number } = x;
 }
 
@@ -858,10 +860,10 @@ function testNeverIndexSourceIntoMutableOptionalField(x: {
   readonly a: number;
   readonly [k: string]: never;
 }): void {
-  // Currently prints raw `Type 'number' is not assignable to type 'never'` without naming `b`.
   // @skjs-expect-error Type of value is not assignable to the variable's type annotation
-  // @skjs-expect-error-line2 Type 'number'
-  // @skjs-expect-error-line3 is not assignable to type 'never'
-  // @skjs-expect-error-line4 This would not be an error if this field were readonly
+  // @skjs-expect-error-line2 Type '{ readonly a: number; readonly [k: string]: never; }'
+  // @skjs-expect-error-line3 is not assignable to type '{ readonly a: number; b?: number; }'
+  // @skjs-expect-error-line4 Optional field 'b' is forbidden by the source's never-valued index signature 'k' and cannot be written
+  // @skjs-expect-error-line5 This would not be an error if this field were readonly
   const o: { readonly a: number; b?: number } = x;
 }
