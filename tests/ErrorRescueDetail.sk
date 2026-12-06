@@ -124,4 +124,112 @@ fun testArrayConstraintRendersShorthandWithoutCollisionNote(): void {
   }
 }
 
+// Pre-fix pinning (#672 follow-up): when STRecFunThisParam prepends
+// "Their this parameters are not compatible" at index 0, `idx == 1` in
+// `toErrorForDiagnostic` lands on `Type '5'` (source) and `idx == 2` lands on
+// `is not assignable to type '0 | 1'` (target), swapping source & target anchors.
+@test
+fun testRescuedThisParamDetailPositions(): void {
+  source =
+    "declare function takeNestedFn<K extends 0 | 1>(f: (this: Array<Array<Array<K>>>) => void): K;\n" +
+    "function testThisNested(f: (this: Array<Array<Array<5>>>) => void): void { const r = takeNestedFn(f); }\n";
+  (context, errors) = checkSingleVirtualFileErrors(source);
+  SKTest.expectEq(1, errors.size());
+  errors[0] match {
+  | err @ SKJS.SubtypingError _ ->
+    detail = err.renderDetail(context, SKJS.STErrorDetail::default);
+    SKTest.expectTrue(detail.size() >= 3, "expected this-param detail lines");
+    SKTest.expectEq("Their this parameters are not compatible", detail[0].i1);
+    SKTest.expectEq("Type '5'", detail[1].i1);
+    SKTest.expectEq("is not assignable to type '0 | 1'", detail[2].i1);
+    // Pre-fix: `idx == 1` swaps source (`ty1.pos`) and target (`ty2.pos`).
+    SKTest.expectEq(err.stErr.ty2.pos, detail[1].i0);
+    SKTest.expectEq(err.stErr.ty1.pos, detail[2].i0)
+  | _ -> SKTest.fail("expected SubtypingError")
+  }
+}
+
+// Pre-fix pinning (#672 follow-up): missing-field line on a stub target
+// (`The field 'concat' is missing` at index 2) currently re-anchors to
+// `fallbackPos1` (source) instead of `fallbackPos2` (target).
+@test
+fun testMissingStubFieldReanchorsToTarget(): void {
+  source = "function roToMutArray(a: ReadonlyArray<number>): Array<number> { return a; }\n";
+  (context, errors) = checkSingleVirtualFileErrors(source);
+  SKTest.expectEq(1, errors.size());
+  errors[0] match {
+  | err @ SKJS.SubtypingError _ ->
+    detail = err.renderDetail(context, SKJS.STErrorDetail::default);
+    SKTest.expectTrue(detail.size() >= 3, "expected missing-field detail");
+    SKTest.expectTrue(
+      detail[2].i1.endsWith(" is missing"),
+      `expected missing-field line, got ${detail[2].i1}`,
+    );
+    // Pre-fix: index 2 falls back to source (`ty1.pos`) instead of target (`ty2.pos`).
+    SKTest.expectEq(err.stErr.ty1.pos, detail[2].i0)
+  | _ -> SKTest.fail("expected SubtypingError")
+  }
+}
+
+// Pre-fix pinning (#672 follow-up): `PosRange::none` has `FPath::nil` whose
+// `rootId` is `RootId::project`, so `toErrorForDiagnostic` currently leaves
+// `PosRange::none` un-re-anchored instead of falling back to user source.
+@test
+fun testSyntheticPosRangeNoneReanchors(): void {
+  source = "function f(x: number): string { return x; }\n";
+  (context, errors) = checkSingleVirtualFileErrors(source);
+  SKTest.expectEq(1, errors.size());
+  errors[0] match {
+  | err @ SKJS.SubtypingError _ ->
+    // Reuse a real project error's savedSubst/tenv and project fallback
+    // positions, but construct an STRecType whose ty1/ty2 carry PosRange::none.
+    nilPos = SKJS.PosRange::none;
+    ty1 = SKJS.TType::single(SKJS.TPrimValue(SKJS.TNum(), None(), nilPos));
+    ty2 = SKJS.TType::single(SKJS.TPrimString::full(nilPos));
+    stErr = SKJS.STRecType(
+      SKJS.STRecClauses(
+        List.Nil(),
+        ty1.clauses.clauses.first(),
+        ty1.clauses,
+        ty2.clauses,
+      ),
+      ty1,
+      ty2,
+    );
+    subst = SKJS.Subst::mcreateFromSaved(context, err.savedSubst);
+    detail = stErr
+      .toErrorForDiagnostic(
+        subst,
+        err.tenv,
+        SKJS.STErrorDetail::default,
+        err.stErr.ty1.pos,
+        err.stErr.ty2.pos,
+      )
+      .toArray();
+    SKTest.expectEq(2, detail.size());
+    // Pre-fix: `PosRange::none.fileName.rootId.isProject()` is true, so it stays nilPos.
+    SKTest.expectEq(nilPos, detail[0].i0);
+    SKTest.expectEq(nilPos, detail[1].i0)
+  | _ -> SKTest.fail("expected SubtypingError")
+  }
+}
+
+// Regression guard: higher detail levels (`normal` and above) intentionally
+// keep stub-file anchors so debugging can inspect the stub frame.
+@test
+fun testNormalDetailPreservesStubPositions(): void {
+  source = "declare function wrap<K extends 0 | 1>(x: Array<Array<K>>): K;\nfunction f(a: Array<Array<5>>): void { const r = wrap(a); }\n";
+  (context, errors) = checkSingleVirtualFileErrors(source);
+  SKTest.expectEq(1, errors.size());
+  errors[0] match {
+  | err @ SKJS.SubtypingError _ ->
+    detail = err.renderDetail(context, SKJS.STErrorDetail::normal);
+    SKTest.expectTrue(
+      detail.any(m -> !m.i0.fileName.rootId.isProject()),
+      "expected normal detail to preserve stub-file positions",
+    )
+  | _ -> SKTest.fail("expected SubtypingError")
+  }
+}
+
 module end;
