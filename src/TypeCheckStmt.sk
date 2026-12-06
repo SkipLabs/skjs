@@ -231,15 +231,24 @@ extension class TypeChecker {
         (e, false),
       );
       elseEpoch = tcenv.state.effectEpoch;
-      tcenv.setEffectEpoch(if (thenEpoch > elseEpoch) thenEpoch else elseEpoch);
-      // A branch that cannot complete normally is not a path out of the `if`:
+      condTauto = TautologyCheck::expr(e);
+      // A branch that cannot complete normally — or is statically dead under a
+      // literal `true`/`false` condition — is not a path out of the `if`:
       // a return/throw branch never re-joins the flow, one that loops forever
       // never leaves, and a break/continue branch re-joins after the enclosing
       // switch or loop — through its jump edge, which carries the state at the
-      // jump to that merge. So only a branch that can fall through contributes
-      // its scope here, and a jump guard (`if (x === undefined) continue;`)
-      // leaves the other branch's narrowing to survive alone.
-      (term1.mayFallthrough, term2.mayFallthrough) match {
+      // jump to that merge. So only a live branch that can fall through
+      // contributes its scope and call-invalidation epoch here.
+      tcenv.setEffectEpoch(
+        condTauto match {
+        | TCAlwaysTrue() -> thenEpoch
+        | TCAlwaysFalse() -> elseEpoch
+        | TCTop() -> if (thenEpoch > elseEpoch) thenEpoch else elseEpoch
+        },
+      );
+      thenFallthrough = term1.mayFallthrough && !(condTauto is TCAlwaysFalse());
+      elseFallthrough = term2.mayFallthrough && !(condTauto is TCAlwaysTrue());
+      (thenFallthrough, elseFallthrough) match {
       | (false, false) -> void
       | (false, true) -> tcenv.popScopeReplace(scope2)
       | (true, false) -> tcenv.popScopeReplace(scope1)

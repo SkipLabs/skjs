@@ -5523,7 +5523,18 @@ extension class TypeChecker {
           t2 = this.expr(tcenv, e2, true);
           (t2, this.stableAliasExprType(tcenv, e2, t2))
         });
-        tcenv.popScope(this, branch2);
+        // Literal `true`/`false` left operands statically decide whether `e2`
+        // runs: promote its scope directly when it always runs, and drop its
+        // scope and call-invalidation epoch when it always short-circuits.
+        (TautologyCheck::expr(e1), continuationTarget) match {
+        | (TCAlwaysTrue(), true)
+        | (TCAlwaysFalse(), false) ->
+          tcenv.popScopeReplace(branch2)
+        | (TCAlwaysFalse(), true)
+        | (TCAlwaysTrue(), false) ->
+          tcenv.setEffectEpoch(e1EndEpoch)
+        | _ -> tcenv.popScope(this, branch2)
+        };
         tcenv.setShortCircuitEpoch(pos, (e1EndEpoch, tcenv.state.effectEpoch));
         // In `boolean` mode the operator must produce a boolean, so the right
         // operand is required to be boolean too. In the relaxed/javascript modes
@@ -6493,11 +6504,24 @@ extension class TypeChecker {
         (r, this.stableAliasExprType(tcenv, e3, r))
       });
       elseEpoch = tcenv.state.effectEpoch;
-      tcenv.setEffectEpoch(if (thenEpoch > elseEpoch) thenEpoch else elseEpoch);
+      condTauto = TautologyCheck::expr(e1);
 
-      // Exactly one branch runs. Retain either branch's writes and establish
-      // definite assignment only when both branches establish it.
-      tcenv.mergeScope(this, trueScope, falseScope);
+      // Exactly one branch runs. When the condition is a literal `true`/`false`,
+      // only the live arm's scope and call-invalidation epoch survive (while
+      // `composeSelectionType` still keeps both arms' types, matching tsc).
+      condTauto match {
+      | TCAlwaysTrue() ->
+        tcenv.setEffectEpoch(thenEpoch);
+        tcenv.popScopeReplace(trueScope)
+      | TCAlwaysFalse() ->
+        tcenv.setEffectEpoch(elseEpoch);
+        tcenv.popScopeReplace(falseScope)
+      | TCTop() ->
+        tcenv.setEffectEpoch(
+          if (thenEpoch > elseEpoch) thenEpoch else elseEpoch,
+        );
+        tcenv.mergeScope(this, trueScope, falseScope)
+      };
 
       this.composeSelectionType(
         tcenv,

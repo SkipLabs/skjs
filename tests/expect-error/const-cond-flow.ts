@@ -1,5 +1,5 @@
-// Pinning tests for constant `true` / `false` control-flow pruning in `if`,
-// ternary (`?:`), `&&`, and `||`:
+// Tests for constant `true` / `false` control-flow pruning in `if`, ternary
+// (`?:`), `&&`, and `||`:
 // - A branch guarded by literal `true` always runs (establishes definite
 //   assignment), while the opposing dead branch neither leaks writes nor
 //   invalidates outer field refinements.
@@ -21,7 +21,6 @@ function ifTrueDefiniteAssign(): number {
   if (true) {
     y = 1;
   }
-  // @skjs-expect-error Variable 'y' is used before being assigned
   return y;
 }
 
@@ -32,7 +31,6 @@ function ifFalseElseDefiniteAssign(): number {
   } else {
     y = 2;
   }
-  // @skjs-expect-error Variable 'y' is used before being assigned
   return y;
 }
 
@@ -44,7 +42,6 @@ function ifTrueDeadElseWriteNoLeak(a: "a", b: "b"): "a" {
   } else {
     y = b;
   }
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return y;
 }
 
@@ -54,7 +51,6 @@ function ifFalseDeadThenWriteNoLeak(a: "a", b: "b"): "a" {
   if (false) {
     y = b;
   }
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return y;
 }
 
@@ -67,7 +63,6 @@ function ifTrueDeadElseCallDoesNotInvalidate(o: { v: string | null }): string {
   } else {
     const _ = mutateBox(o);
   }
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return o.v;
 }
 
@@ -78,7 +73,6 @@ function ifFalseDeadThenCallDoesNotInvalidate(o: { v: string | null }): string {
   if (false) {
     const _ = mutateBox(o);
   }
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return o.v;
 }
 
@@ -86,14 +80,12 @@ function ifFalseDeadThenCallDoesNotInvalidate(o: { v: string | null }): string {
 function ternaryTrueDefiniteAssign(): number {
   let y: number;
   const _ = true ? (y = 1) : 0;
-  // @skjs-expect-error Variable 'y' is used before being assigned
   return y;
 }
 
 function ternaryFalseDefiniteAssign(): number {
   let y: number;
   const _ = false ? 0 : (y = 2);
-  // @skjs-expect-error Variable 'y' is used before being assigned
   return y;
 }
 
@@ -101,7 +93,6 @@ function ternaryTrueDeadElseWriteNoLeak(a: "a", b: "b"): "a" {
   let y: "a" | "b" = a;
   y = a;
   const _ = true ? 1 : (y = b);
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return y;
 }
 
@@ -109,7 +100,6 @@ function ternaryFalseDeadThenWriteNoLeak(a: "a", b: "b"): "a" {
   let y: "a" | "b" = a;
   y = a;
   const _ = false ? (y = b) : 1;
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return y;
 }
 
@@ -120,7 +110,6 @@ function ternaryTrueDeadElseCallDoesNotInvalidate(o: {
     return "empty";
   }
   const _ = true ? 1 : mutateBox(o);
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return o.v;
 }
 
@@ -131,7 +120,6 @@ function ternaryFalseDeadThenCallDoesNotInvalidate(o: {
     return "empty";
   }
   const _ = false ? mutateBox(o) : 1;
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return o.v;
 }
 
@@ -146,14 +134,12 @@ function ternaryConstResultKeepsUnion(): number {
 function andTrueDefiniteAssign(): number {
   let y: number;
   const _ = true && (y = 1);
-  // @skjs-expect-error Variable 'y' is used before being assigned
   return y;
 }
 
 function orFalseDefiniteAssign(): number {
   let y: number;
   const _ = false || (y = 2);
-  // @skjs-expect-error Variable 'y' is used before being assigned
   return y;
 }
 
@@ -161,7 +147,6 @@ function andFalseDeadRhsWriteNoLeak(a: "a", b: "b"): "a" {
   let y: "a" | "b" = a;
   y = a;
   const _ = false && (y = b);
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return y;
 }
 
@@ -169,7 +154,6 @@ function orTrueDeadRhsWriteNoLeak(a: "a", b: "b"): "a" {
   let y: "a" | "b" = a;
   y = a;
   const _ = true || (y = b);
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return y;
 }
 
@@ -178,7 +162,6 @@ function andFalseDeadRhsCallDoesNotInvalidate(o: { v: string | null }): string {
     return "empty";
   }
   const _ = false && mutateBox(o);
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return o.v;
 }
 
@@ -187,7 +170,6 @@ function orTrueDeadRhsCallDoesNotInvalidate(o: { v: string | null }): string {
     return "empty";
   }
   const _ = true || mutateBox(o);
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return o.v;
 }
 
