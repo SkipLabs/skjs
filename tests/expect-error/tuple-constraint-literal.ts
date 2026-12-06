@@ -300,3 +300,50 @@ function unionLiteralConstraintStillRejects(): void {
   // @skjs-expect-error-line3 is not assignable to type '[0 | 2, 1 | 3]'
   const r = unionLit([1, 3]);
 }
+
+// A constrained type variable that is already closed (invariant/contravariant)
+// or frozen (inside an admissibility / tuple-arm check) must validate an
+// uncommitted array literal against its established binding rather than
+// re-matching another arm of its constraint.
+declare function unionFallback<
+  B extends [0, 1] | [2, 3],
+  K extends [B] | [[2, 3]],
+>(b: B, x: K): K;
+function frozenConstrainedTVarFallsThroughToNextArm(): void {
+  // @skjs-expect-error Array literal element 1 does not satisfy its selected storage type
+  const r = unionFallback([0, 1], [[2, 3]]);
+}
+
+declare function nestedFrozenConstrained<
+  B extends [0, 1] | [2, 3],
+  K extends [B],
+>(b: B, x: K): [B, K];
+function frozenConstrainedTVarRejectsMismatch(): void {
+  const ok = nestedFrozenConstrained([0, 1], [[0, 1]]);
+  // @skjs-expect-error Array literal element 1 does not satisfy its selected storage type
+  const bad = nestedFrozenConstrained([0, 1], [[2, 3]]);
+}
+
+declare function writeBoxConstrained<K extends [0, 1] | [2, 3]>(
+  box: { value: K },
+  v: K,
+): void;
+function closedConstrainedTVarRejectsMismatch(): void {
+  const box: { value: [0, 1] } = { value: [0, 1] };
+  writeBoxConstrained(box, [0, 1]);
+  // @skjs-expect-error Argument is not assignable to the parameter's type
+  writeBoxConstrained(box, [2, 3]);
+}
+
+declare function passToConstrained<K extends [0, 1] | [2, 3]>(
+  fn: (x: K) => void,
+  v: K,
+): void;
+function contravariantConstrainedTVarRejectsMismatch(): void {
+  const fn = (x: [0, 1]): void => {
+    const z: 0 = x[0];
+  };
+  passToConstrained(fn, [0, 1]);
+  // @skjs-expect-error Argument is not assignable to the parameter's type
+  passToConstrained(fn, [2, 3]);
+}
