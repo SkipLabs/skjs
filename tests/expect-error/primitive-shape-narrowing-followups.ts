@@ -1,5 +1,5 @@
-// Pinning tests for primitive-shape narrowing follow-ups and edge-case
-// coverage (#982 follow-up).
+// Narrowing follow-ups and edge-case coverage for primitive-inhabited
+// structural shapes (#982 follow-up).
 
 type HasReadonlyLength = { readonly length: number };
 type HasToFixed = { toFixed(d?: number): string };
@@ -7,14 +7,13 @@ type HasToString = { toString(): string };
 type SymbolOnly = { valueOf(): symbol };
 
 // 1. Sole-primitive `typeof !== prim` exclusion:
-// Currently `typeof x !== "string"` on `HasReadonlyLength` (which only admits
-// `string`) does not narrow `x` to a non-primitive object.
+// Excluding the only primitive kind that inhabits a shape proves it is a
+// non-primitive object.
 
 function solePrimTypeofLengthToObject(x: HasReadonlyLength): object | null {
   if (typeof x === "string") {
     return null;
   }
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return x;
 }
 
@@ -22,7 +21,6 @@ function solePrimTypeofLengthIn(x: HasReadonlyLength): boolean {
   if (typeof x === "string") {
     return false;
   }
-  // @skjs-expect-error The right-hand side of an 'in' expression must be an object
   return "other" in x;
 }
 
@@ -33,7 +31,6 @@ function solePrimTypeofLengthTruthy(x: HasReadonlyLength): void {
   // @skjs-expect-error A condition is expected to be of type boolean or a type with a single falsy value
   if (x) {
   } else {
-    // @skjs-expect-error Type of value is not assignable to the variable's type annotation
     const n: never = x;
   }
 }
@@ -42,7 +39,6 @@ function solePrimTypeofToFixedToObject(x: HasToFixed): object | null {
   if (typeof x === "number") {
     return null;
   }
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return x;
 }
 
@@ -52,7 +48,6 @@ function solePrimGenericLengthToObject<T>(x: {
   if (typeof x === "string") {
     return null;
   }
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return x;
 }
 

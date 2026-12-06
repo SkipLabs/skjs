@@ -4729,6 +4729,24 @@ class TFields protected {
     }
   }
 
+  // True when a primitive kind other than `excludedKind` inhabits this branch.
+  // Used by `typeof x !== prim` to narrow sole-primitive structural shapes
+  // (e.g. `{ readonly length: number }` after `typeof x !== "string"`) to
+  // non-primitive objects (`isNonPrimitive = true`).
+  fun admitsPrimitiveKindOtherThan(
+    subst: mutable Subst,
+    tenv: TEnv,
+    excludedKind: String,
+  ): Bool {
+    if (this.admitsPrimitives()) return true;
+    if (!this.mayBeInhabitedByPrimitive()) return false;
+    builtinPos = PosRange::inFile(tenv.defMap.builtinsFile());
+    this.candidatePrimitiveClassNames(false).any(name ->
+      name != excludedKind &&
+        this.admitsPrimitiveKind(subst, tenv, Name(builtinPos, name))
+    )
+  }
+
   // True when ANY non-nullish primitive inhabits this object branch (#982).
   fun admitsAnyPrimitive(subst: mutable Subst, tenv: TEnv): Bool {
     if (this.admitsPrimitives()) return true;
