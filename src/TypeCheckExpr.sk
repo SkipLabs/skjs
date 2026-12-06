@@ -6617,7 +6617,10 @@ extension class TypeChecker {
         }
       | Some(annotatedTypeAst) ->
         annotatedType = this.normalize(tcenv, annotatedTypeAst);
-        tcenv.collectErrors(() ->
+        tcenv.collectErrors(() -> {
+          isAsync.each(asyncPos ->
+            this.checkAsyncReturnType(tcenv, asyncPos, annotatedType)
+          );
           body match {
           | CBExpr(e) ->
             inferredType = this.returnExprType(tcenv, e);
@@ -6648,7 +6651,7 @@ extension class TypeChecker {
             !this.retType = Some(annotatedType);
             _ = this.block(tcenv, bl, None(), None(), Array[], true)
           }
-        );
+        });
         annotatedType
       };
       (pTypes, rType)
