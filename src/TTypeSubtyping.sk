@@ -1106,6 +1106,11 @@ base class STErrorOnTFields(
         } else {
           "Unexpected call signature"
         }
+      } else if (
+        fields2.call is CFunction() &&
+        (fields2.new is CPresent _ || fields2.new is CFunction())
+      ) {
+        "Missing constructor signature"
       } else {
         "Missing call signature"
       };

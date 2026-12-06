@@ -6,12 +6,12 @@ class Bar {
 }
 
 // A constructible target (`new () => Bar`) carries `call = CFunction()` solely
-// because constructible implies [[Call]]. Currently `STRecFieldsCall` reports
-// "Missing call signature" instead of "Missing constructor signature".
+// because constructible implies [[Call]]. `STRecFieldsCall` reports the
+// constructor signature the user actually wrote.
 function missingCtorTarget(x: { readonly a: number }): new () => Bar {
   // @skjs-expect-error Type of returned value is not assignable to the function's return type
   // @skjs-expect-error-line2 Type '{ readonly a: number; }'
   // @skjs-expect-error-line3 is not assignable to type 'new () => Bar'
-  // @skjs-expect-error-line4 Missing call signature
+  // @skjs-expect-error-line4 Missing constructor signature
   return x;
 }
