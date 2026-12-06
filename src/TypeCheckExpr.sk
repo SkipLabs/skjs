@@ -868,22 +868,19 @@ extension class TypeChecker {
       | _ -> void
       }
     };
-    // Track names already hoisted, recording the first explicit annotation (if
-    // any) so the hoisted binding starts with its declared contract when
-    // annotated, or an open TVar when unannotated.
+    // Track names already hoisted, recording only the first declaration (and
+    // its annotation, if any) in source order so a later incompatible
+    // annotation never hijacks the first declaration's type.
     byName = mutable Map<String, (Name, ?Type)>[];
     order = mutable Vector<String>[];
     for (entry in collected) {
       (name, annotOpt) = entry;
-      if (!topLexicals.contains(name.value)) {
-        byName.maybeGet(name.value) match {
-        | None() ->
-          order.push(name.value);
-          byName![name.value] = (name, annotOpt)
-        | Some((firstName, None())) if (annotOpt.isSome()) ->
-          byName![name.value] = (firstName, annotOpt)
-        | Some _ -> void
-        }
+      if (
+        !topLexicals.contains(name.value) &&
+        !byName.containsKey(name.value)
+      ) {
+        order.push(name.value);
+        byName![name.value] = (name, annotOpt)
       }
     };
     for (varName in order) {
@@ -1087,6 +1084,53 @@ extension class TypeChecker {
     )
   }
 
+  // Widen open `FromObjectField` TVars holding unbranded primitive literals
+  // (e.g. `{ a: 1 }` -> `{ a: number }`) inside an unannotated `var` binding
+  // so redeclarations across branches (`if (c) { var o = { a: 1 }; } else {
+  // var o = { a: 2 }; }`) agree at `{ a: number }` without sealing to
+  // `{ a: 1 | 2 }`. Branded literals, explicit annotations, and `as const`
+  // literals remain exact.
+  private fun widenVarObjectFieldLiterals(
+    tcenv: mutable TCEnv,
+    ty: TType,
+    seen: mutable Set<TVarID>,
+  ): void {
+    for (inst in ty.insts) {
+      inst match {
+      | tvar @ TVar _ ->
+        if (seen.maybeInsert(tvar.identity())) {
+          if (
+            tcenv.subst.isOpen(tvar) &&
+            tcenv.subst.getOrigin(tvar) is Some(FromObjectField _)
+          ) {
+            tcenv.subst.peek(this, tvar).each(boundTy -> {
+              widened = boundTy.widenUnbrandedLiterals(tcenv.subst, this);
+              if (widened != boundTy) {
+                tcenv.subst.grow(this, tvar, widened, Contravariant())
+              } else {
+                this.widenVarObjectFieldLiterals(tcenv, boundTy, seen)
+              }
+            })
+          }
+        }
+      | _ -> void
+      }
+    };
+    ty.getSTypes(tcenv.subst, this, Covariant()).each(stypes ->
+      for (stype in stypes.values()) {
+        stype match {
+        | obj @ TObject _ ->
+          for (branch in obj.getBranches()) {
+            for (field in branch.fields.values()) {
+              this.widenVarObjectFieldLiterals(tcenv, field.get, seen)
+            }
+          }
+        | _ -> void
+        }
+      }
+    )
+  }
+
   // Bind a single `var` identifier at its declaration site. The binding itself
   // was already hoisted to the enclosing function body's scope (or shares a
   // parameter's binding). Here we:
@@ -1134,29 +1178,23 @@ extension class TypeChecker {
       )
     | Some((declName, ref)) ->
       // If this `var` binding comes from a fresh object literal field's
-      // growable TVar (`var { a } = { a: 0 }`), widen its literal primitive
-      // bound to the base primitive (`number` / `string` / `boolean` / `bigint`),
-      // matching TypeScript's mutable-binding widening for `var`.
+      // growable TVar (`var { a } = { a: 0 }`), widen its unbranded literal
+      // primitive bound to the base primitive, matching TypeScript's
+      // mutable-binding widening for `var` while preserving branded literals.
       !type = type.getSingleVar() match {
       | Some(
         tvar,
       ) if (tcenv.subst.getOrigin(tvar) is Some(FromObjectField _)) ->
         tcenv.subst.peek(this, tvar) match {
         | Some(boundTy) ->
-          boundTy.getSTypes(tcenv.subst, this, Covariant()).flatMap(s ->
-            s.singleElt()
-          ) match {
-          | Some(TPrimBool(Some _, p)) -> TType::single(TPrimBool::full(p))
-          | Some(TPrimSymbol(Some _, p)) -> TType::single(TPrimSymbol::full(p))
-          | Some(TPrimBigInt(Some _, p)) -> TType::single(TPrimBigInt::full(p))
-          | Some(TPrimNum(Some _, p)) -> TType::single(TPrimNum::full(p))
-          | Some(TPrimString(PDLits _, p)) ->
-            TType::single(TPrimString::full(p))
-          | _ -> type
-          }
+          widened = boundTy.widenUnbrandedLiterals(tcenv.subst, this);
+          if (widened != boundTy) widened else type
         | None() -> type
         }
       | _ -> type
+      };
+      if (!hasDeclaredContract) {
+        this.widenVarObjectFieldLiterals(tcenv, type, mutable Set[])
       };
       // Determine whether the hoisted `var` already has an established type
       // (from an explicit annotation, a function parameter, or an earlier
@@ -1178,6 +1216,15 @@ extension class TypeChecker {
           }
         | None() -> false
         });
+      // A pre-declaration assignment (`x = "bad"; var x = 1;`) may have already
+      // populated the hoisted `FromUntypedVar` before any `var` declaration
+      // ran. That first declaration (`local.pos == declName.pos`) is not a
+      // *subsequent* declaration, so check it via `writeVar` (TS2322) rather
+      // than emitting a self-pointing TS2403.
+      isFirstDeclAfterPreWrite =
+        !declHasContract &&
+        !tcenv.state.hoistedVarContracts.containsKey(declName.pos) &&
+        local.pos == declName.pos;
       if (isUnsettledVar) {
         // First declaration of an unannotated hoisted `var` establishes its
         // contract (for both later redeclarations and writes across branches).
@@ -1186,6 +1233,36 @@ extension class TypeChecker {
         tcenv.scope.refineVarContract(local, type, newHasContract);
         if (isLocalObject && !tcenv.scope.isThroughLoop(local)) {
           tcenv.setLocalObject(declName.pos, LOCanGrow(None()))
+        }
+      } else if (isFirstDeclAfterPreWrite) {
+        if (hasDeclaredContract || isVarInit) {
+          matDecl = (mutable MaterializeScratchType()).type(
+            (tcenv.subst, this),
+            declType,
+          );
+          matType = (mutable MaterializeScratchType()).type(
+            (tcenv.subst, this),
+            type,
+          );
+          if (
+            this.materializeSubtypeDecision(
+              tcenv,
+              local.pos,
+              matType,
+              matDecl,
+            ) &&
+            this.materializeSubtypeDecision(tcenv, local.pos, matDecl, matType)
+          ) {
+            newHasContract = hasDeclaredContract || type.isConcretePrimitive();
+            tcenv.setHoistedVarContract(declName.pos, type, newHasContract);
+            tcenv.scope.refineVarContract(local, type, newHasContract)
+          } else {
+            // Establish the concrete type already inferred from the
+            // pre-declaration assignment so `writeVar` below diagnoses the
+            // mismatch as TS2322 instead of silently widening the open TVar.
+            tcenv.setHoistedVarContract(declName.pos, matDecl, true);
+            tcenv.scope.refineVarContract(local, matDecl, true)
+          }
         }
       } else {
         // Ensure this scope's ref carries the established contract if it came
@@ -1197,11 +1274,28 @@ extension class TypeChecker {
           tcenv.scope.refineVarContract(local, declType, declHasContract)
         };
         // Check TS2403: subsequent `var` declarations must have the same type
-        // as the existing binding (mutual subtyping).
+        // as the existing binding (mutual subtyping). Materialize open field
+        // TVars and delayed array literals so fresh object/array literals
+        // (`var o = { a: 1 }; var o = { a: 2 };`) compare at their widened
+        // types matching TypeScript while keeping explicit annotations and
+        // `as const` literals exact.
         if (hasDeclaredContract || isVarInit) {
+          matDecl = (mutable MaterializeScratchType()).type(
+            (tcenv.subst, this),
+            declType,
+          );
+          matType = (mutable MaterializeScratchType()).type(
+            (tcenv.subst, this),
+            type,
+          );
           sameType =
-            this.materializeSubtypeDecision(tcenv, local.pos, type, declType) &&
-            this.materializeSubtypeDecision(tcenv, local.pos, declType, type);
+            this.materializeSubtypeDecision(
+              tcenv,
+              local.pos,
+              matType,
+              matDecl,
+            ) &&
+            this.materializeSubtypeDecision(tcenv, local.pos, matDecl, matType);
           if (!sameType) {
             tcenv.error(
               Array[
@@ -1211,8 +1305,8 @@ extension class TypeChecker {
                     local.value
                   }' must be of type ${this.ppType(
                     tcenv,
-                    declType,
-                  )}, but here has type ${this.ppType(tcenv, type)}`,
+                    matDecl,
+                  )}, but here has type ${this.ppType(tcenv, matType)}`,
                 ),
                 (declName.pos, "Previous declaration was here"),
               ],
