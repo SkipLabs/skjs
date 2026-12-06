@@ -249,3 +249,182 @@ function closedWithPrivateToReadonlyIndex(x: Closed<WithPrivateField>): {
   // @skjs-expect-error-line4 Field 'secret' has incompatible accessibility with the target type
   return x;
 }
+
+// ============================================================================
+// #741 follow-ups: mutable binding widening & additional edge cases
+// ============================================================================
+
+// --- Unannotated mutable `let` bindings initialized with `new C()` ---
+// Currently pinned pre-fix: `let x = new KnownClass()` keeps the closed fresh
+// instance type, so reassigning a subclass fails.
+
+function mutableLetReassignSubclass(cond: boolean): KnownClass {
+  let x = new KnownClass();
+  if (cond) {
+    // @skjs-expect-error Type is not assignable to the variable's type
+    x = new KnownChild();
+  }
+  return x;
+}
+
+function mutableLetTernaryReassignSubclass(cond: boolean): KnownClass {
+  let x = cond ? new KnownClass() : new KnownClass();
+  // @skjs-expect-error Type is not assignable to the variable's type
+  x = new KnownChild();
+  return x;
+}
+
+function mutableLetFromConstReassignSubclass(): KnownClass {
+  const c = new KnownClass();
+  let x = c;
+  // @skjs-expect-error Type is not assignable to the variable's type
+  x = new KnownChild();
+  return x;
+}
+
+class GenericKnownChild<T> extends GenericKnown<T> {
+  readonly extra: string = "hi";
+}
+
+function mutableLetGenericReassignSubclass(): GenericKnown<number> {
+  let x = new GenericKnown<number>(1);
+  // @skjs-expect-error Type is not assignable to the variable's type
+  x = new GenericKnownChild<number>(2);
+  return x;
+}
+
+// Preserved closedness: `const`, annotated `let`, assignment, call argument,
+// and mutable `let` initialized from an explicit `Closed<...>` type.
+function constFreshStaysClosed(): FooReadonly {
+  const x = new KnownClass();
+  return x;
+}
+
+function annotatedLetFreshStaysClosed(): FooReadonly {
+  let x: FooReadonly = new KnownClass();
+  return x;
+}
+
+function assignedFreshStaysClosed(): FooReadonly {
+  let x: FooReadonly = { a: 0 };
+  x = new KnownClass();
+  return x;
+}
+
+function takeFooReadonly(x: FooReadonly): number {
+  return x.a;
+}
+
+function callArgFreshStaysClosed(): number {
+  return takeFooReadonly(new KnownClass());
+}
+
+function mutableLetFromExplicitClosedStaysClosed(
+  c: Closed<KnownClass>,
+): FooReadonly {
+  let x = c;
+  return x;
+}
+
+// --- Additional #741 edge cases ---
+
+class WithSymbolIndex {
+  readonly a: number = 1;
+  readonly [s: symbol]: number;
+}
+
+function freshWithSymbolIndexToReadonlyOpt(): FooReadonly {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return new WithSymbolIndex();
+}
+
+class SubOfIndexed extends WithStringIndex {
+  readonly extra: number = 2;
+}
+
+function freshSubOfIndexedToReadonlyOpt(): FooReadonly {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return new SubOfIndexed();
+}
+
+declare abstract class AmbientAbstractBase {
+  readonly a: number;
+}
+
+class ExtendsAmbientAbstract extends AmbientAbstractBase {
+  readonly c: boolean = true;
+}
+
+function freshExtendsAmbientAbstractToReadonlyOpt(): FooReadonly {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return new ExtendsAmbientAbstract();
+}
+
+interface AmbientLikeIface {
+  readonly a: number;
+}
+
+class KnownImplementsIface implements AmbientLikeIface {
+  readonly a: number = 1;
+}
+
+function freshKnownImplementsIfaceToReadonlyOpt(): FooReadonly {
+  return new KnownImplementsIface();
+}
+
+class SubOfPrivate extends WithPrivateField {
+  readonly c: number = 3;
+}
+
+function freshSubOfPrivateToReadonlyIndex(): { readonly [k: string]: number } {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  // @skjs-expect-error-line4 Field 'secret' has incompatible accessibility with the target type
+  return new SubOfPrivate();
+}
+
+class WithPrivateMethod {
+  readonly a: number = 1;
+  private secretMethod(): number {
+    return 1;
+  }
+}
+
+function freshWithPrivateMethodToReadonlyIndex(): {
+  readonly [k: string]: unknown;
+} {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  // @skjs-expect-error-line4 Field 'secretMethod' has incompatible accessibility with the target type
+  return new WithPrivateMethod();
+}
+
+class WithPrivateSymMethod {
+  readonly a: number = 1;
+  private [optSym](): number {
+    return 1;
+  }
+}
+
+function freshWithPrivateSymMethodToReadonlySymbolIndex(): {
+  readonly [s: symbol]: unknown;
+} {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return new WithPrivateSymMethod();
+}
+
+function closedTypeofFreshIsIdempotent(): Closed<KnownClass> {
+  const x = new KnownClass();
+  const y: Closed<typeof x> = x;
+  return y;
+}
+
+function objectAssignFreshKnown(target: { a: number; b: string }): void {
+  Object.assign(target, new KnownClass());
+}
+
+function objectAssignFreshWithPrivateRejected(target: {
+  a: number;
+  b: string;
+}): void {
+  // @skjs-expect-error This function is marked unsound in SKJS: Object.assign mutates target in place (ignoring readonly, existing field types, and open-source excess properties)
+  Object.assign(target, new WithPrivateField());
+}
