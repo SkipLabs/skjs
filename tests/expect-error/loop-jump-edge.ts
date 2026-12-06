@@ -278,3 +278,161 @@ function forIncrementWriteReRunsOnContinueEdge(
   }
   const y: "a" = x;
 }
+
+// --- `for`-increment back-edge soundness after `continue` ---
+// A `continue` jumps straight to the `for` increment, skipping later writes or
+// narrowings in the body. Merging reachable back-edges onto `loopScope` via
+// `mergeScopes` preserves pre-body types for bindings untouched before
+// `continue`, closing a soundness hole that `tsc --strict` still accepts.
+
+function forIncrAfterContinueSkipsWrite(
+  flag: boolean,
+  needStr: (s: string) => void,
+): void {
+  let y: string | null = null;
+  // TypeScript unsoundly accepts this; at runtime, flag=true calls
+  // needStr(null) on iteration 0.
+  // @skjs-expect-error Argument is not assignable to the parameter's type
+  for (let i = 0; i < 2; needStr(y)) {
+    if (flag) {
+      continue;
+    }
+    y = "ok";
+  }
+}
+
+function forIncrAfterContinueSkipsNarrowing(
+  x: string | null,
+  flag: boolean,
+  needStr: (s: string) => void,
+): void {
+  // TypeScript unsoundly accepts this; at runtime, x=null and flag=true calls
+  // needStr(null) on iteration 0.
+  // @skjs-expect-error Argument is not assignable to the parameter's type
+  for (let i = 0; i < 2; needStr(x)) {
+    if (flag) {
+      continue;
+    }
+    if (x === null) {
+      return;
+    }
+  }
+}
+
+function forIncrAfterContinueSkipsLiteralWrite(
+  flag: boolean,
+  a: "a",
+  b: "b",
+  needB: (v: "b") => void,
+): void {
+  let y: "a" | "b" = a;
+  y = a;
+  // TypeScript unsoundly accepts this; at runtime, flag=true calls
+  // needB("a") on iteration 0.
+  // @skjs-expect-error Argument is not assignable to the parameter's type
+  for (let i = 0; i < 2; needB(y)) {
+    if (flag) {
+      continue;
+    }
+    y = b;
+  }
+}
+
+// --- Unreachable loop-body fallthrough (`!bodyTerm.mayFallthrough`) ---
+// When the end of a loop body is unreachable (e.g. it returns or throws), its
+// end-of-block state must not leak into the back-edge or post-loop exit.
+
+function whileBodyAlwaysReturns(x: string | null, a: "a", b: "b"): "a" {
+  let y: "a" | "b" = a;
+  y = a;
+  while (x !== null) {
+    y = b;
+    return a;
+  }
+  const checkX: null = x;
+  return y;
+}
+
+function whileContinueAndReturn(
+  x: string | null,
+  flag: boolean,
+  a: "a",
+  b: "b",
+  c: "c",
+): "a" | "b" {
+  let y: "a" | "b" | "c" = a;
+  y = a;
+  while (x !== null) {
+    if (flag) {
+      y = b;
+      x = null;
+      continue;
+    }
+    y = c;
+    return a;
+  }
+  return y;
+}
+
+function forBodyAlwaysReturns(x: string | null, a: "a", b: "b"): "a" {
+  let y: "a" | "b" = a;
+  y = a;
+  for (; x !== null; y = b) {
+    y = b;
+    return a;
+  }
+  const checkX: null = x;
+  return y;
+}
+
+function forContinueAndReturn(
+  flag: boolean,
+  a: "a",
+  b: "b",
+  c: "c",
+): "a" | "b" {
+  let y: "a" | "b" | "c" = a;
+  y = a;
+  for (let i = 0; i < 2; i = i + 1) {
+    if (flag) {
+      y = b;
+      continue;
+    }
+    y = c;
+    return a;
+  }
+  return y;
+}
+
+function forOfBodyAlwaysReturns(xs: number[], a: "a", b: "b"): "a" {
+  let y: "a" | "b" = a;
+  y = a;
+  for (const _v of xs) {
+    y = b;
+    return a;
+  }
+  return y;
+}
+
+function forOfBreakAndReturn(xs: number[], a: "a", b: "b", c: "c"): "a" | "b" {
+  let y: "a" | "b" | "c" = a;
+  y = a;
+  for (const v of xs) {
+    if (v > 0) {
+      y = b;
+      break;
+    }
+    y = c;
+    return a;
+  }
+  return y;
+}
+
+function whileHeaderWriteBodyReturns(a: "a", b: "b"): "a" {
+  let x: "a" | "b" = b;
+  while ((x = a) !== "a") {
+    x = b;
+    return a;
+  }
+  return x;
+}
