@@ -4649,7 +4649,10 @@ class TFields protected {
   }
 
   // True when the given primitive kind (boxed class name: "string", "number",
-  // "boolean", "bigint", "symbol") inhabits this object branch (#982).
+  // "boolean", "bigint", "symbol") can inhabit this object branch (#982),
+  // including under some valid instantiation of any free outer `TParam`s.
+  // Always runs on a detached `compatibilityProbe()` so querying inhabitance
+  // never mutates unbound `TVar`s in `subst`.
   fun admitsPrimitiveKind(
     subst: mutable Subst,
     tenv: TEnv,
@@ -4664,11 +4667,13 @@ class TFields protected {
     } else {
       className
     };
+    probeSubst = subst.compatibilityProbe();
+    relaxed = ExistentializeFreeTParams::inFields(probeSubst, tenv, this);
     boxed = TType::inst(resolvedName, TArgs(Array[]));
     target = TType::single(
-      TObject::createSingleBranch(this, None(), PosRange::none),
+      TObject::createSingleBranch(relaxed, None(), PosRange::none),
     );
-    TType::isSub(subst, tenv, boxed, target) is STOk()
+    TType::isSub(probeSubst, tenv, boxed, target) is STOk()
   }
 
   // True when `target` imposes no additional structural primitive-exclusion

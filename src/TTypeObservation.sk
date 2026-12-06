@@ -1112,7 +1112,10 @@ mutable class TypeReadContext private {
     } else {
       className
     };
-    this.isSubtype(
+    if (FreeTParamCollector::hasAnyInFields(this.scratch.snapshot(), fields)) {
+      return fields.admitsPrimitiveKind(this.scratch, this.tenv, resolvedName)
+    };
+    (this with {allowTargetGrowth => false}).isSubtype(
       TType::inst(resolvedName, TArgs(Array[])),
       TType::single(
         TObject::createSingleBranch(fields, None(), PosRange::none),
@@ -1392,29 +1395,33 @@ mutable class TypeReadContext private {
       a.intersectPrimWithObject(
         obj,
         objBrands,
-        name ->
-          obj.mapOpt(f ->
-            if (f.mayBeInhabitedByPrimitiveKind(name.value)) {
-              Some(f)
-            } else {
-              None()
-            }
-          ) match {
-          | Some(boxable) ->
-            resolved = if (name.pos.fileName == FPath::nil) {
-              Name(
-                PosRange::inFile(this.tenv.defMap.builtinsFile()),
-                name.value,
-              )
-            } else {
-              name
-            };
-            context.isSubtype(
-              TType::inst(resolved, TArgs(Array[])),
-              TType::single(boxable),
+        name -> {
+          resolved = if (name.pos.fileName == FPath::nil) {
+            Name(PosRange::inFile(this.tenv.defMap.builtinsFile()), name.value)
+          } else {
+            name
+          };
+          if (narrowing) {
+            obj.getBranches().any(f ->
+              context.fieldsAdmitsPrimitiveKind(f, resolved)
             )
-          | None() -> false
-          },
+          } else {
+            obj.mapOpt(f ->
+              if (f.mayBeInhabitedByPrimitiveKind(name.value)) {
+                Some(f)
+              } else {
+                None()
+              }
+            ) match {
+            | Some(boxable) ->
+              context.isSubtype(
+                TType::inst(resolved, TArgs(Array[])),
+                TType::single(boxable),
+              )
+            | None() -> false
+            }
+          }
+        },
         !narrowing,
         meetBrand,
         !narrowing,
@@ -1430,29 +1437,33 @@ mutable class TypeReadContext private {
       b.intersectPrimWithObject(
         obj,
         objBrands,
-        name ->
-          obj.mapOpt(f ->
-            if (f.mayBeInhabitedByPrimitiveKind(name.value)) {
-              Some(f)
-            } else {
-              None()
-            }
-          ) match {
-          | Some(boxable) ->
-            resolved = if (name.pos.fileName == FPath::nil) {
-              Name(
-                PosRange::inFile(this.tenv.defMap.builtinsFile()),
-                name.value,
-              )
-            } else {
-              name
-            };
-            context.isSubtype(
-              TType::inst(resolved, TArgs(Array[])),
-              TType::single(boxable),
+        name -> {
+          resolved = if (name.pos.fileName == FPath::nil) {
+            Name(PosRange::inFile(this.tenv.defMap.builtinsFile()), name.value)
+          } else {
+            name
+          };
+          if (narrowing) {
+            obj.getBranches().any(f ->
+              context.fieldsAdmitsPrimitiveKind(f, resolved)
             )
-          | None() -> false
-          },
+          } else {
+            obj.mapOpt(f ->
+              if (f.mayBeInhabitedByPrimitiveKind(name.value)) {
+                Some(f)
+              } else {
+                None()
+              }
+            ) match {
+            | Some(boxable) ->
+              context.isSubtype(
+                TType::inst(resolved, TArgs(Array[])),
+                TType::single(boxable),
+              )
+            | None() -> false
+            }
+          }
+        },
         !narrowing,
         meetBrand,
         !narrowing,
@@ -1498,7 +1509,14 @@ mutable class TypeReadContext private {
         a,
         b,
         (f, g) -> context.intersectFields(f, g, narrowing),
-        (prim, obj) -> context.primSubtypeObject(prim, obj),
+        (prim, obj) ->
+          if (narrowing) {
+            obj.getBranches().any(branch ->
+              context.fieldsAdmitsPrimitiveKind(branch, prim.asClassName())
+            )
+          } else {
+            context.primSubtypeObject(prim, obj)
+          },
         meetBrand,
         !narrowing,
         !narrowing,

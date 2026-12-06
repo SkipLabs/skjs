@@ -3225,7 +3225,7 @@ extension class TType {
     }
   }
 
-  private static fun isSubPrimObject(
+  static fun isSubPrimObject(
     subst: mutable Subst,
     tenv: TEnv,
     prim: TPrimBoxable,

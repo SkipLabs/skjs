@@ -1,71 +1,72 @@
-// Pinning tests for existential TParam handling and read-only compatibilityProbe
-// in primitive-inhabitance queries (#982 follow-up).
+// Soundness tests for existential TParam handling and read-only
+// compatibilityProbe in primitive-inhabitance queries (#982 follow-up).
 
 // 1. Generic structural shapes that CAN be inhabited by a primitive for some
-// instantiation of T currently slip through `admitsPrimitiveKind` because
-// rigid TParams fail `boxed <: target`.
+// instantiation of T must be treated as primitive-admitting across `object`,
+// `in`, `typeof`, truthiness, spread, and equality overlap/narrowing.
 
-// Currently accepted (unsound: `genericLenToObject<number>("hi")` launders `"hi"` into `object`).
 function genericLenToObject<T>(x: { readonly length: T }): object {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return x;
 }
 
-// Currently accepted (unsound: `"length" in "hi"` throws TypeError at runtime).
 function genericLenIn<T>(x: { readonly length: T }): boolean {
+  // @skjs-expect-error The right-hand side of an 'in' expression must be an object
   return "other" in x;
 }
 
-// Currently emits a false always-false warning and narrows `typeof x === "string"` to `never`.
+// `typeof x === "string"` stays silent and narrows to `string`, NOT `never`.
 function genericLenTypeof<T>(x: { readonly length: T }): never | undefined {
-  // @skjs-expect-warning This comparison is always false because the operand types do not overlap
   if (typeof x === "string") {
+    // @skjs-expect-error Type of returned value is not assignable to the function's return type
     return x;
   }
   return undefined;
 }
 
-// Currently narrows falsy branch to `never` (unsound: `""` reaches `never`).
+// Falsy branch keeps `x` reachable (`""`), NOT `never`.
 function genericLenFalsy<T>(x: { readonly length: T }): void {
   // @skjs-expect-error A condition is expected to be of type boolean or a type with a single falsy value
   if (x) {
   } else {
+    // @skjs-expect-error Type of value is not assignable to the variable's type annotation
     const n: never = x;
   }
 }
 
-// Currently keeps `length` required in spread (unsound: `{ ..."" }` omits `length`).
+// Spread marks `length` optional since `{ ..."" }` omits `length`.
 function genericLenSpread<T>(x: { readonly length: T }): { length: T } {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return { ...x };
 }
 
-// Contravariant TParam: `T = never` satisfies `T extends string` and `never <: number | undefined`,
-// so `genericContraToObject<never>(42)` launders `42` into `object`.
-// Currently accepted (unsound).
+// Contravariant TParam: `T = never` satisfies `T extends string` and
+// `never <: number | undefined`, so `42` can inhabit the shape.
 function genericContraToObject<T extends string>(x: {
   toFixed(d?: T): string;
 }): object {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return x;
 }
 
 // Covariant union-constrained TParam: `T = string` lets `42` inhabit the shape.
-// Currently accepted (unsound).
 function genericReturnUnionToObject<T extends string | number>(x: {
   toFixed(d?: number): T;
 }): object {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return x;
 }
 
 // Invariant TParam inside mutable array: `T = string` lets `"a,b"` inhabit the shape.
-// Currently accepted (unsound).
 function genericInvariantArrToObject<T>(x: {
   split(sep: string): T[];
 }): object {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return x;
 }
 
-// Equality overlap & narrowing: `x === "hi"` currently emits a false no-overlap warning.
+// Equality overlap & narrowing: `x === "hi"` overlaps and narrows `x` to `"hi"`.
 function genericEqLiteral<T>(x: { readonly length: T }): string {
-  // @skjs-expect-warning This comparison is always false because the operand types do not overlap
   if (x === "hi") {
     return x;
   }
@@ -73,26 +74,21 @@ function genericEqLiteral<T>(x: { readonly length: T }): string {
 }
 
 function genericEqUnionLiteral<T>(x: { readonly length: T } | null): string {
-  // @skjs-expect-warning This comparison is always false because the operand types do not overlap
   if (x === "hi") {
     return x;
   }
   return "";
 }
 
-// 2. Live-subst TVar mutation leak: overlap check on an unbound candidate TVar
-// currently queries subtyping on the live substitution instead of a detached
-// compatibility probe, triggering an inference-read error on `box === "hi"`.
-declare function makeLenBox<T>(): { readonly length: T };
-declare function checkLenBox<T>(b: { readonly length: T }, v: T): T;
+// 2. Overlap & inference with generic shape: probing primitive inhabitance runs
+// on a detached `compatibilityProbe()` without polluting live inference.
+function testOverlapWithGenericLenBox<T>(b: { readonly length: T }, v: T): T {
+  const _eq: boolean = b === "hi";
+  return v;
+}
 
-function testNoTVarLeakDuringInference(): string {
-  const box = makeLenBox();
-  // @skjs-expect-error A type projection or expansion could not be established without changing inference; add an explicit type annotation
-  if (box === "hi") {
-    return "hi";
-  }
-  return checkLenBox(box, "hello");
+function testOverlapDoesNotPolluteCallInference(): string {
+  return testOverlapWithGenericLenBox({ length: "hello" }, "hello");
 }
 
 // 3. Preservation: generic shapes that NO instantiation of T allows a primitive

@@ -435,4 +435,309 @@ mutable class MaterializeScratchType(
   }
 }
 
+// Collect all free rigid `TParam` IDs reachable from a `TFields` (including
+// through bound `TVar`s in `snapshot`), split by polarity into IDs that appear
+// in any covariant/invariant position vs. IDs that appear exclusively in
+// contravariant positions, while excluding `TParam`s bound by nested
+// method/call `TFun.tparams`.
+mutable class FreeTParamCollector{
+  snapshot: SubstSnapshot,
+  seen: mutable Set<(XXHash, Bool)> = mutable Set[],
+  mutable covMentioned: SortedSet<Id> = SortedSet[],
+  mutable contraMentioned: SortedSet<Id> = SortedSet[],
+  mutable bound: SortedSet<Id> = SortedSet[],
+} {
+  static fun collectInFields(
+    snapshot: SubstSnapshot,
+    fields: TFields,
+  ): (SortedSet<Id>, SortedSet<Id>) {
+    c = mutable FreeTParamCollector{snapshot};
+    c.scanTFields(fields, true);
+    c.freeIdsByPolarity()
+  }
+
+  static fun hasAnyInFields(snapshot: SubstSnapshot, fields: TFields): Bool {
+    (cov, contraOnly) = static::collectInFields(snapshot, fields);
+    !cov.isEmpty() || !contraOnly.isEmpty()
+  }
+
+  static fun hasAnyInType(
+    snapshot: SubstSnapshot,
+    ty: TType,
+    targets: SortedMap<Id, TType>,
+  ): Bool {
+    c = mutable FreeTParamCollector{snapshot};
+    c.scanType(ty, true);
+    for (id in c.covMentioned) {
+      if (!c.bound.contains(id) && targets.containsKey(id)) return true
+    };
+    for (id in c.contraMentioned) {
+      if (!c.bound.contains(id) && targets.containsKey(id)) return true
+    };
+    false
+  }
+
+  readonly fun freeIdsByPolarity(): (SortedSet<Id>, SortedSet<Id>) {
+    cov = SortedSet[];
+    for (id in this.covMentioned) {
+      if (!this.bound.contains(id)) !cov = cov.set(id)
+    };
+    contraOnly = SortedSet[];
+    for (id in this.contraMentioned) {
+      if (!this.bound.contains(id) && !cov.contains(id)) {
+        !contraOnly = contraOnly.set(id)
+      }
+    };
+    (cov, contraOnly)
+  }
+
+  private mutable fun mark<T: XXHashable>(node: T, isCov: Bool): Bool {
+    this.seen.maybeInsert((node.xxhash(), isCov))
+  }
+
+  mutable fun scanType(ty: TType, isCov: Bool): void {
+    if (!this.mark(ty, isCov)) return void;
+    for (inst in ty.insts) {
+      this.scanInst(inst, isCov)
+    };
+    for (clause in ty.clauses) {
+      this.scanClause(clause, isCov)
+    }
+  }
+
+  private mutable fun scanInst(inst: TInst, isCov: Bool): void {
+    if (!this.mark(inst, isCov)) return void;
+    inst match {
+    | tvar @ TVar _ ->
+      this.snapshot.peekRaw(tvar).each(bound -> this.scanType(bound, isCov));
+      for (c in tvar.constraints) {
+        this.scanType(c, isCov)
+      }
+    | TArrayLit(selector, tupleElts, freshElts, _) ->
+      selector.peekSnapshot(this.snapshot).each(bound ->
+        this.scanType(bound, isCov)
+      );
+      for (t in tupleElts) {
+        this.scanType(t, isCov)
+      };
+      for (opt in freshElts) {
+        opt.each(t -> this.scanType(t, isCov))
+      }
+    | TSInst(_, targs) ->
+      // Generic class/alias arguments may be used invariantly (e.g. `Array<T>`),
+      // so scan both polarities to treat such TParams as covariant/invariant.
+      for (t in targs.targs) {
+        this.scanType(t, true);
+        this.scanType(t, false)
+      }
+    | TInter(tys) ->
+      for (t in tys) {
+        this.scanType(t, isCov)
+      }
+    | TClosed(_, inner) -> this.scanType(inner, isCov)
+    | TAwaited(_, inner) -> this.scanType(inner, isCov)
+    | TWritablePatch(_, inner) -> this.scanType(inner, isCov)
+    | TAssignMerge(_, target, sources) ->
+      this.scanType(target, isCov);
+      this.scanType(sources, isCov)
+    }
+  }
+
+  private mutable fun scanClause(clause: Clause, isCov: Bool): void {
+    if (!this.mark(clause, isCov)) return void;
+    for (tp in clause.vars) {
+      if (isCov) {
+        this.!covMentioned = this.covMentioned.set(tp.id)
+      } else {
+        this.!contraMentioned = this.contraMentioned.set(tp.id)
+      }
+    };
+    for (brand in clause.brands) {
+      this.scanType(brand.type, isCov)
+    };
+    clause.stypes.each(stypes ->
+      for (st in stypes) {
+        this.scanSType(st, isCov)
+      }
+    )
+  }
+
+  private mutable fun scanSType(st: SType, isCov: Bool): void {
+    if (!this.mark(st, isCov)) return void;
+    st match {
+    | obj @ TObject(_, unexpandedType, _) ->
+      for (fields in obj.getBranches()) {
+        this.scanTFields(fields, isCov)
+      };
+      unexpandedType.each(inst -> this.scanInst(inst, isCov))
+    | TPrim _ -> void
+    }
+  }
+
+  mutable fun scanTFields(fields: TFields, isCov: Bool): void {
+    if (!this.mark(fields, isCov)) return void;
+    for (f in fields.fields.values()) {
+      this.scanType(f.get, isCov);
+      if (!f.set.isBottom()) this.scanType(f.set, !isCov)
+    };
+    for (f in fields.symbolFields.values()) {
+      this.scanType(f.get, isCov);
+      if (!f.set.isBottom()) this.scanType(f.set, !isCov)
+    };
+    fields.stringIndex.each(f -> {
+      this.scanType(f.get, isCov);
+      if (!f.set.isBottom()) this.scanType(f.set, !isCov)
+    });
+    fields.numberIndex.each(f -> {
+      this.scanType(f.get, isCov);
+      if (!f.set.isBottom()) this.scanType(f.set, !isCov)
+    });
+    fields.symbolIndex.each(f -> {
+      this.scanType(f.get, isCov);
+      if (!f.set.isBottom()) this.scanType(f.set, !isCov)
+    });
+    this.scanCallability(fields.new, isCov);
+    this.scanCallability(fields.call, isCov)
+  }
+
+  private mutable fun scanCallability(call: Callability, isCov: Bool): void {
+    call match {
+    | CPresent(sig) ->
+      for (f in sig.allFuns()) {
+        this.scanTFun(f, isCov)
+      }
+    | CAbsent()
+    | CUnknown()
+    | CFunction() ->
+      void
+    }
+  }
+
+  private mutable fun scanTFun(fun_: TFun, isCov: Bool): void {
+    if (!this.mark(fun_, isCov)) return void;
+    for (tp in fun_.tparams) {
+      this.!bound = this.bound.set(tp.id);
+      tp.cstr.each(t -> this.scanType(t, !isCov))
+    };
+    fun_.thisParam.tyOpt().each(t -> this.scanType(t, !isCov));
+    for (t in fun_.params) {
+      this.scanType(t, !isCov)
+    };
+    for (t in fun_.optionalParams) {
+      this.scanType(t, !isCov)
+    };
+    fun_.spreadParam.each(t -> this.scanType(t, !isCov));
+    this.scanType(fun_.retType, isCov);
+    fun_.assertPred match {
+    | Some(AssertPred(_, AKIs(target))) -> this.scanType(target, isCov)
+    | Some(AssertPred(_, AKTruthy()))
+    | None() ->
+      void
+    };
+    fun_.typePred.each(tp -> this.scanType(tp.target, isCov))
+  }
+}
+
+// Replace free rigid `TParam`s in a `TFields` inside a detached compatibility
+// probe so primitive-inhabitance queries ask whether *some* valid instantiation
+// of outer type parameters allows a boxed primitive to inhabit the shape:
+//   - TParams appearing in any covariant or invariant position get fresh
+//     unbound probe `TVar`s (so `growTVars` / `collectTVars` solve them across
+//     return types, fields, and invariant `Array<T>`).
+//   - TParams appearing exclusively in contravariant positions get `never`
+//     (which satisfies every constraint `<T extends C>` and maximizes the
+//     target type in contravariant positions).
+mutable class ExistentializeFreeTParams(
+  visitingTVars: mutable Set<TVarID> = mutable Set[],
+) extends ApplyType {
+  type Env = (mutable Subst, TEnv, SortedMap<Id, TType>);
+
+  static fun inFields(
+    probeSubst: mutable Subst,
+    tenv: TEnv,
+    fields: TFields,
+  ): TFields {
+    (covIds, contraOnlyIds) = FreeTParamCollector::collectInFields(
+      probeSubst.snapshot(),
+      fields,
+    );
+    if (covIds.isEmpty() && contraOnlyIds.isEmpty()) return fields;
+    map = SortedMap[];
+    for (id in covIds) {
+      tvar = probeSubst.gen(PosRange::none);
+      !map[id] = TType::var(tvar);
+    };
+    bottomTy = TType::bottom(PosRange::none);
+    for (id in contraOnlyIds) {
+      !map[id] = bottomTy;
+    };
+    (mutable ExistentializeFreeTParams()).fields(
+      (probeSubst, tenv, map),
+      fields,
+    )
+  }
+
+  mutable fun type_(env: this::Env, ty: TType): TType {
+    !ty = ty.rawMap(
+      (insts) -> this.insts(env, insts),
+      (clauses) -> this.clauses(env, clauses),
+    );
+    (subst, tenv, map) = env;
+    ty.mapTParams(subst, tenv, (tparam) -> map.maybeGet(tparam.id))
+  }
+
+  mutable fun inst(env: this::Env, inst: TInst): Result<TInst, TType> {
+    (subst, _, map) = env;
+    inst match {
+    | tvar @ TVar _ ->
+      if (!this.visitingTVars.contains(tvar.identity())) {
+        subst.snapshot().peekRaw(tvar) match {
+        | Some(
+          bound,
+        ) if (
+          FreeTParamCollector::hasAnyInType(subst.snapshot(), bound, map)
+        ) ->
+          this.visitingTVars.insert(tvar.identity());
+          res = this.type(env, bound);
+          this.visitingTVars.remove(tvar.identity());
+          return Failure(res)
+        | _ -> void
+        }
+      };
+      Success(tvar.mapConstraints(ty -> this.type(env, ty)))
+    | TSInst(name, targs) -> Success(TSInst(name, this.targs(env, targs)))
+    | tInter @ TInter _ -> tInter.map(x -> this.type(env, x))
+    | TClosed(pos, inner) ->
+      mapped = this.type(env, inner);
+      unwrapped = mapped.getSingleClosed() match {
+      | Some(TClosed(_, innerInner)) -> innerInner
+      | None() -> mapped
+      };
+      Success(TClosed(pos, unwrapped))
+    | TAwaited(pos, inner) ->
+      mapped = this.type(env, inner);
+      unwrapped = mapped.getSingleAwaited() match {
+      | Some(TAwaited(_, innerInner)) -> innerInner
+      | None() -> mapped
+      };
+      Success(TAwaited(pos, unwrapped))
+    | TWritablePatch(pos, inner) ->
+      Success(TWritablePatch(pos, this.type(env, inner)))
+    | TAssignMerge(pos, target, sources) ->
+      Success(
+        TAssignMerge(pos, this.type(env, target), this.type(env, sources)),
+      )
+    | TArrayLit(selector, tupleElts, freshElts, directFreshLits) ->
+      Success(
+        TArrayLit(
+          selector,
+          tupleElts.map(ty -> this.type(env, ty)),
+          freshElts.map(opt -> opt.map(ty -> this.type(env, ty))),
+          directFreshLits,
+        ),
+      )
+    }
+  }
+}
+
 module end;
