@@ -314,6 +314,26 @@ base class TEnv{
     }
   }
 
+  // True only when a named type definition can possibly expand to `never`
+  // (`TypeDef` aliases and empty `Enum`s). Classes and interfaces always denote
+  // an object type and must not be instantiated by `isExpandedBottom` probes
+  // (which could otherwise run during another class's field normalization while
+  // that class is in `seenInstantiate`).
+  fun mayExpandToBottomName(tcenvb: mutable TCEnvBase, name: Name): Bool {
+    if (name.value.startsWith(kMissingTypeAnnotationPrefix)) {
+      false
+    } else {
+      this.defMap.getType(tcenvb, name) match {
+      | TypeDef _
+      | Enum _ ->
+        true
+      | Class _
+      | EnumMemberDef _ ->
+        false
+      }
+    }
+  }
+
   // Resolve before memoizing: mention spelling is not declaration identity.
   fun typeDefinitionIdentity(
     tcenvb: mutable TCEnvBase,
@@ -2278,7 +2298,7 @@ base class TEnv{
                 name => indexName.value,
                 isOptional => true,
                 isReadonly => fieldIsReadonly,
-                type,
+                type => this.canonicalizeNeverIndexValue(tcenvb, type),
                 access => FAPublic(),
                 mayBeOmittedByCopy => true,
               },
@@ -4029,7 +4049,18 @@ base class TEnv{
           SKJSCode(2052),
         )
       };
-      return tc.expr(tcenv, expr, false, false, true)
+      // Mapped types (e.g. `{ [P in keyof typeof obj]: (typeof obj)[P] }` or
+      // `{ [P in "a" | "b"]: typeof x }`) normalize the same `typeof` AST node
+      // multiple times (homomorphic target detection, key evaluation, per-key
+      // value evaluation). Reuse the cached type for that exact expression
+      // position rather than re-entering `tc.expr` (which asserts each AST
+      // expression is checked once). Distinct `typeof x` occurrences have
+      // distinct positions, so flow-sensitive narrowing at different sites is
+      // preserved.
+      tcenv.state.exprTypes.maybeGet((expr.pos, false, false)) match {
+      | Some(cached) -> return cached
+      | None() -> return tc.expr(tcenv, expr, false, false, true)
+      }
     | _ -> void
     };
     expr.value match {
@@ -5501,7 +5532,7 @@ base class TEnv{
             name => boundName.value,
             isOptional => true,
             isReadonly => p.i1,
-            type => p.i0,
+            type => this.canonicalizeNeverIndexValue(tcenvb, p.i0),
             access => FAPublic(),
             mayBeOmittedByCopy => true,
           },
@@ -5521,7 +5552,7 @@ base class TEnv{
             name => boundName.value,
             isOptional => true,
             isReadonly => p.i1,
-            type => p.i0,
+            type => this.canonicalizeNeverIndexValue(tcenvb, p.i0),
             access => FAPublic(),
             mayBeOmittedByCopy => true,
           },
@@ -5541,7 +5572,7 @@ base class TEnv{
             name => boundName.value,
             isOptional => true,
             isReadonly => p.i1,
-            type => p.i0,
+            type => this.canonicalizeNeverIndexValue(tcenvb, p.i0),
             access => FAPublic(),
             mayBeOmittedByCopy => true,
           },
@@ -5770,8 +5801,11 @@ base class TEnv{
                     srcIdxRo = homomorphicMods
                       .map(m -> m.stringIndexReadonly)
                       .default(false);
-                    valTy = evalValueForKey(
-                      TType::single(TPrimString::full(boundName.pos)),
+                    valTy = this.canonicalizeNeverIndexValue(
+                      tcenvb,
+                      evalValueForKey(
+                        TType::single(TPrimString::full(boundName.pos)),
+                      ),
                     );
                     indexes.push(
                       (
@@ -5796,8 +5830,11 @@ base class TEnv{
                     srcIdxRo = homomorphicMods
                       .map(m -> m.numberIndexReadonly || m.stringIndexReadonly)
                       .default(false);
-                    valTy = evalValueForKey(
-                      TType::single(TPrimValue::number(boundName.pos)),
+                    valTy = this.canonicalizeNeverIndexValue(
+                      tcenvb,
+                      evalValueForKey(
+                        TType::single(TPrimValue::number(boundName.pos)),
+                      ),
                     );
                     indexes.push(
                       (
@@ -5822,8 +5859,11 @@ base class TEnv{
                     srcIdxRo = homomorphicMods
                       .map(m -> m.symbolIndexReadonly)
                       .default(false);
-                    valTy = evalValueForKey(
-                      TType::single(TPrimValue::symbol(boundName.pos)),
+                    valTy = this.canonicalizeNeverIndexValue(
+                      tcenvb,
+                      evalValueForKey(
+                        TType::single(TPrimValue::symbol(boundName.pos)),
+                      ),
                     );
                     indexes.push(
                       (
@@ -5956,7 +5996,10 @@ base class TEnv{
               )
             }
           };
-          valueType = this.normalize(tcenvb, fieldTy);
+          valueType = this.canonicalizeNeverIndexValue(
+            tcenvb,
+            this.normalize(tcenvb, fieldTy),
+          );
           indexes.push(
             (
               keyKinds,
@@ -7042,6 +7085,27 @@ base class TEnv{
     }
   }
 
+  // Canonicalize an index signature's value type to `TType::bottom` when it
+  // expands to `never` (e.g. `type MyNever = never`, `Gen<MyNever>`, or an
+  // alias for `string & number`), so all downstream `.get.isBottom()` checks
+  // (keyof, indexed access `T[K]`, runtime property lookup, `in` narrowing,
+  // subtyping) treat aliased/computed never indexes identically to literal
+  // `never`. Cycle-safe: recursive index aliases stay unexpanded rather than
+  // being misclassified as bottom.
+  private fun canonicalizeNeverIndexValue(
+    tcenvb: mutable TCEnvBase,
+    ty: TType,
+  ): TType {
+    if (ty.isBottom() || !ty.clauses.isEmpty()) return ty;
+    isBottom = this.materializeReadContext<Bool>(
+      tcenvb,
+      ty.pos,
+      context -> context.isExpandedBottom(ty, None()),
+      (scratch, readEnv) -> ty.isExpandedBottom(scratch, readEnv, None()),
+    );
+    if (isBottom) TType::bottom(ty.pos) else ty
+  }
+
   // Compute `keyof ty`. Try to keep in sync with `TypeChecker::get` in
   // TypeCheckExpr.
   fun keyOfType(tcenvb: mutable TCEnvBase, ty: TType, pos: PosRange): TType {
@@ -7106,12 +7170,7 @@ base class TEnv{
           ty.expandToClauses(scratch, readEnv, Covariant()),
           pos,
           name -> readEnv.newObject(scratch, name, Array[]),
-          t ->
-            t.isBottom() ||
-              (t.expandToVectors(scratch, readEnv, Some(Covariant())) match {
-              | Some((insts, clauses)) -> insts.isEmpty() && clauses.isEmpty()
-              | None() -> false
-              }),
+          t -> t.isExpandedBottom(scratch, readEnv, Some(Covariant())),
           warnUnknown,
         )
       },
@@ -7743,6 +7802,48 @@ base class TEnv{
         this.indexKindFromClauses(objClauses, TSymbol(), pos, boxedClass),
       )
     };
+    checkIndexedAccess = (
+      seenAccess: ?FieldAccess,
+      access: FieldAccess,
+      propLabel: String,
+    ) -> {
+      access match {
+      | FAPhantom(inPos) ->
+        fatalError(
+          Array[
+            (
+              errPos,
+              `${propLabel} was confirmed present by \`in\` but its declaration is unknown — accessing it is unsafe (it could be private)`,
+            ),
+            (inPos, "Presence checked here"),
+          ],
+          SKJSCode(2058),
+        )
+      | FANever() ->
+        fatalError(
+          Array[(errPos, `${propLabel} does not exist on this type`)],
+          TSCode(2339),
+        )
+      | FAPublic()
+      | FAPrivate _
+      | FAConstructorVirtual _
+      | FAMethodInFieldInit _
+      | FAConstructorPrivate _ ->
+        seenAccess match {
+        | None() -> access
+        | Some(prev) ->
+          if (
+            !(prev.isCompatibleWith(access) && access.isCompatibleWith(prev))
+          ) {
+            fatalError(
+              Array[(errPos, `${propLabel} does not exist on this type`)],
+              TSCode(2339),
+            )
+          };
+          prev
+        }
+      }
+    };
     if (!litKeys.isEmpty()) {
       if (objClauses.any(clause -> clause.stypes is None())) {
         fatalError(
@@ -7758,6 +7859,8 @@ base class TEnv{
         )
       };
       for (keyName in litKeys) {
+        propLabel = `Property '${TypePp::escapeName(keyName)}'`;
+        seenAccess: ?FieldAccess = None();
         for (clause in objClauses) {
           stypes = Vector::mcreateFromItems(clause.stypes.fromSome());
           while (!stypes.isEmpty()) {
@@ -7766,7 +7869,11 @@ base class TEnv{
             | obj @ TObject _ ->
               for (fields in obj.getAllFields()) {
                 fields.maybeGet(keyName) match {
-                | Some(field) -> resultTys.push(resolveField(field))
+                | Some(field) ->
+                  !seenAccess = Some(
+                    checkIndexedAccess(seenAccess, field.access, propLabel),
+                  );
+                  resultTys.push(resolveField(field))
                 | None() ->
                   // Tuples carry an inherited `[n: number]: T0 | ...` index
                   // signature, so out-of-bounds numeric keys (e.g. `Pair[2]`
@@ -7778,7 +7885,16 @@ base class TEnv{
                     fields.getTypeTypingError(keyName, errPos)
                   };
                   fields.indexForFieldName(keyName) match {
-                  | Some(idx) if (!idx.isSynthetic() && !idx.get.isBottom()) ->
+                  | Some(
+                    idx,
+                  ) if (
+                    !idx.isSynthetic() &&
+                    !idx.isSpreadExcessIndex() &&
+                    !idx.get.isBottom()
+                  ) ->
+                    !seenAccess = Some(
+                      checkIndexedAccess(seenAccess, FAPublic(), propLabel),
+                    );
                     resultTys.push(idx.get)
                   | _ -> fields.getTypeTypingError(keyName, errPos)
                   }
@@ -7789,14 +7905,7 @@ base class TEnv{
               stypes.push(boxedClass(prim.asClassName()))
             | TPrimUnit _ ->
               fatalError(
-                Array[
-                  (
-                    errPos,
-                    `Property '${TypePp::escapeName(
-                      keyName,
-                    )}' does not exist on this type`,
-                  ),
-                ],
+                Array[(errPos, `${propLabel} does not exist on this type`)],
                 TSCode(2339),
               )
             }
@@ -7811,7 +7920,9 @@ base class TEnv{
           TSCode(2339),
         )
       };
+      symLabel = "This symbol property";
       for (uniqueId in symKeys) {
+        seenAccess: ?FieldAccess = None();
         for (clause in objClauses) {
           stypes = Vector::mcreateFromItems(clause.stypes.fromSome());
           while (!stypes.isEmpty()) {
@@ -7820,10 +7931,19 @@ base class TEnv{
             | obj @ TObject _ ->
               for (fields in obj.getAllFields()) {
                 fields.maybeGetSymbol(uniqueId) match {
-                | Some(field) -> resultTys.push(resolveField(field))
+                | Some(field) ->
+                  !seenAccess = Some(
+                    checkIndexedAccess(seenAccess, field.access, symLabel),
+                  );
+                  resultTys.push(resolveField(field))
                 | None() ->
                   fields.nonSyntheticIndexForKeyKind(TSymbol()) match {
-                  | Some(idx) if (!idx.get.isBottom()) ->
+                  | Some(
+                    idx,
+                  ) if (!idx.isSpreadExcessIndex() && !idx.get.isBottom()) ->
+                    !seenAccess = Some(
+                      checkIndexedAccess(seenAccess, FAPublic(), symLabel),
+                    );
                     resultTys.push(idx.get)
                   | _ ->
                     fatalError(
@@ -7902,8 +8022,9 @@ base class TEnv{
             // `never` (rule 28b).
             idxTyOpt = idxOpt.flatMap(idx ->
               if (
-                idx.get.isBottom() &&
-                !(keyKind is TNum _ && fields.isArray == Some(true))
+                idx.isSpreadExcessIndex() ||
+                (idx.get.isBottom() &&
+                  !(keyKind is TNum _ && fields.isArray == Some(true)))
               ) {
                 None()
               } else {
