@@ -87,15 +87,20 @@ export function testBrandedNumMapped(m: BrandedNumMapped): string | undefined {
   return m[0];
 }
 
-// 3. Branded primitives in template literal types currently strip
-// `clause.brands` in `TEnv::templateHoleFrom` and silently widen/collapse to
-// unbranded string literals, patterns, or `string`.
+// 3. Branded primitives in template literal types must be rejected rather than
+// silently stripping `clause.brands` in `TEnv::templateHoleFrom`.
 type BrandedPat = `#${string}` & { readonly [brand]: "Pat" };
+// @skjs-expect-error Branded primitive in template literal type is not supported by SKJS
 type BrandedTemplate = `${UserId}`;
+// @skjs-expect-error Branded primitive in template literal type is not supported by SKJS
 type BrandedPrefixStrTemplate = `id_${UserId}`;
+// @skjs-expect-error Branded primitive in template literal type is not supported by SKJS
 type BrandedNumTemplate = `${NumId}`;
+// @skjs-expect-error Branded primitive in template literal type is not supported by SKJS
 type BrandedLitTemplate = `${BrandedLit}`;
+// @skjs-expect-error Branded primitive in template literal type is not supported by SKJS
 type BrandedPrefixLitTemplate = `id_${BrandedLit}`;
+// @skjs-expect-error Branded primitive in template literal type is not supported by SKJS
 type BrandedPatTemplate = `${BrandedPat}`;
 // Plain `string` absorbs a branded string sibling (`${string | UserId}` is `string` in tsc).
 type BrandedUnionWithString = `${string | UserId}`;

@@ -126,6 +126,10 @@ base class TemplateHole {
   | THFinite(SortedSet<String>)
   // A type that may not be interpolated at all (object, symbol, void, unknown).
   | THNotStringifiable()
+  // A branded primitive (`string & Brand`, `"a" & Brand`, `number & Brand`,
+  // etc.): expanding it would silently strip its brand, which tsc preserves as
+  // a template literal type (#76).
+  | THBranded()
   // An abstract type parameter or unresolvable named type: no known values at
   // the definition. The result would be a pattern mentioning the type
   // variable, which SKJS does not represent — rejected (issue #897).
@@ -3505,6 +3509,16 @@ base class TEnv{
       return TType::bottom(pos)
     };
 
+    // A branded primitive hole cannot be expanded without silently stripping
+    // its brand (tsc preserves it as a template literal type, #76).
+    brandedHoles = types.zip(holes).filter(p -> p.i1 is THBranded _);
+    if (!brandedHoles.isEmpty()) {
+      for (p in brandedHoles) {
+        (ty, _) = p;
+        notSupported(ty.pos, "Branded primitive in template literal type")
+      }
+    };
+
     // `\`${string}\`` (and any all-bare-string template with no text of its own)
     // is not a pattern over `string` -- it IS `string`, and tsc treats the two as
     // the same type.
@@ -3588,6 +3602,7 @@ base class TEnv{
           opts.push(HOLit(v))
         }
       | THNotStringifiable() -> invariant_violation("reported above")
+      | THBranded() -> invariant_violation("reported above")
       | THAbstract() -> invariant_violation("reported above")
       };
       !total = total * opts.size();
@@ -3685,6 +3700,7 @@ base class TEnv{
       // is a constraint error, not an unsupported one), so returning on the
       // first unbounded member would decide by stype order.
       notStringifiable = false;
+      branded = false;
       // Whole-primitive bits the hole covers: Number=1, BigInt=2, String=4.
       primMask = 0;
       patsVec = mutable Vector<TemplatePattern>[];
@@ -3693,6 +3709,7 @@ base class TEnv{
       for (clause in clauses) {
         // An abstract type parameter, as in `type Wrap<T> = \`a${T}b\``.
         if (!clause.vars.isEmpty()) !irreducible = true;
+        if (!clause.brands.isEmpty()) !branded = true;
         clause.stypes match {
         | None() -> !irreducible = true
         | Some(stypes) ->
@@ -3700,34 +3717,50 @@ base class TEnv{
             stype match {
             | TPrimString(PDLits(lits), _) ->
               // A string literal's value is already cooked, so it is used verbatim.
-              for (lit in lits.values()) values.push(lit.val)
-            | TPrimBool(Some(b), _) -> values.push(b.toString())
+              if (clause.brands.isEmpty()) {
+                for (lit in lits.values()) values.push(lit.val)
+              }
+            | TPrimBool(Some(b), _) ->
+              if (clause.brands.isEmpty()) values.push(b.toString())
             | TPrimNum(Some(lits), _) ->
-              for (lit in lits.values()) values.push(lit.val.toString())
+              if (clause.brands.isEmpty()) {
+                for (lit in lits.values()) values.push(lit.val.toString())
+              }
             | TPrimBigInt(Some(lits), _) ->
               // Exact at any magnitude, unlike a number.
-              for (lit in lits.values()) values.push(lit.val.toDecimalString())
+              if (clause.brands.isEmpty()) {
+                for (lit in lits.values()) values.push(lit.val.toDecimalString())
+              }
             | TPrimBool(None(), _) ->
-              values.push("false");
-              values.push("true")
+              if (clause.brands.isEmpty()) {
+                values.push("false");
+                values.push("true")
+              }
             | TPrimString(PDFull(), _) ->
               // T & string is only a bound when this clause carries an
-              // abstract parameter. Only a genuine string union member
+              // abstract parameter, and branded strings cannot collapse to
+              // plain `string`. Only a genuine unbranded string union member
               // absorbs the hole's other alternatives.
-              if (clause.vars.isEmpty()) !primMask = primMask.or(4)
+              if (clause.vars.isEmpty() && clause.brands.isEmpty()) {
+                !primMask = primMask.or(4)
+              }
             | TPrimString(PDMixed(lits, pats), _) ->
               // The hole is itself a pattern-carrying string type (e.g.
               // `${`#${string}`}px`): its patterns splice into the template.
-              lits.each(l ->
-                for (lit in l.values()) {
-                  values.push(lit.val)
+              if (clause.brands.isEmpty()) {
+                lits.each(l ->
+                  for (lit in l.values()) {
+                    values.push(lit.val)
+                  }
+                );
+                for (pat in pats.values()) {
+                  patsVec.push(pat)
                 }
-              );
-              for (pat in pats.values()) {
-                patsVec.push(pat)
               }
-            | TPrimNum(None(), _) -> !primMask = primMask.or(1)
-            | TPrimBigInt(None(), _) -> !primMask = primMask.or(2)
+            | TPrimNum(None(), _) ->
+              if (clause.brands.isEmpty()) !primMask = primMask.or(1)
+            | TPrimBigInt(None(), _) ->
+              if (clause.brands.isEmpty()) !primMask = primMask.or(2)
             | TPrimUnit(TNull(), _) -> values.push("null")
             | TPrimUnit(TUndefined(), _) -> values.push("undefined")
             | _ -> !notStringifiable = true
@@ -3742,6 +3775,8 @@ base class TEnv{
         // Every string is in `string`, so a hole that is `string` at all is
         // `string`, whatever else it also is (finite siblings absorbed).
         THPrim(PHString(), SortedSet[])
+      } else if (branded) {
+        THBranded()
       } else if (irreducible) {
         THAbstract()
       } else {
