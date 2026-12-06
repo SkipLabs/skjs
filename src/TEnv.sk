@@ -4057,7 +4057,7 @@ base class TEnv{
       // expression is checked once). Distinct `typeof x` occurrences have
       // distinct positions, so flow-sensitive narrowing at different sites is
       // preserved.
-      tcenv.exprTypes.maybeGet((expr.pos, false, false)) match {
+      tcenv.state.exprTypes.maybeGet((expr.pos, false, false)) match {
       | Some(cached) -> return cached
       | None() -> return tc.expr(tcenv, expr, false, false, true)
       }
@@ -7825,7 +7825,10 @@ base class TEnv{
           TSCode(2339),
         )
       | FAPublic()
-      | FAPrivate _ ->
+      | FAPrivate _
+      | FAConstructorVirtual _
+      | FAMethodInFieldInit _
+      | FAConstructorPrivate _ ->
         seenAccess match {
         | None() -> access
         | Some(prev) ->
