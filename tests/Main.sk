@@ -482,48 +482,17 @@ fun testFile(
   )
 }
 
-fun shard<T>(items: Sequence<T>, shardIdx: Int, numShards: Int): Array<T> {
-  items
-    .values()
-    .enumerated()
-    .filterMap(p -> if (p.i0 % numShards == shardIdx) Some(p.i1) else None())
-    .collect(Array)
-}
-
 fun fileGroupKey(path: String): String {
   base = Path.basename(path);
   dot = base.splitFirst(".").i0;
   dot.splitFirst("-").i0
 }
 
-fun shardByGroup(
-  items: Sequence<String>,
-  shardIdx: Int,
-  numShards: Int,
-): Array<String> {
-  groupIdx = mutable Map<String, Int>[];
-  result = mutable Vector<String>[];
-  for (item in items) {
-    key = fileGroupKey(item);
-    idx = groupIdx.maybeGet(key) match {
-    | Some(i) -> i
-    | None() ->
-      i = groupIdx.size();
-      groupIdx.set(key, i);
-      i
-    };
-    if (idx % numShards == shardIdx) {
-      result.push(item)
-    }
-  };
-  result.toArray()
-}
-
 fun testDirectory(
   dirName: String,
   validateResult: Validator = validateExpectErrorComments,
   update: UpdateMode = UMValidateOnly(),
-  shardOpt: ?(Int, Int) = None(),
+  shardOpt: ?SKTest.Shard = None(),
 ): void {
   dir = Path.resolve(dirName);
   allSrcFiles = FileSystem.readDirectory(dir).sorted().filterMap(f ~>
@@ -535,8 +504,7 @@ fun testDirectory(
     }
   );
   srcFiles = shardOpt match {
-  | Some((shardIdx, numShards)) ->
-    shardByGroup(allSrcFiles, shardIdx, numShards)
+  | Some(shard) -> shard.sliceBy(allSrcFiles, fileGroupKey)
   | None() -> allSrcFiles
   };
   importStubs = Array["./import-stubs"];
@@ -552,38 +520,20 @@ fun testExamples(): void {
   );
 }
 
-fun testExpectErrorShard(shardIdx: Int): void {
+@test_sharded
+fun testExpectError(shard: SKTest.Shard): void {
   testDirectory(
     "./tests/expect-error/",
     validateExpectErrorComments,
     UpdateMode::fromEnv(),
-    Some((shardIdx, 4)),
+    Some(shard),
   )
 }
 
-@test
-fun testExpectError_0(): void {
-  testExpectErrorShard(0)
-}
-
-@test
-fun testExpectError_1(): void {
-  testExpectErrorShard(1)
-}
-
-@test
-fun testExpectError_2(): void {
-  testExpectErrorShard(2)
-}
-
-@test
-fun testExpectError_3(): void {
-  testExpectErrorShard(3)
-}
-
-fun testTypeScriptConformanceShard(shardIdx: Int): void {
+@test_sharded
+fun testTypeScriptConformance(shard: SKTest.Shard): void {
   dir = Path.resolve("./tests/ts-conformance/cases/");
-  cases = shard(FileSystem.readFilesRecursive(dir).sorted(), shardIdx, 8);
+  cases = shard.slice(FileSystem.readFilesRecursive(dir).sorted());
   // Conformance mode: cases are verbatim copies of the TypeScript suite,
   // so they need the relaxed restrictions (`var`, top-level let/var, ...).
   testFiles(
@@ -596,49 +546,10 @@ fun testTypeScriptConformanceShard(shardIdx: Int): void {
   );
 }
 
-@test
-fun testTypeScriptConformance_0(): void {
-  testTypeScriptConformanceShard(0)
-}
-
-@test
-fun testTypeScriptConformance_1(): void {
-  testTypeScriptConformanceShard(1)
-}
-
-@test
-fun testTypeScriptConformance_2(): void {
-  testTypeScriptConformanceShard(2)
-}
-
-@test
-fun testTypeScriptConformance_3(): void {
-  testTypeScriptConformanceShard(3)
-}
-
-@test
-fun testTypeScriptConformance_4(): void {
-  testTypeScriptConformanceShard(4)
-}
-
-@test
-fun testTypeScriptConformance_5(): void {
-  testTypeScriptConformanceShard(5)
-}
-
-@test
-fun testTypeScriptConformance_6(): void {
-  testTypeScriptConformanceShard(6)
-}
-
-@test
-fun testTypeScriptConformance_7(): void {
-  testTypeScriptConformanceShard(7)
-}
-
-fun testNotSupportedTypeScriptConformanceShard(shardIdx: Int): void {
+@test_sharded
+fun testNotSupportedTypeScriptConformance(shard: SKTest.Shard): void {
   dir = Path.resolve("./tests/ts-conformance/not-supported/");
-  files = shard(FileSystem.readFilesRecursive(dir).sorted(), shardIdx, 4);
+  files = shard.slice(FileSystem.readFilesRecursive(dir).sorted());
   for (file in files) {
     try {
       testFile(file, validateNotSupported)
@@ -647,26 +558,6 @@ fun testNotSupportedTypeScriptConformanceShard(shardIdx: Int): void {
     | e -> throw e
     }
   }
-}
-
-@test
-fun testNotSupportedTypeScriptConformance_0(): void {
-  testNotSupportedTypeScriptConformanceShard(0)
-}
-
-@test
-fun testNotSupportedTypeScriptConformance_1(): void {
-  testNotSupportedTypeScriptConformanceShard(1)
-}
-
-@test
-fun testNotSupportedTypeScriptConformance_2(): void {
-  testNotSupportedTypeScriptConformanceShard(2)
-}
-
-@test
-fun testNotSupportedTypeScriptConformance_3(): void {
-  testNotSupportedTypeScriptConformanceShard(3)
 }
 
 fun testProject(projectDir: String, update: UpdateMode): void {
@@ -835,36 +726,17 @@ fun testCallGraphUnsupported(): void {
   )
 }
 
-fun testProjectsShard(shardIdx: Int): void {
+@test_sharded
+fun testProjects(shard: SKTest.Shard): void {
   update = UpdateMode::fromEnv();
   dir = Path.resolve("./tests/projects/");
   projectDirs = FileSystem.readDirectory(dir).sorted().filterMap(subDir ~> {
     projectDir = Path.join(dir, subDir);
     if (FileSystem.isDirectory(projectDir)) Some(projectDir) else None()
   });
-  for (projectDir in shard(projectDirs, shardIdx, 4)) {
+  for (projectDir in shard.slice(projectDirs)) {
     testProject(projectDir, update)
   }
-}
-
-@test
-fun testProjects_0(): void {
-  testProjectsShard(0)
-}
-
-@test
-fun testProjects_1(): void {
-  testProjectsShard(1)
-}
-
-@test
-fun testProjects_2(): void {
-  testProjectsShard(2)
-}
-
-@test
-fun testProjects_3(): void {
-  testProjectsShard(3)
 }
 
 fun checkNoLostTest(path: String): void {
