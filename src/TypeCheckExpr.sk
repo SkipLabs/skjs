@@ -146,7 +146,7 @@ class ObjectSpreadState{
     }
   }
 
-  static fun fromTFields(branch: TFields): ObjectSpreadState {
+  static fun fromTFields(branch: TFields, pos: PosRange): ObjectSpreadState {
     fields = SortedMap[];
     for (v in branch.fields.values()) {
       !fields = fields.set(v.name, v)
@@ -155,7 +155,39 @@ class ObjectSpreadState{
     for (v in branch.symbolFields.values()) {
       !symbolFields = symbolFields.set(v.name, v)
     };
-    ObjectSpreadState{fields, symbolFields, tIndexes => TIndexes::empty}
+    // Preserve real (non-synthetic, non-never) target indexes so open spread
+    // targets (`{ ...open }`, `{ ...dict }`) keep their index signatures and
+    // are never laundered into Closed<T>. Plain fresh object literals (`{}`)
+    // and fresh arrow functions have only synthetic or absent indexes (the
+    // fresh-literal check on `SKJS_Fresh<T, "object" | "function">` guarantees
+    // target is a literal expression, whose open spreads carry explicit
+    // `SKJS_ObjectSpread` indexes).
+    strIdx = branch.stringIndex match {
+    | Some(f) if (f.isSynthetic() || f.get.isBottom()) -> None()
+    | Some(f) -> Some(f)
+    | None() -> None()
+    };
+    symIdx = branch.symbolIndex match {
+    | Some(f) if (f.isSynthetic() || f.get.isBottom()) -> None()
+    | Some(f) -> Some(f)
+    | None() -> None()
+    };
+    numIdx = branch.numberIndex match {
+    | Some(f) if (!f.isSynthetic() && !f.get.isBottom()) -> Some(f)
+    | _ -> None()
+    };
+    if (numIdx.isSome() && strIdx.isNone()) {
+      !strIdx = Some(TField::createNeverIndex("k", pos))
+    };
+    ObjectSpreadState{
+      fields,
+      symbolFields,
+      tIndexes => TIndexes{
+        stringIndex => strIdx,
+        numberIndex => numIdx,
+        symbolIndex => symIdx,
+      },
+    }
   }
 
   fun toClosedTFields(pos: PosRange, call: Callability = CAbsent()): TFields {
@@ -7967,7 +7999,16 @@ extension class TypeChecker {
           None()
         };
         freshKindOpt = argExpr.value match {
-        | Object _ -> Some(FPKObject())
+        | Object(fields) ->
+          hasProtoSetter = fields.any(f ->
+            f match {
+            | FDNormal(name, _) -> name.value == "__proto__"
+            | m @ FDMethod _ ->
+              m.name.getName() == "__proto__" || m.isGetSet.isSome()
+            | _ -> false
+            }
+          );
+          if (hasProtoSetter) None() else Some(FPKObject())
         | Closure _
         | Async(Expr(_, Closure _)) ->
           Some(FPKFunction())

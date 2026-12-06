@@ -3175,7 +3175,7 @@ extension class TFun {
     | _ -> void
     };
     for ((idx, kind1) in f1.freshParams) {
-      ok = f2.freshParams.any(p -> p.i0 == idx && kind1.accepts(p.i1));
+      ok = f2.freshParams.any(p -> p.i0 == idx && kind1.satisfiedBy(p.i1));
       if (!ok) {
         return STRecFunFreshParam(idx, f1, f2)
       }

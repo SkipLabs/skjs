@@ -2419,11 +2419,39 @@ base class FreshParamKind uses XXHashable, Orderable {
   | FPKObject()
   | FPKFunction()
   | FPKArray()
+  | FPKNever()
 
+  // Whether a call-site literal of kind `actual` satisfies this requirement.
   fun accepts(actual: FreshParamKind): Bool {
     this match {
-    | FPKAny() -> true
+    | FPKNever() -> false
+    | FPKAny() -> !(actual is FPKNever())
     | _ -> this == actual
+    }
+  }
+
+  // Contravariant requirement subtyping: whether every call-site argument
+  // satisfying `other` also satisfies `this`.
+  fun satisfiedBy(other: FreshParamKind): Bool {
+    (this, other) match {
+    | (_, FPKNever()) -> true
+    | (FPKNever(), _) -> false
+    | (FPKAny(), _) -> true
+    | _ -> this == other
+    }
+  }
+
+  // Strongest requirement satisfying both `this` and `other` (for function unions).
+  fun meet(other: FreshParamKind): FreshParamKind {
+    (this, other) match {
+    | (FPKNever(), _)
+    | (_, FPKNever()) ->
+      FPKNever()
+    | (FPKAny(), k)
+    | (k, FPKAny()) ->
+      k
+    | (k1, k2) if (k1 == k2) -> k1
+    | _ -> FPKNever()
     }
   }
 }

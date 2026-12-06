@@ -6877,7 +6877,7 @@ base class TEnv{
     targetCall = targetBranches[0].call;
     states = mutable Vector<ObjectSpreadState>[];
     for (tb in targetBranches) {
-      states.push(ObjectSpreadState::fromTFields(tb))
+      states.push(ObjectSpreadState::fromTFields(tb, errPos))
     };
     tupleElts = expandedSources.clauses.getObject().flatMap(obj -> {
       branches = obj.getBranches();
@@ -6931,7 +6931,10 @@ base class TEnv{
             // that overwrite target properties; degrade soundly to open `{}`.
             if (b.acceptsAnyClosedNamedField) return fallbackObj();
             sourceBranches.push(
-              b.filterFields(f -> !(f.isOptional && f.get.isBottom())),
+              this.propertyCopyFields(
+                subst,
+                b.filterFields(f -> !(f.isOptional && f.get.isBottom())),
+              ),
             )
           }
         | TPrimUnit(TVoid(), _)
