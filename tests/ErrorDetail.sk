@@ -199,7 +199,7 @@ fun testSyntheticIndexDiagnosticNoInternalName(): void {
     "  y = x;\n" +
     "  return z;\n" +
     "}\n";
-  // Pinning pre-fix behavior: leaks `__SKJS_internal_index`.
+  // Synthetic index omits the internal `__SKJS_internal_index` name.
   SKTest.expectEq(
     renderSingleSubtypingErrorAt(
       missingSynthSource,
@@ -208,23 +208,23 @@ fun testSyntheticIndexDiagnosticNoInternalName(): void {
     Array[
       "Type '{ a: number; }'",
       "is not assignable to type '{ a: number; }'",
-      "Missing index signature '__SKJS_internal_index' in source type",
+      "Missing index signature in source type",
     ],
-    "missing synthetic index default detail (pre-fix leaks internal name)",
+    "missing synthetic index default detail",
   );
   SKTest.expectEq(
     renderSingleSubtypingErrorAt(missingSynthSource, SKJS.STErrorDetail::full),
     Array[
       "Type '{ a: number; }'",
       "is not assignable to type '{ a: number; }'",
-      "Missing index signature '__SKJS_internal_index' in source type",
+      "Missing index signature in source type",
       "Type 'unknown'",
       "is not assignable to type 'number'",
       "Type 'unknown'",
       "is not assignable to type 'number'",
       "Consider adding a type annotation, e.g., unknown",
     ],
-    "missing synthetic index full detail (pre-fix leaks internal name)",
+    "missing synthetic index full detail",
   );
 
   // 2. STRecFieldsIndexValue: object literal sealed to number index, then used
@@ -241,10 +241,12 @@ fun testSyntheticIndexDiagnosticNoInternalName(): void {
     SKJS.STErrorDetail::verbose,
   );
   SKTest.expectTrue(
-    indexValueVerbose.contains(
-      "Value type of index field '__SKJS_internal_index'",
-    ),
-    `expected pre-fix internal name leak in verbose lines: ${indexValueVerbose}`,
+    indexValueVerbose.contains("Value type of index field"),
+    `expected sanitized index field line in verbose lines: ${indexValueVerbose}`,
+  );
+  SKTest.expectFalse(
+    indexValueVerbose.any(l -> l.contains("__SKJS_internal_index")),
+    `internal index name leaked in verbose lines: ${indexValueVerbose}`,
   );
 
   // 3. STRecFieldsFieldIndex: extra named field checked against a sealed
@@ -261,14 +263,16 @@ fun testSyntheticIndexDiagnosticNoInternalName(): void {
     SKJS.STErrorDetail::verbose,
   );
   SKTest.expectTrue(
-    fieldIndexVerbose.contains(
-      "is not assignable to index field '__SKJS_internal_index'",
-    ),
-    `expected pre-fix internal name leak in verbose lines: ${fieldIndexVerbose}`,
+    fieldIndexVerbose.contains("is not assignable to index field"),
+    `expected sanitized index field line in verbose lines: ${fieldIndexVerbose}`,
+  );
+  SKTest.expectFalse(
+    fieldIndexVerbose.any(l -> l.contains("__SKJS_internal_index")),
+    `internal index name leaked in verbose lines: ${fieldIndexVerbose}`,
   );
 
   // 4. STRecFieldsFieldIndex setter failure against a synthetic target index:
-  // pre-fix emits a readonly hint pointing at the object literal `{ a: 1 }`.
+  // does not emit a readonly hint pointing at the object literal `{ a: 1 }`.
   fieldIndexSetterSynthSource =
     "function f(x: { a: number; b: 1 }): { [k: string]: number } {\n" +
     "  let y = { a: 1 };\n" +
@@ -280,11 +284,11 @@ fun testSyntheticIndexDiagnosticNoInternalName(): void {
     fieldIndexSetterSynthSource,
     SKJS.STErrorDetail::default,
   );
-  SKTest.expectTrue(
+  SKTest.expectFalse(
     fieldIndexSetterDefault.contains(
       "This would not be an error if this field were readonly",
     ),
-    `expected pre-fix readonly hint on synthetic index: ${fieldIndexSetterDefault}`,
+    `unexpected readonly hint on synthetic index: ${fieldIndexSetterDefault}`,
   );
 }
 

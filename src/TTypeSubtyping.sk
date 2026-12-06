@@ -1037,6 +1037,24 @@ base class STErrorOnTFields(
     }
   }
 
+  // Format an index signature's name for diagnostic prose, omitting the
+  // internal `kSyntheticIndexName` ("__SKJS_internal_index") on synthetic
+  // object-literal indexes.
+  private static fun indexNameSuffix(index: TField): String {
+    if (index.isSynthetic()) "" else {
+      ` '${TypePp::escapeName(index.name.value)}'`
+    }
+  }
+
+  // Suppress the readonly hint when `index` is synthetic: its position points
+  // at an object literal, not a user-written index signature declaration.
+  private static fun indexReadonlyHint(
+    kind: FieldMismatchKind,
+    index: TField,
+  ): ?PosRange {
+    if (index.isSynthetic()) None() else kind.readonlyHintPos(index.pos)
+  }
+
   fun toError(
     subst: mutable Subst,
     tenv: TEnv,
@@ -1198,9 +1216,9 @@ base class STErrorOnTFields(
           List[
             (
               index1.pos,
-              `The target index signature '${TypePp::escapeName(
-                index2.name.value,
-              )}' is never, forbidding additional keys, but the source has ` +
+              `The target index signature${STErrorOnTFields::indexNameSuffix(
+                index2,
+              )} is never, forbidding additional keys, but the source has ` +
                 "an index signature that permits them",
             ),
           ]
@@ -1219,19 +1237,19 @@ base class STErrorOnTFields(
           List[
             (
               index1.pos,
-              `Value type of index field '${TypePp::escapeName(
-                index1.name.value,
-              )}'`,
+              `Value type of index field${STErrorOnTFields::indexNameSuffix(
+                index1,
+              )}`,
             ),
             (
               index2.pos,
-              `is not assignable to value type of index field '${TypePp::escapeName(
-                index2.name.value,
-              )}'`,
+              `is not assignable to value type of index field${STErrorOnTFields::indexNameSuffix(
+                index2,
+              )}`,
             ),
           ],
           err.toError(subst, tenv, detailForRec),
-          kind.readonlyHintPos(index2.pos),
+          STErrorOnTFields::indexReadonlyHint(kind, index2),
         )
       }
     | STRecFieldsMissingIndex(err, index2, kind, _fields1, fields2) ->
@@ -1261,9 +1279,9 @@ base class STErrorOnTFields(
           List[
             (
               index2.pos,
-              `The target index signature '${TypePp::escapeName(
-                index2.name.value,
-              )}' is never: every covered key is provably absent, but the ` +
+              `The target index signature${STErrorOnTFields::indexNameSuffix(
+                index2,
+              )} is never: every covered key is provably absent, but the ` +
                 "source is an open object type that may have unknown extra keys",
             ),
           ]
@@ -1272,9 +1290,9 @@ base class STErrorOnTFields(
         List[
           (
             index2.pos,
-            `Missing index signature '${TypePp::escapeName(
-              index2.name.value,
-            )}' in source type`,
+            `Missing index signature${STErrorOnTFields::indexNameSuffix(
+              index2,
+            )} in source type`,
           ),
         ]
       };
@@ -1285,7 +1303,7 @@ base class STErrorOnTFields(
         } else {
           missingMsg
         },
-        kind.readonlyHintPos(index2.pos),
+        STErrorOnTFields::indexReadonlyHint(kind, index2),
       )
     | STRecFieldsFieldIndex(err, field1, index2, kind, _fields1, fields2) ->
       if (kind is FMKGetter() && index2.get.isBottom()) {
@@ -1305,9 +1323,9 @@ base class STErrorOnTFields(
             (
               field1.pos,
               `Excess property '${propName}' is forbidden by the target's ` +
-                `never-valued index signature '${TypePp::escapeName(
-                  index2.name.value,
-                )}'`,
+                `never-valued index signature${STErrorOnTFields::indexNameSuffix(
+                  index2,
+                )}`,
             ),
           ]
         };
@@ -1329,13 +1347,13 @@ base class STErrorOnTFields(
             ),
             (
               index2.pos,
-              `is not assignable to index field '${TypePp::escapeName(
-                index2.name.value,
-              )}'`,
+              `is not assignable to index field${STErrorOnTFields::indexNameSuffix(
+                index2,
+              )}`,
             ),
           ],
           err.toError(subst, tenv, detailForRec),
-          kind.readonlyHintPos(index2.pos),
+          STErrorOnTFields::indexReadonlyHint(kind, index2),
         )
       }
     | STRecFieldsIndexField(err, index1, field2, kind, _fields1, _fields2) ->
@@ -1343,7 +1361,7 @@ base class STErrorOnTFields(
         List[
           (
             index1.pos,
-            `Index field '${TypePp::escapeName(index1.name.value)}'`,
+            `Index field${STErrorOnTFields::indexNameSuffix(index1)}`,
           ),
           (
             field2.pos,
