@@ -1674,9 +1674,11 @@ class TType private {
   }
 
   // True when `this` directly carries a method-syntax shape signature
-  // (`ImplicitShape()`) on a top-level callable branch. Used to recognize
-  // shape-method member targets without expanding aliases or touching TVars
-  // (`ObjectFieldMethod` always stores `{ m(): R }` as a direct call object).
+  // (`ImplicitShape()`) on a top-level callable branch (including through an
+  // unexpanded `TInter` produced by intersecting two method-syntax shapes).
+  // Used to recognize shape-method member targets without expanding aliases or
+  // touching TVars (`ObjectFieldMethod` always stores `{ m(): R }` as a direct
+  // call object).
   fun hasTopLevelShapeMethod(): Bool {
     this.clauses.any(clause ->
       clause.stypes match {
@@ -1696,7 +1698,13 @@ class TType private {
         )
       | None() -> false
       }
-    )
+    ) ||
+      this.insts.any(inst ->
+        inst match {
+        | TInter(tys) -> tys.any(ty -> ty.hasTopLevelShapeMethod())
+        | _ -> false
+        }
+      )
   }
 }
 
