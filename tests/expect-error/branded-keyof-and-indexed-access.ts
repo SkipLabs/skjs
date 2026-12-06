@@ -39,3 +39,24 @@ export function testKeyofBrandedUnionUnbranded(): keyof (BrandedStr | string) {
   // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return "__brand";
 }
+
+// 2. Indexed access `T[K]` on branded primitives currently ignores
+// `clause.brands`, rejecting brand property lookups with TS2339.
+type BrandedOpt = string & { readonly __brand?: "opt" };
+
+// @skjs-expect-error Property '__brand' does not exist on this type
+type BrandVal = BrandedStr["__brand"];
+// @skjs-expect-error Property '__brand' does not exist on this type
+type BrandOptVal = BrandedOpt["__brand"];
+// @skjs-expect-error This symbol property does not exist on this type
+type BrandSymVal = BrandedSym[typeof brand];
+
+export function testIndexedBranded(
+  _a: BrandVal,
+  _b: BrandOptVal,
+  _c: BrandSymVal,
+): void {
+  void _a;
+  void _b;
+  void _c;
+}
