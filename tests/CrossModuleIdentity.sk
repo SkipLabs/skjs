@@ -2,6 +2,7 @@
 //   - subtypingHeadDepth (TypeDefinitionIdentity pairs vs mention strings)
 //   - instantiatingTParams (TypeDefinitionIdentity vs bare alias name)
 //   - typeofValues / typeofVisited (declaration `(FPath, String)` vs bare name)
+//   - processClassSetup visitedClasses (threaded TypeDefinitionIdentity set)
 module SKJSTests;
 
 private fun checkVirtualProject(
@@ -244,6 +245,109 @@ fun testCircularTypeDefThroughCrossModuleSameNameTypeof(): void {
     ),
     `expected TS2456 on R in main.ts, got:\n${mainErrors.join("\n")}`,
   )
+}
+
+@test
+fun testCyclicInterfaceExtendsReportsTS2506(): void {
+  // Pre-fix, processClassSetup dropped its updated `visitedClasses` set so
+  // cyclic `extends` stack-overflowed and crashed the test runner.
+  sources = Array[
+    (
+      "main.ts",
+      "interface A extends B { a: number; }\n" +
+        "interface B extends A { b: string; }\n" +
+        "export function f(x: A): number { return x.a; }\n",
+    ),
+  ];
+  errors = checkVirtualProject(sources);
+  mainErrors = errors["main.ts"];
+  SKTest.expectTrue(
+    mainErrors.any(e ->
+      e.contains(
+        "This class is referenced directly or indirectly in its own base class",
+      )
+    ),
+    `expected TS2506 on cyclic interface extends, got:\n${mainErrors.join(
+      "\n",
+    )}`,
+  )
+}
+
+@test
+fun testCyclicClassExtendsReportsTS2506(): void {
+  sources = Array[
+    (
+      "main.ts",
+      "class A extends B { a: number = 1; }\n" +
+        "class B extends A { b: string = \"x\"; }\n" +
+        "export function f(x: A): number { return x.a; }\n",
+    ),
+  ];
+  errors = checkVirtualProject(sources);
+  mainErrors = errors["main.ts"];
+  SKTest.expectTrue(
+    mainErrors.any(e ->
+      e.contains(
+        "This class is referenced directly or indirectly in its own base class",
+      )
+    ),
+    `expected TS2506 on cyclic class extends, got:\n${mainErrors.join("\n")}`,
+  )
+}
+
+@test
+fun testCrossModuleSameNameClassExtendsAccepted(): void {
+  // Keying visitedClasses on TypeDefinitionIdentity ensures a class extending
+  // an imported same-named base class from another module is accepted.
+  sources = Array[
+    ("a.ts", "export class Box { a: number = 1; }\n"),
+    (
+      "b.ts",
+      "import { Box as BoxA } from \"./a.js\";\n" +
+        "export class Box extends BoxA { b: string = \"ok\"; }\n",
+    ),
+    (
+      "main.ts",
+      "import { Box } from \"./b.js\";\n" +
+        "export function useBox(b: Box): number {\n" +
+        "  return b.a + b.b.length;\n" +
+        "}\n",
+    ),
+  ];
+  errors = checkVirtualProject(sources);
+  for (relPath => fileErrors in errors) {
+    SKTest.expectEq(
+      0,
+      fileErrors.size(),
+      `expected no errors in ${relPath}, got:\n${fileErrors.join("\n")}`,
+    )
+  }
+}
+
+@test
+fun testDiamondInterfaceExtendsAccepted(): void {
+  // Threading immutable visitedClasses per branch keeps diamond inheritance
+  // accepted (not mistaken for an ancestor cycle).
+  sources = Array[
+    (
+      "main.ts",
+      "interface Base { base: number; }\n" +
+        "interface Left extends Base { left: number; }\n" +
+        "interface Right extends Base { right: number; }\n" +
+        "interface Diamond extends Left, Right { own: number; }\n" +
+        "export function sum(d: Diamond): number {\n" +
+        "  return d.base + d.left + d.right + d.own;\n" +
+        "}\n",
+    ),
+  ];
+  errors = checkVirtualProject(sources);
+  for (relPath => fileErrors in errors) {
+    SKTest.expectEq(
+      0,
+      fileErrors.size(),
+      `expected no errors in ${relPath}, got:\n${fileErrors.join("\n")}`,
+    )
+  }
 }
 
 module end;
