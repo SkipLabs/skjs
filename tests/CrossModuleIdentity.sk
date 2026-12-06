@@ -140,14 +140,41 @@ fun testInstantiatingTParamsCrossModuleSameNameDefault(): void {
     ),
   ];
   errors = checkVirtualProject(sources);
+  for (relPath => fileErrors in errors) {
+    SKTest.expectEq(
+      0,
+      fileErrors.size(),
+      `expected no errors in ${relPath}, got:\n${fileErrors.join("\n")}`,
+    )
+  }
+}
+
+@test
+fun testInstantiatingTParamsCrossModuleDefaultCycle(): void {
+  // A true mutual default cycle across modules still reports TS2589.
+  sources = Array[
+    (
+      "a.ts",
+      "import type { B } from \"./b.js\";\n" +
+        "export type A<T = B> = { a: T };\n",
+    ),
+    (
+      "b.ts",
+      "import type { A } from \"./a.js\";\n" +
+        "export type B<T = A> = { b: T };\n",
+    ),
+    (
+      "main.ts",
+      "import type { A } from \"./a.js\";\n" +
+        "export function f(x: A): void {}\n",
+    ),
+  ];
+  errors = checkVirtualProject(sources);
   mainErrors = errors["main.ts"];
-  // Pre-fix pin: instantiatingTParams keys on bare `td.name.value` ("Box"),
-  // so instantiating b.ts's under-applied `Box` falsely trips TS2589 when
-  // filling its default `BoxA` (a.ts's `Box`).
   SKTest.expectEq(
     1,
     mainErrors.size(),
-    `expected 1 pre-fix TS2589 error, got ${mainErrors.size()}`,
+    `expected 1 TS2589 error in main.ts, got ${mainErrors.size()}`,
   );
   SKTest.expectTrue(
     mainErrors[0].contains(
