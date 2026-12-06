@@ -19,6 +19,7 @@ JUNITXML_FLAGS=$(if $(JUNITXML),--junitxml $(JUNITXML))
 JUNITXML_FLAGS_BIN=$(if $(JUNITXML),--junitxml=$(JUNITXML))
 
 SKJS_DEV_TEST=target/host/dev/test
+SKJS_JOBS?=$(shell bin/effective_nproc.sh)
 
 # SKJS_PREBUILT=1 is set by CI when the dev binaries were restored from the
 # build cache (see bin/ci_build_cache.sh); skip the skargo build and run the
@@ -26,9 +27,9 @@ SKJS_DEV_TEST=target/host/dev/test
 .PHONY: test
 test:
 ifeq ($(SKJS_PREBUILT),1)
-	SKARGO_BIN=test $(SKJS_DEV_TEST) $(JUNITXML_FLAGS_BIN) -j$(shell nproc)
+	SKARGO_BIN=test $(SKJS_DEV_TEST) $(JUNITXML_FLAGS_BIN) -j$(SKJS_JOBS)
 else
-	skargo test $(JUNITXML_FLAGS)
+	skargo test -j$(SKJS_JOBS) $(JUNITXML_FLAGS)
 endif
 	parallel --halt now,fail=1 ::: \
 		./tests/test_incremental.sh \
@@ -74,6 +75,7 @@ check-sh:
 	git ls-files "*.sh" | xargs shellcheck
 	bin/merge-bot.sh --selftest
 	bin/ci_classify_changes.sh --selftest
+	bin/effective_nproc.sh --selftest
 	devtools/tscert.sh --selftest
 	node devtools/run-tscert.mjs --selftest
 	scripts/check-generated-examples.sh --selftest
