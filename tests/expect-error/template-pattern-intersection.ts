@@ -1,32 +1,34 @@
 // Regression tests (#76 / #897): intersecting two non-subsumed, non-disjoint
-// template literal patterns (e.g. `` `a${string}` `` and `` `${string}b` ``)
-// currently under-approximates to `never` in `TPrimString::inter`:
-// - In control-flow narrowing (`if (x === y)`), this unsoundly narrows `x` to
-//   `never`, allowing `"ab"` to be returned as `number` at runtime.
-// - In explicit `&` type intersections, this silently collapses an inhabited
-//   type (`"ab"` belongs to both) to `never` instead of reporting an error.
+// template literal patterns (e.g. `` `a${string}` `` and `` `${string}b` ``):
+// - In control-flow narrowing (`if (x === y)`), must over-approximate soundly
+//   (keeping `PrefixA`) rather than narrowing `x` to `never`.
+// - In explicit `&` type intersections, must report `SKJS9050` rather than
+//   silently collapsing an inhabited type (`"ab"`) to `never`.
 
 type PrefixA = `a${string}`;
 type SuffixB = `${string}b`;
 
-// 1. Control-flow narrowing soundness hole: currently narrows `x` to `never`.
+// 1. Control-flow narrowing keeps `PrefixA` (sound over-approximation).
 export function testUnsoundNarrow(x: PrefixA, y: SuffixB): number {
   if (x === y) {
+    // @skjs-expect-error Type of returned value is not assignable to the function's return type
     return x;
   }
   return 0;
 }
 
-// 2. Explicit `&` intersection of non-subsumed, overlapping patterns currently
-// collapses silently to `never`.
+// 2. Explicit `&` intersection of non-subsumed, overlapping patterns is
+// rejected as unsupported instead of silently collapsing to `never`.
+// @skjs-expect-error Intersection of template literal pattern types is not supported by SKJS
 type Both = PrefixA & SuffixB;
 
+// @skjs-expect-error Intersection of template literal pattern types is not supported by SKJS
 export function testUnsoundParam(x: Both): number {
   return x;
 }
 
+// @skjs-expect-error Intersection of template literal pattern types is not supported by SKJS
 export function testBothValue(): Both {
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return "ab";
 }
 

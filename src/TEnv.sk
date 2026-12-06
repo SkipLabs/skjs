@@ -3385,12 +3385,15 @@ base class TEnv{
         // any payload they later need when expanding this TInter.
         TType::unexpandedInter(left, right).withPos(pos)
       } else {
+        errPos = innerEnv.instantiateAt.default(pos);
         innerEnv
           .materializeReadContext<TType>(
             tcenvb,
             pos,
-            context -> context.intersection(left, right, false),
-            (scratch, readEnv) -> TType::inter(scratch, readEnv, left, right),
+            context -> context.intersection(left, right, false, Some(errPos)),
+            (scratch, readEnv) ->
+              TType::interForAnnotation(scratch, readEnv, left, right, errPos)
+            ,
           )
           .withPos(pos)
       }

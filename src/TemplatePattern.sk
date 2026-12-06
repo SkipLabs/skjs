@@ -176,6 +176,18 @@ class TemplatePattern(
     this.parts.all(p -> p == "") && this.holes.all(h -> h is PHString _)
   }
 
+  // Sound disjointness check: two patterns cannot share any string when their
+  // fixed leading prefixes or fixed trailing suffixes conflict (e.g.
+  // `a${string}` vs `b${string}`, or `${string}x` vs `${string}y`).
+  fun isProvablyDisjoint(that: TemplatePattern): Bool {
+    p1 = this.parts[0];
+    p2 = that.parts[0];
+    if (!p1.startsWith(p2) && !p2.startsWith(p1)) return true;
+    s1 = this.parts[this.parts.size() - 1];
+    s2 = that.parts[that.parts.size() - 1];
+    !s1.endsWith(s2) && !s2.endsWith(s1)
+  }
+
   // tsc's literal-vs-template-literal matcher (inferFromLiteralPartsToTemplateLiteral
   // plus isValidTypeForTemplateLiteralPlaceholder): whether the string literal
   // s belongs to this pattern's language, under the greedy-leftmost,

@@ -1235,11 +1235,16 @@ mutable class TypeReadContext private {
   // (SkipLabs/skjs#768). Narrowing results are over-approximations, so they
   // are never memoized into the shared intersection cache used by
   // intersection-type construction.
-  mutable fun intersection(left: TType, right: TType, narrowing: Bool): TType {
+  mutable fun intersection(
+    left: TType,
+    right: TType,
+    narrowing: Bool,
+    rejectUnrepresentableAt: ?PosRange = None(),
+  ): TType {
     this.lifetime.checkActive();
     if (left == right) return left;
     hasVar = left.getSingleVar().isSome() || right.getSingleVar().isSome();
-    if (!hasVar && !narrowing) {
+    if (!hasVar && !narrowing && rejectUnrepresentableAt.isNone()) {
       this.scratch.memoizedIntersection(left, right) match {
       | Some(result) -> return result
       | None() -> void
@@ -1248,8 +1253,18 @@ mutable class TypeReadContext private {
     this.scratch.withTypeQuery(() -> {
       stamp = this.scratch.typeQueryReadStamp();
       context = this with {allowTargetGrowth => false};
-      result = context.intersection_(left, right, narrowing);
-      if (!hasVar && !narrowing && this.scratch.canCacheTypeQuerySince(stamp)) {
+      result = context.intersection_(
+        left,
+        right,
+        narrowing,
+        rejectUnrepresentableAt,
+      );
+      if (
+        !hasVar &&
+        !narrowing &&
+        rejectUnrepresentableAt.isNone() &&
+        this.scratch.canCacheTypeQuerySince(stamp)
+      ) {
         this.scratch.memoizedIntersection(left, right) match {
         | Some(cached) -> !result = cached
         | None() -> this.scratch.memoizeIntersection(left, right, result)
@@ -1263,6 +1278,7 @@ mutable class TypeReadContext private {
     left: TType,
     right: TType,
     narrowing: Bool,
+    rejectUnrepresentableAt: ?PosRange = None(),
   ): TType {
     if (right.isTop() || left.isBottom()) return left;
     if (left.isTop() || right.isBottom()) return right;
@@ -1416,6 +1432,7 @@ mutable class TypeReadContext private {
         meetBrand,
         !narrowing,
         !narrowing,
+        rejectUnrepresentableAt,
       ),
     )
   }
