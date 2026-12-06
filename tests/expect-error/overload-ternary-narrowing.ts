@@ -1,4 +1,4 @@
-// Pinning tests for pruning unreachable ternary (`?:`) arms during overload
+// Tests for pruning unreachable ternary (`?:`) arms during overload
 // implementation compatibility trials (matching `if`/`else` behavior via
 // `blockIfReachable`).
 
@@ -11,18 +11,14 @@ function takesStr(s: string): string {
 }
 
 // 1. Literal equality guard returning distinct literal/primitive types.
-// @skjs-expect-error Overload signature is not compatible with its implementation signature
 function tagToVal(tag: "s"): number;
-// @skjs-expect-error Overload signature is not compatible with its implementation signature
 function tagToVal(tag: "n"): string;
 function tagToVal(tag: "s" | "n"): number | string {
   return tag === "s" ? 1 : "ok";
 }
 
 // 2. `typeof` guard dispatching to distinct helpers / return types.
-// @skjs-expect-error Overload signature is not compatible with its implementation signature
 function dispatchHelper(x: string): string;
-// @skjs-expect-error Overload signature is not compatible with its implementation signature
 function dispatchHelper(x: number): number;
 function dispatchHelper(x: string | number): string | number {
   return typeof x === "string" ? takesStr(x) : takesNum(x);
@@ -31,7 +27,6 @@ function dispatchHelper(x: string | number): string | number {
 // 3. Discriminated union guard returning distinct literal types.
 type Item = { kind: "a"; a: number } | { kind: "b"; b: string };
 
-// @skjs-expect-error Overload signature is not compatible with its implementation signature
 function extractTag(u: { kind: "a"; a: number }): number;
 function extractTag(u: { kind: "b"; b: string }): string;
 function extractTag(u: Item): number | string {
@@ -39,11 +34,8 @@ function extractTag(u: Item): number | string {
 }
 
 // 4. Nested 3-way ternary in an overloaded function.
-// @skjs-expect-error Overload signature is not compatible with its implementation signature
 function threeWay(x: string): number;
-// @skjs-expect-error Overload signature is not compatible with its implementation signature
 function threeWay(x: number): boolean;
-// @skjs-expect-error Overload signature is not compatible with its implementation signature
 function threeWay(x: boolean): string;
 function threeWay(x: string | number | boolean): number | boolean | string {
   return typeof x === "string"
@@ -57,9 +49,7 @@ function threeWay(x: string | number | boolean): number | boolean | string {
 
 // 5. Class method overload using a ternary returning distinct types.
 class Converter {
-  // @skjs-expect-error Overload signature is not compatible with its implementation signature
   convert(tag: "s"): number;
-  // @skjs-expect-error Overload signature is not compatible with its implementation signature
   convert(tag: "n"): string;
   convert(tag: "s" | "n"): number | string {
     return tag === "s" ? 1 : "ok";

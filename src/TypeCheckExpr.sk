@@ -6485,52 +6485,87 @@ extension class TypeChecker {
       // ternary, a call from either arm may have run, so the epoch advances to
       // the arms' maximum.
       guardEpoch = tcenv.state.effectEpoch;
+      condTauto = TautologyCheck::expr(e1);
 
-      // True branch - evaluate e2 with refinements from e1 being true
+      // True branch - evaluate e2 with refinements from e1 being true.
+      // Mirror `blockIfReachable`: during an overload compatibility trial, skip
+      // evaluating an arm whose guard narrows an outer binding to `never` (or
+      // is statically dead under literal `true`/`false`), so its unreachable
+      // value does not pollute the overload's checked return type.
       trueScope = tcenv.mcreateSubScope{isLoop => false};
-      (left, stableLeft) = tcenv.withScope(trueScope, () -> {
+      (left, stableLeft, trueEntered) = tcenv.withScope(trueScope, () -> {
         this.evalCond(tcenv, e1, true);
-        l = this.expr(tcenv, e2, mostPrecise);
-        (l, this.stableAliasExprType(tcenv, e2, l))
+        if (
+          tcenv.inOverloadTrial &&
+          (condTauto is TCAlwaysFalse() ||
+            trueScope.hasBottomNarrowing(tcenv.subst, this))
+        ) {
+          (TType::bottom(e2.pos), TType::bottom(e2.pos), false)
+        } else {
+          l = this.expr(tcenv, e2, mostPrecise);
+          (l, this.stableAliasExprType(tcenv, e2, l), true)
+        }
       });
       thenEpoch = tcenv.state.effectEpoch;
 
       // False branch - evaluate e3 with refinements from e1 being false
       tcenv.setEffectEpoch(guardEpoch);
       falseScope = tcenv.mcreateSubScope{isLoop => false};
-      (right, stableRight) = tcenv.withScope(falseScope, () -> {
+      (right, stableRight, falseEntered) = tcenv.withScope(falseScope, () -> {
         this.evalCond(tcenv, e1, false);
-        r = this.expr(tcenv, e3, mostPrecise);
-        (r, this.stableAliasExprType(tcenv, e3, r))
+        if (
+          tcenv.inOverloadTrial &&
+          (condTauto is TCAlwaysTrue() ||
+            falseScope.hasBottomNarrowing(tcenv.subst, this))
+        ) {
+          (TType::bottom(e3.pos), TType::bottom(e3.pos), false)
+        } else {
+          r = this.expr(tcenv, e3, mostPrecise);
+          (r, this.stableAliasExprType(tcenv, e3, r), true)
+        }
       });
       elseEpoch = tcenv.state.effectEpoch;
-      condTauto = TautologyCheck::expr(e1);
 
-      // Exactly one branch runs. When the condition is a literal `true`/`false`,
-      // only the live arm's scope and call-invalidation epoch survive (while
-      // `composeSelectionType` still keeps both arms' types, matching tsc).
-      condTauto match {
-      | TCAlwaysTrue() ->
+      // Exactly one branch runs. When only one arm was entered during an
+      // overload trial, return that arm directly. Otherwise, when the condition
+      // is a literal `true`/`false`, only the live arm's scope and
+      // call-invalidation epoch survive (while `composeSelectionType` still
+      // keeps both arms' types, matching tsc).
+      (trueEntered, falseEntered) match {
+      | (false, false) ->
+        tcenv.setEffectEpoch(guardEpoch);
+        TType::bottom(pos)
+      | (true, false) ->
         tcenv.setEffectEpoch(thenEpoch);
-        tcenv.popScopeReplace(trueScope)
-      | TCAlwaysFalse() ->
+        tcenv.popScopeReplace(trueScope);
+        left
+      | (false, true) ->
         tcenv.setEffectEpoch(elseEpoch);
-        tcenv.popScopeReplace(falseScope)
-      | TCTop() ->
-        tcenv.setEffectEpoch(
-          if (thenEpoch > elseEpoch) thenEpoch else elseEpoch,
-        );
-        tcenv.mergeScope(this, trueScope, falseScope)
-      };
-
-      this.composeSelectionType(
-        tcenv,
-        pos,
-        left,
-        right,
-        stableLeft,
-        stableRight,
-      )
+        tcenv.popScopeReplace(falseScope);
+        right
+      | (true, true) ->
+        condTauto match {
+        | TCAlwaysTrue() ->
+          tcenv.setEffectEpoch(thenEpoch);
+          tcenv.popScopeReplace(trueScope)
+        | TCAlwaysFalse() ->
+          tcenv.setEffectEpoch(elseEpoch);
+          tcenv.popScopeReplace(falseScope)
+        | TCTop() ->
+          tcenv.setEffectEpoch(
+            if (thenEpoch > elseEpoch) thenEpoch else elseEpoch,
+          );
+          tcenv.mergeScope(this, trueScope, falseScope)
+        };
+        this.composeSelectionType(
+          tcenv,
+          pos,
+          left,
+          right,
+          stableLeft,
+          stableRight,
+        )
+      }
     | AsConst(subExpr) ->
       this.maybeAsConstType(tcenv, subExpr) match {
       | Some(compositeTy) -> return compositeTy
