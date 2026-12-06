@@ -245,16 +245,15 @@ fun testConstantPropBareVarRedecl(): void {
     !cfgs = cfgs.set(cgNode, cfg with {name => cgNode.id.descriptor()})
   });
   report = serializeConstantProp(cfgs, checkResult.callgraph);
-  // Pinning current buggy behavior: bare `var x: number;` resets `x` to
-  // `undefined`, folding `x === 1` to `false` so both functions return `0.0`
-  // instead of keeping `return 42` reachable (`return: top`).
+  // Bare `var x: number;` must not reset `x` to `undefined`; both branches of
+  // `if (x === 1)` remain reachable (`return: top`).
   SKTest.expectTrue(
-    report.contains("fn:bareAfterInit:\n  return: 0.0\n"),
-    `expected pinned return: 0.0 for bareAfterInit, got:\n${report}`,
+    report.contains("fn:bareAfterInit:\n  return: top\n"),
+    `expected return: top for bareAfterInit, got:\n${report}`,
   );
   SKTest.expectTrue(
-    report.contains("fn:bareParam:\n  return: 0.0\n"),
-    `expected pinned return: 0.0 for bareParam, got:\n${report}`,
+    report.contains("fn:bareParam:\n  return: top\n"),
+    `expected return: top for bareParam, got:\n${report}`,
   )
 }
 

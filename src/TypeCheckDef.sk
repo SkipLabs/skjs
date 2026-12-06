@@ -95,7 +95,7 @@ extension class TypeChecker {
     cgNode = CGNode::toplevel(fileName);
     tcenv = TCEnv::mcreate(subst, cgNode);
     exn = catchError(() -> {
-      _ = this.block(tcenv, stmts)
+      _ = this.block(tcenv, stmts, None(), None(), Array[], true)
     });
     if (exn is Some _ || !tcResults.errors.isEmpty()) {
       return None()

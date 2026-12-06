@@ -134,7 +134,7 @@ class ConstantProp() uses AbstractDomain<CPEnv> {
     | CPEBot() -> CPEBot()
     | CPEEnv(env, ret) ->
       instr match {
-      | CFGIBind(_kind, pat, _ty, initOpt) ->
+      | CFGIBind(kind, pat, _ty, initOpt) ->
         // Evaluate the initializer in the pre-state, then invalidate any
         // variable it writes as a side effect before binding the pattern.
         env1 = initOpt match {
@@ -142,12 +142,19 @@ class ConstantProp() uses AbstractDomain<CPEnv> {
         | Some(te) -> this.dropVars(env, this.assignedVars(te.expr))
         };
         initOpt match {
-        // A binding with no initializer introduces `undefined`.
+        // A bare `var` redeclaration is a runtime no-op (and `for (var x of ...)`
+        // writes an unknown element), so it never resets `x` to `undefined`:
+        // drop any tracked constant instead. Non-`var` bindings without
+        // initializers introduce `undefined`.
         | None() ->
-          pat.value match {
-          | PVar(name) ->
-            CPEEnv(this.setVar(env1, name.value, CPVUndefined()), ret)
-          | _ -> CPEEnv(this.dropVars(env1, this.patternVars(pat)), ret)
+          if (kind is BKVar()) {
+            CPEEnv(this.dropVars(env1, this.patternVars(pat)), ret)
+          } else {
+            pat.value match {
+            | PVar(name) ->
+              CPEEnv(this.setVar(env1, name.value, CPVUndefined()), ret)
+            | _ -> CPEEnv(this.dropVars(env1, this.patternVars(pat)), ret)
+            }
           }
         | Some(te) ->
           this.evalOperand(env, te.expr, interproc) match {
