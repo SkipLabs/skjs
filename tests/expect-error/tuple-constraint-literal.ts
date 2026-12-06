@@ -668,48 +668,30 @@ declare function roTplPair<K extends readonly [`#${string}`, number]>(x: K): K;
 function roNonFreshNumberVar(): void {
   const two: 2 = 2;
   const r = roNumPair([two, 5]);
-  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
-  // @skjs-expect-error-line2 Full type 'number'
-  // @skjs-expect-error-line3 is not assignable to specific type '2'
   const ok: [2, number] = r;
 }
 function roNonFreshNumberVarLet(): void {
   const two: 2 = 2;
   let r = roNumPair([two, 5]);
-  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
-  // @skjs-expect-error-line2 Full type 'number'
-  // @skjs-expect-error-line3 is not assignable to specific type '2'
   const ok: [2, number] = r;
 }
 function roNonFreshAsConstLet(): void {
   let r = roNumPair([2 as const, 5]);
-  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
-  // @skjs-expect-error-line2 Full type 'number'
-  // @skjs-expect-error-line3 is not assignable to specific type '2'
   const ok: [2, number] = r;
 }
 function roNonFreshStringVar(): void {
   const a: "a" = "a";
   const r = roStrPair([a, "b"]);
-  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
-  // @skjs-expect-error-line2 Full type 'string'
-  // @skjs-expect-error-line3 is not assignable to specific type '"a"'
   const ok: ["a", string] = r;
 }
 function roNonFreshBoolVar(): void {
   const t: true = true;
   const r = roBoolPair([t, false]);
-  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
-  // @skjs-expect-error-line2 Full type 'boolean'
-  // @skjs-expect-error-line3 is not assignable to specific type 'true'
   const ok: [true, boolean] = r;
 }
 function roNonFreshBigIntVar(): void {
   const one: 1n = 1n;
   const r = roBigPair([one, 2n]);
-  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
-  // @skjs-expect-error-line2 Full type 'bigint'
-  // @skjs-expect-error-line3 is not assignable to specific type '1n'
   const ok: [1n, bigint] = r;
 }
 function roFreshSecondElementStillWidens(): void {

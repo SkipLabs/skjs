@@ -255,11 +255,13 @@ class ArrayLitTyping() {
     pos: PosRange,
     elementTypes: Array<TType>,
     freshElts: Array<?TType>,
+    directFreshLits: Array<Bool>,
   ): TType {
     invariant(!elementTypes.isEmpty());
     invariant(elementTypes.size() == freshElts.size());
+    invariant(elementTypes.size() == directFreshLits.size());
     selector = ArrayLiteralSelector::create(tcenv.subst, pos);
-    TType::arrayLit(selector, elementTypes, freshElts)
+    TType::arrayLit(selector, elementTypes, freshElts, Some(directFreshLits))
   }
 
   // True when checking against `target` should keep a fresh literal precise:
@@ -638,10 +640,13 @@ class ArrayLitTyping() {
         | Some(eltVar) if (eltVar.isForContextualElement()) ->
           subst.peekRaw(eltVar) match {
           | Some(raw) if (raw.isConcretePrimitive()) ->
-            if (ArrayLitTyping::targetExpectsLiteral(subst, tenv, targetElt)) {
-              raw
-            } else {
+            if (
+              arrLit.directFreshLits[i] &&
+              !ArrayLitTyping::targetExpectsLiteral(subst, tenv, targetElt)
+            ) {
               ArrayLitTyping::widenConcretePrimitive(subst, tenv, raw)
+            } else {
+              raw
             }
           | _ -> eltTy
           }
