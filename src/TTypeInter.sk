@@ -256,14 +256,17 @@ extension class TType {
       TType::interWithMode(subst, tenv, l, r, narrowing);
     clauses2.getObjectClause() match {
     | Some((vars, stype, objBrands)) ->
-      boxableOpt = stype.mapOpt(b ->
-        if (b.mayBeInhabitedByPrimitive()) Some(b) else None()
-      );
       clauses1.intersectPrimWithObject(
         stype,
         objBrands,
         primKind ->
-          boxableOpt match {
+          stype.mapOpt(b ->
+            if (b.mayBeInhabitedByPrimitiveKind(primKind.value)) {
+              Some(b)
+            } else {
+              None()
+            }
+          ) match {
           | Some(boxable) ->
             resolved = if (primKind.pos.fileName == FPath::nil) {
               Name(PosRange::inFile(tenv.defMap.builtinsFile()), primKind.value)
@@ -290,14 +293,17 @@ extension class TType {
     };
     clauses1.getObjectClause() match {
     | Some((vars, stype, objBrands)) ->
-      boxableOpt = stype.mapOpt(b ->
-        if (b.mayBeInhabitedByPrimitive()) Some(b) else None()
-      );
       clauses2.intersectPrimWithObject(
         stype,
         objBrands,
         primKind ->
-          boxableOpt match {
+          stype.mapOpt(b ->
+            if (b.mayBeInhabitedByPrimitiveKind(primKind.value)) {
+              Some(b)
+            } else {
+              None()
+            }
+          ) match {
           | Some(boxable) ->
             resolved = if (primKind.pos.fileName == FPath::nil) {
               Name(PosRange::inFile(tenv.defMap.builtinsFile()), primKind.value)
@@ -990,12 +996,16 @@ extension base class SType {
       if (obj.admitsPrimitives()) {
         true
       } else {
+        className = prim.asClassName();
         obj.mapOpt(b ->
-          if (b.mayBeInhabitedByPrimitive()) Some(b) else None()
+          if (b.mayBeInhabitedByPrimitiveKind(className.value)) {
+            Some(b)
+          } else {
+            None()
+          }
         ) match {
         | None() -> false
         | Some(boxable) ->
-          className = prim.asClassName();
           resolved = if (className.pos.fileName == FPath::nil) {
             Name(PosRange::inFile(tenv.defMap.builtinsFile()), className.value)
           } else {

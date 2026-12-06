@@ -1,51 +1,59 @@
-// Pinning tests for per-primitive-kind transitivity and numeric-index
+// Soundness tests for per-primitive-kind transitivity and numeric-index
 // primitive restrictions (#982 follow-up).
 
-// 1. Transitivity holes: `{}` and primitive-inhabited shapes currently slip
-// into index-signature targets via `isSub_IndexPair(None(), Some(unknown))`
-// (`Top <: unknown`), even though those targets exclude primitives and are
-// assignable to `object` (laundering primitives into `object` / `in` / `never`).
+// 1. Transitivity: `{}` and primitive-inhabited shapes must not slip into
+// index-signature targets that exclude those primitives (preventing laundering
+// primitives into `object` / `in` / `never`).
 
 function emptyToStringIndex(e: {}): { readonly [k: string]: unknown } {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return e;
 }
 
 function emptyToSymbolIndex(e: {}): { readonly [k: symbol]: unknown } {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return e;
 }
 
 function emptyToNumberIndex(e: {}): { readonly [k: number]: unknown } {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return e;
 }
 
 function lengthToStringIndex(x: { readonly length: number }): {
   readonly [k: string]: unknown;
 } {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return x;
 }
 
 function toFixedToNumberIndex(x: { toFixed(d?: number): string }): {
   readonly [k: number]: unknown;
 } {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return x;
 }
 
-// 2. Non-string primitives currently inhabit `{ readonly [k: number]: unknown }`
-// (only `string` carries a numeric index signature).
+// 2. Only `string` carries a numeric index signature; non-string primitives
+// must not inhabit `{ readonly [k: number]: unknown }` (matches tsc --strict).
 
 function numToNumberIndex(): { readonly [k: number]: unknown } {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return 42;
 }
 
 function boolToNumberIndex(): { readonly [k: number]: unknown } {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return true;
 }
 
 function bigToNumberIndex(): { readonly [k: number]: unknown } {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return 1n;
 }
 
 function symToNumberIndex(): { readonly [k: number]: unknown } {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return Symbol("s");
 }
 
@@ -55,15 +63,15 @@ type WeirdNum = {
 };
 
 function numToWeirdNum(): WeirdNum {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return 42;
 }
 
-// Intersection `(string | number) & { readonly [k: number]: unknown }`:
-// currently retains `number` instead of narrowing to `string`.
+// Intersection `(string | number) & { readonly [k: number]: unknown }` narrows
+// to `string` because only `string` inhabits a numeric index signature.
 function interUnionNumberIndex(
   x: (string | number) & { readonly [k: number]: unknown },
 ): string {
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return x;
 }
 

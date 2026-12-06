@@ -1083,12 +1083,12 @@ mutable class TypeReadContext private {
     obj2: TObject,
   ): Bool {
     if (obj2.admitsPrimitives()) return true;
+    className = prim.asClassName();
     obj2.mapOpt(b ->
-      if (b.mayBeInhabitedByPrimitive()) Some(b) else None()
+      if (b.mayBeInhabitedByPrimitiveKind(className.value)) Some(b) else None()
     ) match {
     | None() -> false
     | Some(boxable) ->
-      className = prim.asClassName();
       resolvedName = if (className.pos.fileName == FPath::nil) {
         Name(PosRange::inFile(this.tenv.defMap.builtinsFile()), className.value)
       } else {
@@ -1106,22 +1106,37 @@ mutable class TypeReadContext private {
     className: Name,
   ): Bool {
     if (fields.admitsPrimitives()) return true;
-    if (!fields.mayBeInhabitedByPrimitive()) return false;
+    if (!fields.mayBeInhabitedByPrimitiveKind(className.value)) return false;
+    resolvedName = if (className.pos.fileName == FPath::nil) {
+      Name(PosRange::inFile(this.tenv.defMap.builtinsFile()), className.value)
+    } else {
+      className
+    };
     this.isSubtype(
-      TType::inst(className, TArgs(Array[])),
+      TType::inst(resolvedName, TArgs(Array[])),
       TType::single(
         TObject::createSingleBranch(fields, None(), PosRange::none),
       ),
     )
   }
 
-  private mutable fun fieldsAdmitsAnyPrimitive(fields: TFields): Bool {
-    if (fields.admitsPrimitives()) return true;
-    if (!fields.mayBeInhabitedByPrimitive()) return false;
+  private mutable fun fieldsPrimitivesCompatible(
+    source: TFields,
+    target: TFields,
+  ): Bool {
+    if (target.admitsPrimitives()) return true;
+    if (!source.mayBeInhabitedByPrimitive()) return true;
+    if (source.hasNoAdditionalPrimitiveRestriction(target)) return true;
     builtinPos = PosRange::inFile(this.tenv.defMap.builtinsFile());
-    fields.candidatePrimitiveClassNames(false).any(name ->
-      this.fieldsAdmitsPrimitiveKind(fields, Name(builtinPos, name))
-    )
+    for (name in source.candidatePrimitiveClassNames(false)) {
+      if (
+        !target.mayBeInhabitedByPrimitiveKind(name) &&
+        this.fieldsAdmitsPrimitiveKind(source, Name(builtinPos, name))
+      ) {
+        return false
+      }
+    };
+    true
   }
 
   private mutable fun fieldsAdmitsFalsyPrimitive(fields: TFields): Bool {
@@ -1188,7 +1203,7 @@ mutable class TypeReadContext private {
                 (l, r) -> this.subtype(l, r),
                 (l, r) -> this.funsSubtype(l, r, carrier),
                 (pos, name) -> this.symbolId(pos, name),
-                branch -> this.fieldsAdmitsAnyPrimitive(branch),
+                (src, dst) -> this.fieldsPrimitivesCompatible(src, dst),
                 _ -> ALFMNone(),
               )
             ),
@@ -1213,7 +1228,7 @@ mutable class TypeReadContext private {
       (a, b) -> this.memberGetterSubtype(a, b, carrier),
       (a, b) -> this.funsSubtype(a, b),
       (pos, name) -> this.symbolId(pos, name),
-      branch -> this.fieldsAdmitsAnyPrimitive(branch),
+      (src, dst) -> this.fieldsPrimitivesCompatible(src, dst),
       _ -> ALFMNone(),
     )
   }
@@ -1374,14 +1389,17 @@ mutable class TypeReadContext private {
     meetBrand = (l: TType, r: TType) -> context.intersection(l, r, narrowing);
     b.getObjectClause() match {
     | Some((vars, obj, objBrands)) ->
-      boxableOpt = obj.mapOpt(f ->
-        if (f.mayBeInhabitedByPrimitive()) Some(f) else None()
-      );
       a.intersectPrimWithObject(
         obj,
         objBrands,
         name ->
-          boxableOpt match {
+          obj.mapOpt(f ->
+            if (f.mayBeInhabitedByPrimitiveKind(name.value)) {
+              Some(f)
+            } else {
+              None()
+            }
+          ) match {
           | Some(boxable) ->
             resolved = if (name.pos.fileName == FPath::nil) {
               Name(
@@ -1409,14 +1427,17 @@ mutable class TypeReadContext private {
     };
     a.getObjectClause() match {
     | Some((vars, obj, objBrands)) ->
-      boxableOpt = obj.mapOpt(f ->
-        if (f.mayBeInhabitedByPrimitive()) Some(f) else None()
-      );
       b.intersectPrimWithObject(
         obj,
         objBrands,
         name ->
-          boxableOpt match {
+          obj.mapOpt(f ->
+            if (f.mayBeInhabitedByPrimitiveKind(name.value)) {
+              Some(f)
+            } else {
+              None()
+            }
+          ) match {
           | Some(boxable) ->
             resolved = if (name.pos.fileName == FPath::nil) {
               Name(

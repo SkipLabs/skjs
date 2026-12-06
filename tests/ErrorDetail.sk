@@ -132,23 +132,24 @@ fun testMissingIndexErrorDetailLevels(): void {
 fun testMissingIndexSetterProbeErrorDetail(): void {
   // Target index `{ [k: string]: unknown }`: the getter probe
   // (`unknown <: unknown`) succeeds, and the setter probe (`unknown <: never`)
-  // fails. Making the target index `readonly` fixes the error.
+  // fails. Making the target index `readonly` fixes the error for non-primitive
+  // object sources (`object` / `{ a: unknown }`).
   source =
-    "function f(x: {}): { [k: string]: unknown } {\n" +
+    "function f(x: object): { [k: string]: unknown } {\n" +
     "  return x;\n" +
     "}\n";
   readonlyOkSource =
-    "function f(x: {}): { readonly [k: string]: unknown } {\n" +
+    "function f(x: object): { readonly [k: string]: unknown } {\n" +
     "  return x;\n" +
     "}\n" +
     "function g(x: { a: unknown }): { readonly [k: string]: unknown } {\n" +
     "  return x;\n" +
     "}\n" +
-    "function h(x: {}): { readonly [n: number]: unknown } {\n" +
+    "function h(x: object): { readonly [n: number]: unknown } {\n" +
     "  return x;\n" +
     "}\n";
   numSource =
-    "function f(x: {}): { [n: number]: unknown } {\n" +
+    "function f(x: object): { [n: number]: unknown } {\n" +
     "  return x;\n" +
     "}\n";
   batch = VirtualBatch::check(
@@ -166,7 +167,7 @@ fun testMissingIndexSetterProbeErrorDetail(): void {
   SKTest.expectEq(
     batch.renderSubtyping("str.ts", SKJS.STErrorDetail::default),
     Array[
-      "Type '{}'",
+      "Type 'object'",
       "is not assignable to type '{ [k: string]: unknown; }'",
       "Missing index signature 'k' in source type",
       "This would not be an error if this field were readonly",
@@ -178,7 +179,7 @@ fun testMissingIndexSetterProbeErrorDetail(): void {
   SKTest.expectEq(
     batch.renderSubtyping("str.ts", SKJS.STErrorDetail::full),
     Array[
-      "Type '{}'",
+      "Type 'object'",
       "is not assignable to type '{ [k: string]: unknown; }'",
       "Missing index signature 'k' in source type",
       "Type 'unknown'",
@@ -192,7 +193,7 @@ fun testMissingIndexSetterProbeErrorDetail(): void {
   SKTest.expectEq(
     batch.renderSubtyping("num.ts", SKJS.STErrorDetail::default),
     Array[
-      "Type '{}'",
+      "Type 'object'",
       "is not assignable to type '{ [n: number]: unknown; }'",
       "Missing index signature 'n' in source type",
       "This would not be an error if this field were readonly",
