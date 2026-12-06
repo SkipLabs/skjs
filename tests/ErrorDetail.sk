@@ -145,19 +145,19 @@ fun testMissingIndexSetterProbeErrorDetail(): void {
       "}\n",
   );
 
-  expectedSummary = Array[
-    "Type '{}'",
-    "is not assignable to type '{ [k: string]: unknown; }'",
-    "Missing index signature 'k' in source type",
-  ];
-  // Pinning pre-fix behavior: setter-only missing-index failures omit the
-  // readonly hint (`STRecFieldsMissingIndex` does not track getter vs setter).
+  // Setter-only missing-index failures suggest making the index readonly.
   SKTest.expectEq(
     renderSingleSubtypingErrorAt(source, SKJS.STErrorDetail::default),
-    expectedSummary,
-    "default detail (pre-fix omits readonly hint)",
+    Array[
+      "Type '{}'",
+      "is not assignable to type '{ [k: string]: unknown; }'",
+      "Missing index signature 'k' in source type",
+      "This would not be an error if this field were readonly",
+    ],
+    "default detail",
   );
-  // At full detail, the setter-probe witness (`unknown <: never`) is appended.
+  // At full detail, the setter-probe witness (`unknown <: never`) is appended
+  // before the readonly hint.
   SKTest.expectEq(
     renderSingleSubtypingErrorAt(source, SKJS.STErrorDetail::full),
     Array[
@@ -166,11 +166,12 @@ fun testMissingIndexSetterProbeErrorDetail(): void {
       "Missing index signature 'k' in source type",
       "Type 'unknown'",
       "is not assignable to type 'never'",
+      "This would not be an error if this field were readonly",
     ],
-    "full detail (pre-fix omits readonly hint)",
+    "full detail",
   );
 
-  // Number index setter-only failure also omits the readonly hint pre-fix.
+  // Number index setter-only failure also emits the readonly hint.
   numSource =
     "function f(x: {}): { [n: number]: unknown } {\n" +
     "  return x;\n" +
@@ -181,8 +182,9 @@ fun testMissingIndexSetterProbeErrorDetail(): void {
       "Type '{}'",
       "is not assignable to type '{ [n: number]: unknown; }'",
       "Missing index signature 'n' in source type",
+      "This would not be an error if this field were readonly",
     ],
-    "number index default detail (pre-fix omits readonly hint)",
+    "number index default detail",
   );
 }
 

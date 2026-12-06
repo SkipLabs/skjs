@@ -1014,7 +1014,7 @@ base class STErrorOnTFields(
   | STRecFieldsNew(?STErrorOnTFuns)
   | STRecFieldsMembershipProtocol(TField)
   | STRecFieldsIndexValue(STErrorOnTType, TField, TField, FieldMismatchKind)
-  | STRecFieldsMissingIndex(STErrorOnTType, TField)
+  | STRecFieldsMissingIndex(STErrorOnTType, TField, FieldMismatchKind)
   | STRecFieldsFieldIndex(STErrorOnTType, TField, TField, FieldMismatchKind)
   | STRecFieldsIndexField(STErrorOnTType, TField, TField, FieldMismatchKind)
   | STRecFieldsMissingField(TField)
@@ -1234,7 +1234,7 @@ base class STErrorOnTFields(
           kind.readonlyHintPos(index2.pos),
         )
       }
-    | STRecFieldsMissingIndex(err, index2, _fields1, fields2) ->
+    | STRecFieldsMissingIndex(err, index2, kind, _fields1, fields2) ->
       // Mirror STRecFieldsMissingField: the leaf reason ("Missing index
       // signature" / closed-target explanation) belongs in the always-shown
       // `msgs` slot so default/normal/verbose stay concise. When intermediate
@@ -1285,7 +1285,7 @@ base class STErrorOnTFields(
         } else {
           missingMsg
         },
-        None(),
+        kind.readonlyHintPos(index2.pos),
       )
     | STRecFieldsFieldIndex(err, field1, index2, kind, _fields1, fields2) ->
       if (kind is FMKGetter() && index2.get.isBottom()) {
@@ -1499,11 +1499,11 @@ extension class TFields {
       // succeeds (unifying with top/bottom).
       typeSub(TType::top(index2.pos), index2.get) match {
       | err @ STErrorOnTType _ ->
-        STRecFieldsMissingIndex(err, index2, fields1, fields2)
+        STRecFieldsMissingIndex(err, index2, FMKGetter(), fields1, fields2)
       | STOk() ->
         typeSub(index2.set, TType::bottom(index2.pos)) match {
         | err @ STErrorOnTType _ ->
-          STRecFieldsMissingIndex(err, index2, fields1, fields2)
+          STRecFieldsMissingIndex(err, index2, FMKSetter(), fields1, fields2)
         | STOk() -> STOk()
         }
       }
