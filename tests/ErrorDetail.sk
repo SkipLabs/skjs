@@ -692,6 +692,66 @@ fun testObjectUnionBranchDetailLevels(): void {
   );
 }
 
+@test
+fun testUnaliasedObjectUnionBranchDetailLevels(): void {
+  // Same shape as testObjectUnionBranchDetailLevels, except the source type is
+  // written inline (not a type alias). Because neither side has top-level
+  // `insts`, STRecType::toError calls `detail.ensureIntermediateDepth()`,
+  // bumping `maxIntermediateDepth` from 0 to 1 at `normal` and `verbose`.
+  source =
+    "function f(x: { readonly a: string }): { readonly [k: string]: string } | readonly string[] {\n" +
+    "  return x;\n" +
+    "}\n";
+
+  // Default detail filters out the mismatched array branch.
+  SKTest.expectEq(
+    renderSingleSubtypingErrorAt(source, SKJS.STErrorDetail::default),
+    Array[
+      "Type '{ readonly a: string; }'",
+      "is not assignable to type '{ readonly [k: string]: string; }'",
+      "Missing index signature 'k' in source type",
+    ],
+    "default detail",
+  );
+
+  // Pinning pre-fix behavior: selectBranchErrors checks
+  // `detail.maxIntermediateDepth > 0`, which is true after
+  // `ensureIntermediateDepth()` bumps depth to 1, so `normal` and `verbose`
+  // leak the mismatched `readonly string[]` branch ("The field 'every' is
+  // missing").
+  normalLines = renderSingleSubtypingErrorAt(
+    source,
+    SKJS.STErrorDetail::normal,
+  );
+  SKTest.expectTrue(
+    normalLines.contains("The field 'every' is missing"),
+    `expected pre-fix array-branch leak at normal detail: ${normalLines}`,
+  );
+  verboseLines = renderSingleSubtypingErrorAt(
+    source,
+    SKJS.STErrorDetail::verbose,
+  );
+  SKTest.expectTrue(
+    verboseLines.contains("The field 'every' is missing"),
+    `expected pre-fix array-branch leak at verbose detail: ${verboseLines}`,
+  );
+
+  // Full detail keeps both branches and appends the recursive probe witness.
+  fullLines = renderSingleSubtypingErrorAt(source, SKJS.STErrorDetail::full);
+  SKTest.expectTrue(
+    fullLines.contains("The field 'every' is missing"),
+    `expected array branch at full detail: ${fullLines}`,
+  );
+  SKTest.expectTrue(
+    fullLines.contains("Missing index signature 'k' in source type"),
+    `expected missing index at full detail: ${fullLines}`,
+  );
+  SKTest.expectTrue(
+    fullLines.contains("Type 'unknown'"),
+    `expected probe witness at full detail: ${fullLines}`,
+  );
+}
+
 fun renderSingleNamingErrorLines(source: String): Array<String> {
   virtualPath = "/virtual/naming-error-test.ts";
   fs = SKJS.OverlayFs{
