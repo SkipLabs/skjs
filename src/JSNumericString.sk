@@ -243,24 +243,6 @@ fun isExactJSNumberName(name: String): Bool {
   jsNumberLiteralDouble(name).map(jsNumberToString) == Some(name)
 }
 
-// Whether two number literal names may denote the same double: equal names
-// do, distinct exact names never do, and an inexact name may denote anything.
-fun jsNumberLiteralsMayCollide(a: String, b: String): Bool {
-  a == b || !isExactJSNumberName(a) || !isExactJSNumberName(b)
-}
-
-// Whether a number literal name may denote a falsy value (+0, -0 or NaN),
-// and whether it may denote a truthy one. An exact name is falsy iff it is
-// "0" (-0 is named "0"; "NaN" is never an exact name); an inexact name may
-// be either.
-fun jsNumberLiteralMayBeFalsy(name: String): Bool {
-  name == "0" || !isExactJSNumberName(name)
-}
-
-fun jsNumberLiteralMayBeTruthy(name: String): Bool {
-  name != "0" || !isExactJSNumberName(name)
-}
-
 // A property name a `number`-typed key can produce at runtime, i.e. some
 // `String(n)`. This is TypeScript's notion of a numeric property name
 // (`(+name).toString() === name`): the finite canonical numeric strings
@@ -563,26 +545,6 @@ fun jsDoubleInt32Base(f: Float): Int {
 // JS ToInt32 of an IEEE-754 double (ECMA-262 §7.1.6).
 fun jsToInt32(f: Float): Int {
   jsIntToInt32(jsDoubleInt32Base(f))
-}
-
-// Bitwise NOT (`~`) on a canonical JS number literal name, returning the
-// canonical decimal string of the 32-bit signed result, or None if the literal
-// spelling cannot be parsed to a double (e.g. a >=250-char spelling).
-// For every 32-bit signed int n in [-2^31, 2^31 - 1], -(n + 1) stays in
-// [-2^31, 2^31 - 1], matching ECMAScript Number::bitwiseNOT (ECMA-262 §6.1.6.1.2).
-fun bitwiseNotJSNumberLiteral(canonical: String): ?String {
-  jsNumberLiteralDouble(canonical).map(f -> (-(jsToInt32(f) + 1)).toString())
-}
-
-// Bitwise NOT (`~`) on a canonical JS bigint literal name (trailing 'n'
-// included): ECMAScript BigInt::bitwiseNOT(n) = -(n + 1) (ECMA-262 §6.1.6.2.2)
-// at arbitrary precision via skbigint. Returns None if the literal cannot be
-// parsed.
-fun bitwiseNotJSBigIntLiteral(canonical: String): ?String {
-  if (!canonical.endsWith("n")) return None();
-  SKBigInt.BigInt::fromString(canonical.stripSuffix("n")).map(bi ->
-    bi.add(SKBigInt.BigInt::fromInt(1)).neg().toString() + "n"
-  )
 }
 
 // The ECMAScript String() form of a double (Number::toString, ECMA-262

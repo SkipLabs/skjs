@@ -672,8 +672,9 @@ class TType private {
   // For TPrimUnit (undefined/null/void): drops the matching unit entirely.
   // For TPrimBool: subtracts the matching boolean literal; full boolean minus
   // `true` yields `false` (and vice versa).
-  // For TPrimValue / TPrimString with literals: subtracts literals; drops if empty.
-  // For TPrimValue / TPrimString full: keeps unchanged (over-approximation).
+  // For TPrimNum / TPrimBigInt / TPrimSymbol / TPrimString with literals:
+  // subtracts literals; drops if empty.
+  // For full primitives: keeps unchanged (over-approximation).
   // For a template literal pattern (PDMixed): the pattern is kept unchanged —
   // pattern \ literal is not representable (an infinite non-pattern
   // language), so diff over-approximates by keeping the pattern, exactly as
@@ -2950,36 +2951,9 @@ base class TPrimValueKind uses XXHashable, Orderable {
     | TSymbol() -> "symbol"
     }
   }
-
-  // Whether `literal` (a value as stored in PrimLiterals for this kind) may
-  // be one of JavaScript's falsy values (`false`, `0`/`-0`/`NaN`, `0n`,
-  // `""`), and whether it may be truthy. Symbols are always truthy. Bigint
-  // and precise number literal names are normalized when literal types are
-  // built (getNumber/getBigInt, with signs applied through
-  // negateJSNumberLiteral — issue #655), so zero has exactly one spelling per
-  // kind: "0" and "0n". A beyond-precision number name keeps its spelled
-  // form and can still be zero (1e-400 underflows to +0, issue #781), so its
-  // double decides (jsNumberLiteralMayBeFalsy).
-  fun mayBeFalsy(literal: String): Bool {
-    this match {
-    | TBool() -> literal == "false"
-    | TString() -> literal == ""
-    | TNum() -> jsNumberLiteralMayBeFalsy(literal)
-    | TBigInt() -> literal == "0n"
-    | TSymbol() -> false
-    }
-  }
-
-  fun mayBeTruthy(literal: String): Bool {
-    this match {
-    | TNum() -> jsNumberLiteralMayBeTruthy(literal)
-    | _ -> !this.mayBeFalsy(literal)
-    }
-  }
 }
 
-// Numeric primitive value kinds still carried by `TPrimValue` (strings live in
-// `TPrimString`, booleans in `TPrimBool`, symbols in `TPrimSymbol`).
+// Numeric primitive value kinds (`number` and `bigint`).
 base class TPrimNumericKind extends TPrimValueKind
 extension class TNum extends TPrimNumericKind
 extension class TBigInt extends TPrimNumericKind
@@ -3215,7 +3189,17 @@ base class SType private (
         }
       };
       SFValues(falsyCount, hasTruthy)
-    | TPrimString(PDLits(lits), _) -> this.litsFalsiness(TString(), lits)
+    | TPrimString(PDLits(lits), _) ->
+      falsyCount: FalsyCount = FZero();
+      hasTruthy = false;
+      for (lit in lits) {
+        if (lit.val == "") {
+          !falsyCount = falsyCount.plus(FOne())
+        } else {
+          !hasTruthy = true
+        }
+      };
+      SFValues(falsyCount, hasTruthy)
     | TPrimString(PDMixed(lits, pats), _) ->
       // A pattern's language is infinite, so it always has a truthy value;
       // its only possible falsy value is "" (no pattern matches "": the
@@ -3224,7 +3208,7 @@ base class SType private (
       | Some(ls) ->
         count: FalsyCount = FZero();
         for (lit in ls.values()) {
-          if (TString().mayBeFalsy(lit.val)) !count = count.plus(FOne())
+          if (lit.val == "") !count = count.plus(FOne())
         };
         count
       | None() -> FZero()
@@ -3234,24 +3218,6 @@ base class SType private (
       };
       SFValues(falsyCount, true)
     }
-  }
-
-  // Falsiness classification of a literal set of the given primitive kind.
-  private fun litsFalsiness(
-    kind: TPrimValueKind,
-    lits: PrimLiterals,
-  ): SFalsiness {
-    falsyCount: FalsyCount = FZero();
-    hasTruthy = false;
-    for (lit in lits) {
-      if (kind.mayBeFalsy(lit.val)) {
-        !falsyCount = falsyCount.plus(FOne())
-      };
-      if (kind.mayBeTruthy(lit.val)) {
-        !hasTruthy = true
-      }
-    };
-    SFValues(falsyCount, hasTruthy)
   }
 
   // The part of this single type whose values are truthy (`target == true`) or
@@ -3309,11 +3275,7 @@ base class SType private (
         .map(l -> TPrimNum(Some(l), pos))
     | TPrimString(PDLits(lits), pos) ->
       lits
-        .filterLiterals(lit ->
-          if (target) TString().mayBeTruthy(lit.val) else {
-            TString().mayBeFalsy(lit.val)
-          }
-        )
+        .filterLiterals(lit -> if (target) lit.val != "" else lit.val == "")
         .map(l -> TPrimString(PDLits(l), pos))
     | TPrimString(PDMixed(lits, _pats), pos) ->
       // A pattern cannot be split by truthiness: the truthy side keeps the
@@ -3324,9 +3286,7 @@ base class SType private (
         Some(this)
       } else {
         lits
-          .flatMap(ls ->
-            ls.filterLiterals(lit -> TString().mayBeFalsy(lit.val))
-          )
+          .flatMap(ls -> ls.filterLiterals(lit -> lit.val == ""))
           .map(l -> TPrimString(PDLits(l), pos))
       }
     }
@@ -3603,8 +3563,7 @@ class TPrimNum(literals: ?TypedLiterals<NumVal>) extends SType {
 
 // The string primitive: full `string` (`PDFull`), a finite set of string
 // literals (`PDLits`), or a mixed disjunction of literals and template literal
-// patterns (`PDMixed`, issue #897). Split out of TPrimValue (which keeps the
-// other kinds: number, boolean, bigint, symbol).
+// patterns (`PDMixed`, issue #897).
 class TPrimString(dom: PrimDomain) extends SType {
   static fun single(value: String, pos: PosRange): TPrimString {
     TPrimString(PDLits(PrimLiterals::single(PrimLiteral(pos, value))), pos)

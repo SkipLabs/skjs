@@ -297,7 +297,7 @@ class ArrayLitTyping() {
   }
 
   // Returns true if ty resolves to something containing a primitive literal
-  // type (a TPrimValue carrying concrete values).
+  // or template pattern type.
   static private fun containsLiteralType(
     subst: mutable Subst,
     tenv: TEnv,
