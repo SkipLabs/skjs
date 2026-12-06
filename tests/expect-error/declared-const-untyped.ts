@@ -178,3 +178,15 @@ function annotatedAmbient(): number {
   const x: typeof Ann = Ann;
   return x;
 }
+
+// `typeof` on untyped ambient `let` / `var` in type position.
+declare let UntypedLet;
+declare var UntypedVar;
+
+// FIXME: should resolve to UntypedLet's opaque symbolic type
+// @skjs-expect-error Cannot find name 'UntypedLet'
+type TypeOfUntypedLet = typeof UntypedLet;
+
+// FIXME: should resolve to UntypedVar's opaque symbolic type
+// @skjs-expect-error Cannot find name 'UntypedVar'
+type TypeOfUntypedVar = typeof UntypedVar;
