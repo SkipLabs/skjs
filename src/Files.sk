@@ -123,15 +123,27 @@ class Files(
     if (srcFiles.isEmpty()) {
       return Failure("No source files!");
     };
-    builtinsRel = "@types/skjs/index.d.ts";
-    builtinsStr = Path.resolve(Path.join(importStubs[0], builtinsRel));
-    if (!fs.exists(builtinsStr)) {
-      return Failure(`Builtins not found: ${builtinsStr}`);
-    };
-    builtinsFileName = FPath::create(RootId::stub(0), builtinsRel);
-    srcFiles.set(builtinsFileName, builtinsStr);
-
     !importStubs = importStubs.map(dir -> Path.resolve(dir));
+    builtinsRel = "@types/skjs/index.d.ts";
+    foundBuiltins: ?(Int, String) = None();
+    for (i => dir in importStubs) {
+      candidate = Path.resolve(Path.join(dir, builtinsRel));
+      if (fs.exists(candidate)) {
+        !foundBuiltins = Some((i, candidate));
+        break void
+      }
+    };
+    (builtinsIdx, builtinsStr) = foundBuiltins match {
+    | Some(pair) -> pair
+    | None() ->
+      return Failure(
+        `Builtins not found: ${Path.resolve(
+          Path.join(importStubs[0], builtinsRel),
+        )}`,
+      )
+    };
+    builtinsFileName = FPath::create(RootId::stub(builtinsIdx), builtinsRel);
+    srcFiles.set(builtinsFileName, builtinsStr);
     // Resolve typeRoots (defaulting to `<projectRoot>/node_modules/@types`
     // per TS behavior) and discover ambient `@types` entry points.
     effectiveTypeRoots = compilerOptions.typeRoots match {

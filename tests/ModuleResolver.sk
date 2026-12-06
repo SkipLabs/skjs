@@ -1036,23 +1036,21 @@ fun testFilesCreateBuiltinsInLaterStubDir(): void {
   );
   context = SKStore.Context::mcreate{};
 
-  // Pre-fix: builtins lookup only checks importStubs[0], so placing
-  // custom overrides before skjs-stubs fails.
-  SKJS.Files::create(
+  // Builtins lookup searches all --import-stubs directories in order, so
+  // placing custom overrides before skjs-stubs succeeds and binds builtins to
+  // the matching stub RootId.
+  files = SKJS.Files::create(
     context,
     fs,
     "/proj",
     Array["/proj/src/app.ts"],
     Array["/custom", "/skjs-stubs"],
-  ) match {
-  | Failure(msg) ->
-    SKTest.expectTrue(
-      msg.contains("Builtins not found"),
-      `expected Builtins not found, got: ${msg}`,
-    )
-  | Success(_) ->
-    SKTest.fail("pre-fix: expected Failure when builtins are in importStubs[1]")
-  };
+  ).fromSuccess();
+  SKTest.expectEq(
+    files.builtinsFileName,
+    SKJS.FPath::create(SKJS.RootId::stub(1), "@types/skjs/index.d.ts"),
+    "finds @types/skjs/index.d.ts in later --import-stubs directory",
+  );
 }
 
 module end;
