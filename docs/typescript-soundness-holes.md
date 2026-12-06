@@ -127,7 +127,7 @@ function go(): void {
 }
 ```
 
-**Test:** [skjs-rules.md](../skjs-rules.md) rule 27 · **SKJS:** on this exact spelling SKJS stops earlier at a feature gap — `error: Function 'v' must have an explicit return type annotation`. With SKJS's required spelling (`set v(x: number): void`, which tsc rejects as TS1095) SKJS rejects the aliasing assignment: `Type of value is not assignable to the variable's type annotation` + `This would not be an error if this field were readonly`; SKJS keeps separate get/set types per field
+**Test:** [tests/expect-error/accessor-declarations.ts](../tests/expect-error/accessor-declarations.ts) · **SKJS:** rejects — `src/TEnv.sk` (`getFunSig`) rejects all `get`/`set` accessors unconditionally with `SKJS9035` (`error: Get and set accessors are not supported by SKJS; use an ordinary method or data field`)
 
 ### A derived class may re-declare an inherited mutable member as readonly
 
@@ -300,7 +300,7 @@ function f(): string {
 }
 ```
 
-**Test:** [tests/expect-error/unsound-refinement.ts](../tests/expect-error/unsound-refinement.ts) · **SKJS:** also accepts — SKJS shares the hole; the repo files it under "Known-unsound refinements that SKJS currently accepts" · **Issue:** SkipLabs/skjs#599
+**Test:** [tests/expect-error/unsound-refinement.ts](../tests/expect-error/unsound-refinement.ts) · **SKJS:** rejects — `error: Type of returned value is not assignable to the function's return type` (`Type 'null'` / `is not assignable to type 'string'` / `This call may have changed the value of 'x'`); SKJS closes both field-refinement invalidation (#597) and captured-local invalidation (#599) via `CaptureWrites`, `invalidateCallEffects`, and `forgetObjectRefinements` · **Issue:** SkipLabs/skjs#597, SkipLabs/skjs#599
 
 ### A `finally`'s writes are lost on jump edges that leave through it
 
@@ -404,7 +404,7 @@ function probe(): string {
 }
 ```
 
-**Test:** no pin for the prototype-method case — [tests/expect-error/spread-callable.ts](../tests/expect-error/spread-callable.ts) covers call/construct signatures being dropped by spread · **SKJS:** also accepts — SKJS shares the hole
+**Test:** [tests/expect-error/spread-callable.ts](../tests/expect-error/spread-callable.ts) · **SKJS:** rejects — `error: This expression is not callable` (`Type '(this: Greeter) => string | undefined' is not a function`); interface, class, and object-type methods are marked `mayBeOmittedByCopy => true` and copied through `propertyCopyFields`, which makes them optional on the spread result and detaches `this` (even after an `undefined` check, calling `copy.greet()` is rejected with `The 'this' context is not assignable to method's 'this' type`)
 
 ## Index signatures
 

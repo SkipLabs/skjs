@@ -216,3 +216,33 @@ function restOwnCallable(
   const { tag, ...copy } = fn;
   return copy.read();
 }
+
+// Spreading a value typed as an interface with a method must not assume the
+// method is an own enumerable property: a class instance inhabiting the
+// interface carries it on its prototype, so `{ ...g }.greet` may be undefined
+// at runtime (tsc accepts `{ ...g }.greet()`, SKJS rejects it).
+interface Greeter {
+  greet(): string;
+}
+
+class GreeterImpl implements Greeter {
+  greet(): string {
+    return "hi";
+  }
+}
+
+function spreadInterfacePrototypeMethod(): string {
+  const g: Greeter = new GreeterImpl();
+  // @skjs-expect-error This expression is not callable
+  return { ...g }.greet();
+}
+
+function spreadInterfacePrototypeMethodAfterCheck(): string {
+  const g: Greeter = new GreeterImpl();
+  const copy = { ...g };
+  if (copy.greet !== undefined) {
+    // @skjs-expect-error The 'this' context is not assignable to method's 'this' type
+    return copy.greet();
+  }
+  return "";
+}
