@@ -734,7 +734,7 @@ mutable class TypePp{
       arrayShorthand(fields) match {
       | Some((elt, isReadonly)) ->
         if (isReadonly) this.out(level, margin, "readonly ");
-        needsParens = this.compositeNeedsParens(elt);
+        needsParens = this.arrayElemNeedsParens(elt);
         if (needsParens) this.out(level, margin, "(");
         this.type(level, margin, elt);
         if (needsParens) this.out(level, margin, ")");
@@ -1409,6 +1409,52 @@ mutable class TypePp{
     false
   }
 
+  private static fun instIsReadonlyPrefix(inst: TSInst): Bool {
+    (inst.name.value == "ReadonlyArray" && inst.targs.targs.size() == 1) ||
+      tupleKind(inst.name.value).map(k -> k.isReadonly).default(false)
+  }
+
+  // Whether `ty` renders with a leading `readonly ` prefix (`readonly T[]` or
+  // `readonly [...]`). In TypeScript, postfix `[]` binds tighter than prefix
+  // `readonly`, so embedding such a type as an array element requires parens:
+  // `(readonly A[])[]` instead of `readonly A[][]` (which means
+  // `ReadonlyArray<A[]>`) and `readonly (readonly A[])[]` instead of invalid
+  // `readonly readonly A[][]`.
+  private mutable fun isReadonlyPrefixType(ty: TType): Bool {
+    aty = this.applyType(ty);
+    if (aty.isTop() || aty.isBottom()) return false;
+    if (aty.clauses.size() + aty.insts.size() != 1) return false;
+    for (inst in aty.insts) {
+      return inst match {
+      | tsinst @ TSInst _ -> TypePp::instIsReadonlyPrefix(tsinst)
+      | _ -> false
+      }
+    };
+    for (clause in aty.clauses) {
+      if (!clause.vars.isEmpty() || !clause.brands.isEmpty()) return false;
+      clause.stypes match {
+      | Some(sts) if (sts.size() == 1) ->
+        for (sty in sts) {
+          return sty match {
+          | TObject(_, Some(inst), _) -> TypePp::instIsReadonlyPrefix(inst)
+          | obj @ TObject _ if (!this.verbose) ->
+            branches = obj.getBranches();
+            branches.size() == 1 &&
+              (tupleShorthand(branches[0]).map(p -> p.i1).default(false) ||
+                arrayShorthand(branches[0]).map(p -> p.i1).default(false))
+          | _ -> false
+          }
+        }
+      | _ -> return false
+      }
+    };
+    false
+  }
+
+  private mutable fun arrayElemNeedsParens(ty: TType): Bool {
+    this.compositeNeedsParens(ty) || this.isReadonlyPrefixType(ty)
+  }
+
   private static fun stypeNeedsParens(sty: SType): Bool {
     sty match {
     | TObject(_, Some(_), _) -> false
@@ -1464,7 +1510,7 @@ mutable class TypePp{
     ) {
       if (name == "ReadonlyArray") this.out(level, margin, "readonly ");
       elt = inst.targs.targs[0];
-      needsParens = this.compositeNeedsParens(elt);
+      needsParens = this.arrayElemNeedsParens(elt);
       if (needsParens) this.out(level, margin, "(");
       this.type(level, margin, elt);
       if (needsParens) this.out(level, margin, ")");

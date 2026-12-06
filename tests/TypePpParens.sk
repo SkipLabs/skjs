@@ -161,31 +161,31 @@ fun expandedReadonlyArrayOf(elt: SKJS.TType): SKJS.TType {
   SKJS.TType::single(SKJS.TObject::createSingleBranch(fields, None(), pos))
 }
 
-// Pre-fix pinning (#672 follow-up): `readonly` prefix array/tuple types inside
-// an outer `[]` shorthand currently omit parentheses, producing misleading
-// (`readonly A[][]` = `ReadonlyArray<A[]>`) or invalid TS (`readonly readonly A[][]`).
+// `readonly` prefix array/tuple types inside an outer `[]` shorthand must be
+// parenthesized so postfix `[]` binds to the outer array rather than the inner
+// element (`(readonly A[])[]`, `readonly (readonly A[])[]`, `(readonly [A, B])[]`).
 @test
 fun testArrayOfReadonlyArrayParens(): void {
   ty = arrayOf("Array", arrayOf("ReadonlyArray", namedInst("A")));
-  SKTest.expectEq("readonly A[][]", renderTypeDepth(ty, 3));
+  SKTest.expectEq("(readonly A[])[]", renderTypeDepth(ty, 3));
 }
 
 @test
 fun testReadonlyArrayOfReadonlyArrayParens(): void {
   ty = arrayOf("ReadonlyArray", arrayOf("ReadonlyArray", namedInst("A")));
-  SKTest.expectEq("readonly readonly A[][]", renderTypeDepth(ty, 3));
+  SKTest.expectEq("readonly (readonly A[])[]", renderTypeDepth(ty, 3));
 }
 
 @test
 fun testArrayOfReadonlyTupleParens(): void {
   ty = arrayOf("Array", readonlyTupleOf(Array[namedInst("A"), namedInst("B")]));
-  SKTest.expectEq("readonly [A, B][]", renderTypeDepth(ty, 3));
+  SKTest.expectEq("(readonly [A, B])[]", renderTypeDepth(ty, 3));
 }
 
 @test
 fun testArrayOfExpandedReadonlyArrayParens(): void {
   ty = arrayOf("Array", expandedReadonlyArrayOf(namedInst("A")));
-  SKTest.expectEq("readonly A[][]", renderTypeDepth(ty, 3));
+  SKTest.expectEq("(readonly A[])[]", renderTypeDepth(ty, 3));
 }
 
 // `readonly` binds tighter than `&` in TypeScript (`readonly A[] & B`), so
