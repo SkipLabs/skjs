@@ -42,24 +42,49 @@ jobs:
           command: |
             make check-fmt
       - run:
-          # Cloned before `make check-sh`: bin/merge-bot.sh is a wrapper around
-          # ../skip/bin/merge-bot.sh, so the merge-bot selftest needs the skip
-          # checkout to exist already.
-          name: Clone Skip repository
+          name: Resolve Skip repository HEAD
           command: |
-            git clone --depth=1 --shallow-submodules --recurse-submodules https://github.com/SkipLabs/skip ../skip
+            # Probe remote main HEAD (~0.2s) so we can restore ../skip from
+            # CircleCI cache instead of cloning ~10-19s on every build.
+            sha=$(git ls-remote https://github.com/SkipLabs/skip refs/heads/main 2>/dev/null | awk '{print $1}') || sha=""
+            if [ -n "$sha" ]; then
+              echo "$sha" > /tmp/skip-head-sha
+              echo "SkipLabs/skip main HEAD: $sha"
+            else
+              echo "unknown" > /tmp/skip-head-sha
+              echo "Could not resolve SkipLabs/skip HEAD; will clone fresh."
+            fi
+      - restore_cache:
+          keys:
+            - skip-repo-v1-{{ checksum "/tmp/skip-head-sha" }}
+      - run:
+          # Cloned/restored before `make check-sh`: bin/merge-bot.sh is a
+          # wrapper around ../skip/bin/merge-bot.sh, so the merge-bot selftest
+          # needs the skip checkout to exist already.
+          name: Clone Skip repository (if not cached)
+          command: |
+            if [ -d ../skip/.git ]; then
+              echo "Restored ../skip from cache ($(git -C ../skip rev-parse --short HEAD))."
+            else
+              git clone --depth=1 --shallow-submodules --recurse-submodules https://github.com/SkipLabs/skip ../skip
+              git -C ../skip rev-parse HEAD > /tmp/skip-head-sha
+            fi
+            bin/ci_build_cache.sh normalize-skip-mtimes
+      - save_cache:
+          key: skip-repo-v1-{{ checksum "/tmp/skip-head-sha" }}
+          paths:
+            - ../skip
       - run:
           name: Check shell scripts
           command: |
             make check-sh
       - run:
-          name: Skip Skip clone/build/tests for infra-only changes
+          name: Skip build/tests for infra-only changes
           command: |
             # Infra-only changes still got the cheap checks above (they can
             # affect `make check-fmt` / `make check-sh`); the skargo build and
             # the test suite cannot be affected by them, so halt green instead
-            # of scheduling them (the Skip clone above is cheap and already
-            # done).
+            # of scheduling them.
             if [ "${SKJS_CI_CLASS:-full}" = "infra-only" ]; then
               echo "Infra-only change vs main; halting green before the build and tests."
               circleci-agent step halt
@@ -74,13 +99,25 @@ jobs:
             # been built from exactly these inputs (see bin/ci_build_cache.sh).
             - skjs-dev-bin-v1-{{ checksum "/tmp/skjs-build-key" }}
       - run:
-          name: Detect dev binary build cache hit
+          name: Detect dev binary build cache hit and compute deps cache key
           command: |
             if bin/ci_build_cache.sh restored; then
               echo 'export SKJS_PREBUILT=1' >> "$BASH_ENV"
+              # Skip downloading/uploading the deps cache on a dev-binary hit.
+              echo "prebuilt-hit" > /tmp/skjs-deps-key
               echo "build cache hit; make test will skip the skargo build"
             else
-              echo "build cache miss; full skargo build"
+              bin/ci_build_cache.sh deps-key > /tmp/skjs-deps-key
+              echo "build cache miss; checking precompiled Skip deps cache"
+            fi
+      - restore_cache:
+          keys:
+            - skjs-deps-v1-{{ checksum "/tmp/skjs-deps-key" }}
+      - run:
+          name: Restore precompiled Skip deps into target/ (if cached)
+          command: |
+            if [ "${SKJS_PREBUILT:-0}" != "1" ]; then
+              bin/ci_build_cache.sh restore-deps
             fi
       - run:
           name: Test
@@ -93,6 +130,18 @@ jobs:
           paths:
             - target/host/dev/skjs
             - target/host/dev/test
+      - run:
+          name: Stage precompiled Skip deps for cache
+          command: |
+            if [ "${SKJS_PREBUILT:-0}" != "1" ]; then
+              bin/ci_build_cache.sh stage-deps
+            else
+              mkdir -p /tmp/skjs-deps-cache
+            fi
+      - save_cache:
+          key: skjs-deps-v1-{{ checksum "/tmp/skjs-deps-key" }}
+          paths:
+            - /tmp/skjs-deps-cache
       - store_test_results:
           path: ~/test-results/skjs.xml
 
