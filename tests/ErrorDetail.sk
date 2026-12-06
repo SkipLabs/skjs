@@ -93,25 +93,69 @@ fun testMissingIndexErrorDetailLevels(): void {
   );
 }
 
+fun expectNoTypingErrors(source: String): void {
+  virtualPath = "/virtual/error-detail-test.ts";
+  fs = SKJS.OverlayFs{
+    underlying => SKJS.DiskFs(),
+    overlay => mkMem(Array[(virtualPath, source)]),
+  };
+  context = SKStore.Context::mcreate{};
+  files =
+    SKJS.Files::create(
+      context,
+      fs,
+      "/virtual",
+      Array[virtualPath],
+      Array[Path.resolve("./import-stubs")],
+    ) |> expectFilesSuccess;
+  SKJS.writeConfig(
+    context,
+    SKJS.CheckerConfig{
+      errorHandling => SKJS.EHDefault(),
+      errorDetailConfig => SKJS.ErrorDetailConfig::minimal(),
+    },
+  );
+  checker = SKJS.Checker::create{context, fs, files}.fromSuccess();
+  checked = checker.checkFiles(context);
+  filePath = SKJS.FPath::create(SKJS.RootId::project, "error-detail-test.ts");
+  errors = checked.getArray(context, filePath).flatMap(f -> f.errors);
+  SKTest.expectEq(0, errors.size(), `expected 0 errors, got ${errors.size()}`);
+}
+
 @test
 fun testMissingIndexSetterProbeErrorDetail(): void {
   // Target index `{ [k: string]: unknown }`: the getter probe
   // (`unknown <: unknown`) succeeds, and the setter probe (`unknown <: never`)
-  // fails.
+  // fails. Making the target index `readonly` fixes the error.
   source =
     "function f(x: {}): { [k: string]: unknown } {\n" +
     "  return x;\n" +
     "}\n";
+
+  // Positive control: adding `readonly` makes all three shapes type-check.
+  expectNoTypingErrors(
+    "function f(x: {}): { readonly [k: string]: unknown } {\n" +
+      "  return x;\n" +
+      "}\n" +
+      "function g(x: { a: unknown }): { readonly [k: string]: unknown } {\n" +
+      "  return x;\n" +
+      "}\n" +
+      "function h(x: {}): { readonly [n: number]: unknown } {\n" +
+      "  return x;\n" +
+      "}\n",
+  );
 
   expectedSummary = Array[
     "Type '{}'",
     "is not assignable to type '{ [k: string]: unknown; }'",
     "Missing index signature 'k' in source type",
   ];
+  // Pinning pre-fix behavior: setter-only missing-index failures omit the
+  // readonly hint (`STRecFieldsMissingIndex` does not track getter vs setter).
   SKTest.expectEq(
     renderSingleSubtypingErrorAt(source, SKJS.STErrorDetail::default),
     expectedSummary,
-    "default detail",
+    "default detail (pre-fix omits readonly hint)",
   );
   // At full detail, the setter-probe witness (`unknown <: never`) is appended.
   SKTest.expectEq(
@@ -123,7 +167,22 @@ fun testMissingIndexSetterProbeErrorDetail(): void {
       "Type 'unknown'",
       "is not assignable to type 'never'",
     ],
-    "full detail",
+    "full detail (pre-fix omits readonly hint)",
+  );
+
+  // Number index setter-only failure also omits the readonly hint pre-fix.
+  numSource =
+    "function f(x: {}): { [n: number]: unknown } {\n" +
+    "  return x;\n" +
+    "}\n";
+  SKTest.expectEq(
+    renderSingleSubtypingErrorAt(numSource, SKJS.STErrorDetail::default),
+    Array[
+      "Type '{}'",
+      "is not assignable to type '{ [n: number]: unknown; }'",
+      "Missing index signature 'n' in source type",
+    ],
+    "number index default detail (pre-fix omits readonly hint)",
   );
 }
 
