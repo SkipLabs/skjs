@@ -381,7 +381,6 @@ function whileTrueBreakNarrows(x: string | null): string {
     }
     x = "fallback";
   }
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return x;
 }
 
@@ -391,7 +390,6 @@ function whileTrueBreakInit(): number {
     y = 1;
     break;
   }
-  // @skjs-expect-error Variable 'y' is used before being assigned
   return y;
 }
 
@@ -402,7 +400,6 @@ function forTrueBreakNarrows(x: string | null): string {
     }
     x = "fallback";
   }
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return x;
 }
 
@@ -412,7 +409,6 @@ function forTrueBreakInit(): number {
     y = i;
     break;
   }
-  // @skjs-expect-error Variable 'y' is used before being assigned
   return y;
 }
 
@@ -428,7 +424,6 @@ function whileTrueTwoBreaks(x: "a" | "b" | "c", flag: boolean): "a" | "b" {
       }
     }
   }
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return x;
 }
 
@@ -438,7 +433,6 @@ function whileFalseDoesNotWiden(a: "a", b: "b"): "a" {
   while (false) {
     y = b;
   }
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return y;
 }
 
@@ -449,7 +443,6 @@ function whileFalseBreakDoesNotWiden(a: "a", b: "b"): "a" {
     y = b;
     break;
   }
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return y;
 }
 
@@ -459,7 +452,6 @@ function forFalseDoesNotWiden(a: "a", b: "b"): "a" {
   for (let i = 0; false; i++) {
     y = b;
   }
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return y;
 }
 

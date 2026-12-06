@@ -1439,7 +1439,9 @@ extension class TypeChecker {
   // directly after `cond` evaluates to false, so `evalCond(tcenv, cond, false)`
   // refines the normal-exit path under `guardEpoch`. `break` edges bypass the
   // header test and join as separate sibling paths alongside the narrowed
-  // normal exit.
+  // normal exit. Constant `true` / `false` conditions drop the unreachable
+  // normal exit or loop body respectively (matching `CondTermination::loop_`
+  // and `tsc --strict`).
   private fun finishCondLoopExit(
     tcenv: mutable TCEnv,
     loopPos: PosRange,
@@ -1455,46 +1457,56 @@ extension class TypeChecker {
   ): void {
     this.checkHiddenBindingEscape(tcenv, loopPos, firstLocalSkolem, baseScope);
     writeBounds = tcenv.loopWriteBounds.pop();
-    if (hasBackEdge) {
-      loopScope.limitLoopExit(tcenv.subst, this, writeBounds)
+    condTauto = TautologyCheck::expr(cond);
+    if (condTauto is TCAlwaysFalse()) {
+      // A literal `false` condition never enters the loop body, so neither the
+      // back-edge nor any `break` inside the dead body is reachable.
+      tcenv.!scope = baseScope;
+      return void
     };
-    postLoopEpoch = tcenv.state.effectEpoch;
-    // Build the normal-exit state: 0-iteration entry (baseScope + headerWrites)
-    // joined with the back-edge exit (`loopScope`, when reachable).
-    tcenv.!scope = baseScope;
-    normalExit = tcenv.mcreateSubScope{isLoop => false};
-    normalExit.applyHeaderWrites(headerWrites);
-    if (hasBackEdge) {
-      normalExit.uniteFallenInto(tcenv.subst, this, loopScope)
-    };
-    // Apply `evalCond(cond, false)` against `guardEpoch` so calls inside the
-    // loop body or `for` increment (which ran *before* the exiting header test)
-    // do not make `cond`'s reads look stale, while calls *inside `cond` itself*
-    // still invalidate earlier reads via `exprEffectEpochs < guardEpoch`.
-    tcenv.!scope = normalExit;
-    tcenv.setEffectEpoch(guardEpoch);
-    this.evalCond(tcenv, cond, false);
-    tcenv.setEffectEpoch(
-      if (postLoopEpoch > tcenv.state.effectEpoch) {
-        postLoopEpoch
-      } else {
-        tcenv.state.effectEpoch
-      },
-    );
-    tcenv.!scope = baseScope;
-    if (breaks.isEmpty()) {
-      tcenv.popScopeReplace(normalExit)
-    } else {
-      exits = mutable Vector<readonly Scope>[normalExit];
-      for (snap in breaks) {
-        breakScope = tcenv.mcreateSubScope{isLoop => false};
-        // A binding not touched below `loopScope` before `break` holds the
-        // widened loop-entry + header-write state (`preBodyRefs`).
-        breakScope.applyHeaderWrites(preBodyRefs);
-        breakScope.seedRefs(snap);
-        breakScope.limitLoopExit(tcenv.subst, this, writeBounds);
-        exits.push(breakScope)
+    exits = mutable Vector<readonly Scope>[];
+    if (!(condTauto is TCAlwaysTrue())) {
+      if (hasBackEdge) {
+        loopScope.limitLoopExit(tcenv.subst, this, writeBounds)
       };
+      postLoopEpoch = tcenv.state.effectEpoch;
+      // Build the normal-exit state: 0-iteration entry
+      // (baseScope + headerWrites) joined with the back-edge exit
+      // (`loopScope`, when reachable).
+      tcenv.!scope = baseScope;
+      normalExit = tcenv.mcreateSubScope{isLoop => false};
+      normalExit.applyHeaderWrites(headerWrites);
+      if (hasBackEdge) {
+        normalExit.uniteFallenInto(tcenv.subst, this, loopScope)
+      };
+      // Apply `evalCond(cond, false)` against `guardEpoch` so calls inside the
+      // loop body or `for` increment (which ran *before* the exiting header
+      // test) do not make `cond`'s reads look stale, while calls *inside `cond`
+      // itself* still invalidate earlier reads via
+      // `exprEffectEpochs < guardEpoch`.
+      tcenv.!scope = normalExit;
+      tcenv.setEffectEpoch(guardEpoch);
+      this.evalCond(tcenv, cond, false);
+      tcenv.setEffectEpoch(
+        if (postLoopEpoch > tcenv.state.effectEpoch) {
+          postLoopEpoch
+        } else {
+          tcenv.state.effectEpoch
+        },
+      );
+      exits.push(normalExit)
+    };
+    tcenv.!scope = baseScope;
+    for (snap in breaks) {
+      breakScope = tcenv.mcreateSubScope{isLoop => false};
+      // A binding not touched below `loopScope` before `break` holds the
+      // widened loop-entry + header-write state (`preBodyRefs`).
+      breakScope.applyHeaderWrites(preBodyRefs);
+      breakScope.seedRefs(snap);
+      breakScope.limitLoopExit(tcenv.subst, this, writeBounds);
+      exits.push(breakScope)
+    };
+    if (!exits.isEmpty()) {
       tcenv.mergeScopes(this, exits.toArray(), false)
     }
   }
