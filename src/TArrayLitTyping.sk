@@ -430,25 +430,24 @@ class ArrayLitTyping() {
     arrLit: TArrayLit,
     targetElts: Array<TType>,
   ): STResult<TType> {
-    savedSubst = subst.save();
-    committedTy = TType::tuple(arrLit.selector.pos(), targetElts, false);
-    ArrayLitTyping::arrayLitCommitType(subst, tenv, arrLit, committedTy);
-    for (i in Range(0, targetElts.size())) {
-      eltTy = ArrayLitTyping::effectiveElt(
-        subst,
-        tenv,
-        arrLit,
-        i,
-        targetElts[i],
-      );
-      TType::isSub(subst, tenv, eltTy, targetElts[i]) match {
-      | STOk() -> void
-      | err @ STError _ ->
-        subst.restore(savedSubst);
-        return err
-      }
-    };
-    STOk()
+    subst.withRollbackOnError(() -> {
+      committedTy = TType::tuple(arrLit.selector.pos(), targetElts, false);
+      ArrayLitTyping::arrayLitCommitType(subst, tenv, arrLit, committedTy);
+      for (i in Range(0, targetElts.size())) {
+        eltTy = ArrayLitTyping::effectiveElt(
+          subst,
+          tenv,
+          arrLit,
+          i,
+          targetElts[i],
+        );
+        TType::isSub(subst, tenv, eltTy, targetElts[i]) match {
+        | STOk() -> void
+        | err @ STError _ -> return err
+        }
+      };
+      STOk()
+    })
   }
 
   // True when a tuple built from `elts` satisfies every member of `targets` --
@@ -469,12 +468,11 @@ class ArrayLitTyping() {
     targets: Array<TType>,
   ): Bool {
     candidate = TType::tuple(pos, elts, false);
-    saved = subst.save();
-    probeOk = targets.all(target ->
-      TType::isSub(subst, tenv, candidate, target) is STOk()
-    );
-    subst.restore(saved);
-    probeOk
+    subst.withRollback(() ->
+      targets.all(target ->
+        TType::isSub(subst, tenv, candidate, target) is STOk()
+      )
+    )
   }
 
   // Returns the faithful tuple arms of matching arity, one per tuple branch

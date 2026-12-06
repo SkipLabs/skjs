@@ -2280,19 +2280,17 @@ extension class TType {
     // loop is about to populate. `any` short-circuits on the first hit;
     // `subst.restore(saved)` rolls back unification side effects from each
     // probe before the next one.
-    isCovered = (disjunct: TType) -> {
-      saved = subst.save();
-      expandedOpen.clauses.any(clause -> {
-        hit = TType::isSub(
-          subst,
-          tenv,
-          disjunct,
-          TType::ofClauses(expandedOpen.pos, Clauses::singleClause(clause)),
-        ) is STOk();
-        subst.restore(saved);
-        hit
-      })
-    };
+    isCovered = (disjunct: TType) ->
+      expandedOpen.clauses.any(clause ->
+        subst.withRollback(() ->
+          TType::isSub(
+            subst,
+            tenv,
+            disjunct,
+            TType::ofClauses(expandedOpen.pos, Clauses::singleClause(clause)),
+          ) is STOk()
+        )
+      );
 
     // Grow tvar with boundTy minus the non-TVar branches of expandedOpen.
     // When expandedOpen has no non-TVar branches (bare TVar), grows with
@@ -2545,26 +2543,17 @@ extension class TType {
     if (subst.proveEstablishedSubtype(tenv, u1, u2) is TRReady _) {
       return STOk()
     };
-    saved = subst.save();
-    result = try {
-      proposed = subst.proposeSubtype(tenv, u1, u2);
-      proposed match {
+    subst.withRollbackOnError(() ->
+      subst.proposeSubtype(tenv, u1, u2) match {
       | SubtypeProposalRejected(err) -> err
       | SubtypeProposed() ->
-        proof = subst.proveSubtype(tenv, u1, u2);
-        proof match {
+        subst.proveSubtype(tenv, u1, u2) match {
         | TRReady _ -> STOk()
         | TRUnavailable() -> STUnvalidatedType(SVFUnproved(), u1, u2)
         | TRBlocked() -> STUnvalidatedType(SVFUnresolved(), u1, u2)
         }
       }
-    } catch {
-    | exn ->
-      subst.restore(saved);
-      throw exn
-    };
-    if (result is STError _) subst.restore(saved);
-    result
+    )
   }
 
   static fun subtypeProposal(
@@ -2649,22 +2638,21 @@ extension class TType {
           stypes1,
           stypes2,
           (obj1, obj2) ->
-            TObject::isSubWith(obj1, obj2, (f1, f2) -> {
-              savedBranchSubst = subst.save();
-              res = TFields::isSubWith(
-                f1,
-                f2,
-                (left, right) -> static::isSub(subst, tenv, left, right),
-                (left, right) -> static::isSub(subst, tenv, left, right),
-                (left, right) ->
-                  static::isSubFuns(subst, tenv, left, right, carrier),
-                (pos, name) ->
-                  tenv.getWellKnownSymbolUniqueId(subst, pos, name),
-                f -> f.admitsAnyPrimitive(subst, tenv),
-              );
-              if (res is STError _) subst.restore(savedBranchSubst);
-              res
-            }),
+            TObject::isSubWith(obj1, obj2, (f1, f2) ->
+              subst.withRollbackOnError(() ->
+                TFields::isSubWith(
+                  f1,
+                  f2,
+                  (left, right) -> static::isSub(subst, tenv, left, right),
+                  (left, right) -> static::isSub(subst, tenv, left, right),
+                  (left, right) ->
+                    static::isSubFuns(subst, tenv, left, right, carrier),
+                  (pos, name) ->
+                    tenv.getWellKnownSymbolUniqueId(subst, pos, name),
+                  f -> f.admitsAnyPrimitive(subst, tenv),
+                )
+              )
+            ),
           (prim, obj2) -> static::isSubPrimObject(subst, tenv, prim, obj2),
         ),
       (left, right) -> static::isSub(subst, tenv, left, right),
@@ -2714,19 +2702,18 @@ extension class TType {
     fields2: TFields,
     carrier: ?TType = None(),
   ): STResult<TFields> {
-    savedSubst = subst.save();
-    res = TFields::isSubWith(
-      fields1,
-      fields2,
-      (left, right) -> static::isSub(subst, tenv, left, right),
-      (left, right) ->
-        static::isSubMemberGetter(subst, tenv, left, right, carrier),
-      (left, right) -> static::isSubFuns(subst, tenv, left, right),
-      (pos, name) -> tenv.getWellKnownSymbolUniqueId(subst, pos, name),
-      f -> f.admitsAnyPrimitive(subst, tenv),
-    );
-    if (res is STError _) subst.restore(savedSubst);
-    res
+    subst.withRollbackOnError(() ->
+      TFields::isSubWith(
+        fields1,
+        fields2,
+        (left, right) -> static::isSub(subst, tenv, left, right),
+        (left, right) ->
+          static::isSubMemberGetter(subst, tenv, left, right, carrier),
+        (left, right) -> static::isSubFuns(subst, tenv, left, right),
+        (pos, name) -> tenv.getWellKnownSymbolUniqueId(subst, pos, name),
+        f -> f.admitsAnyPrimitive(subst, tenv),
+      )
+    )
   }
 
   private static fun isSubSTypes(
@@ -2735,15 +2722,14 @@ extension class TType {
     stypes1: STypes,
     stypes2: STypes,
   ): STResult<STypes> {
-    savedSubst = subst.save();
-    result = STypes::isSubWith(
-      stypes1,
-      stypes2,
-      (left, right) -> static::isSubObject(subst, tenv, left, right),
-      (prim, obj2) -> static::isSubPrimObject(subst, tenv, prim, obj2),
-    );
-    if (result is STError _) subst.restore(savedSubst);
-    result
+    subst.withRollbackOnError(() ->
+      STypes::isSubWith(
+        stypes1,
+        stypes2,
+        (left, right) -> static::isSubObject(subst, tenv, left, right),
+        (prim, obj2) -> static::isSubPrimObject(subst, tenv, prim, obj2),
+      )
+    )
   }
 
   private static fun isSubClauses(
@@ -2752,15 +2738,14 @@ extension class TType {
     clauses1: Clauses,
     clauses2: Clauses,
   ): STResult<Clauses> {
-    savedSubst = subst.save();
-    result = Clauses::isSubWith(
-      clauses1,
-      clauses2,
-      (left, right) -> static::isSubSTypes(subst, tenv, left, right),
-      (left, right) -> static::isSub(subst, tenv, left, right),
-    );
-    if (result is STError _) subst.restore(savedSubst);
-    result
+    subst.withRollbackOnError(() ->
+      Clauses::isSubWith(
+        clauses1,
+        clauses2,
+        (left, right) -> static::isSubSTypes(subst, tenv, left, right),
+        (left, right) -> static::isSub(subst, tenv, left, right),
+      )
+    )
   }
 
   private static fun isSubObject(
@@ -2769,16 +2754,14 @@ extension class TType {
     obj1: TObject,
     obj2: TObject,
   ): STResult<TObject> {
-    savedSubst = subst.save();
-    result = TObject::isSubWith(obj1, obj2, (left, right) -> {
-      savedBranchSubst = subst.save();
-      carrier = Some(TObject::shapeCarrierForBranch(obj1, left));
-      result = static::isSubFields(subst, tenv, left, right, carrier);
-      if (result is STError _) subst.restore(savedBranchSubst);
-      result
-    });
-    if (result is STError _) subst.restore(savedSubst);
-    result
+    subst.withRollbackOnError(() ->
+      TObject::isSubWith(obj1, obj2, (left, right) ->
+        subst.withRollbackOnError(() -> {
+          carrier = Some(TObject::shapeCarrierForBranch(obj1, left));
+          static::isSubFields(subst, tenv, left, right, carrier)
+        })
+      )
+    )
   }
 
   private static fun isSubFun(
@@ -2788,11 +2771,10 @@ extension class TType {
     f2: TFun,
     shapeCarrier: ?TType = None(),
   ): STResult<TFun> {
-    savedSubst = subst.save();
     // A later rest projection can be blocked after an earlier layout decision
-    // committed bindings. Exceptions abandon this subtype attempt too; restore
-    // before rethrowing, just as the STError path below abandons its state.
-    res = try {
+    // committed bindings. `withRollbackOnError` rolls back on both `STError`
+    // and exceptions.
+    res = subst.withRollbackOnError(() ->
       TFun::isSubWith(
         f1,
         f2,
@@ -2802,14 +2784,8 @@ extension class TType {
           VariadicTyping::resolveRestElementType(subst, tenv, spread, variance),
         shapeCarrier,
       )
-    } catch {
-    | exn ->
-      subst.restore(savedSubst);
-      throw exn
-    };
-    if (res is STError _) {
-      subst.restore(savedSubst)
-    } else if (!subst.isProposingSubtype()) {
+    );
+    if (res is STOk() && !subst.isProposingSubtype()) {
       // Record subtyping edges: f1's cgNodes should be reachable from f2's
       f1.cgNodes.nodes.each(subNode -> {
         f2.cgNodes.nodes.each(supNode -> {
