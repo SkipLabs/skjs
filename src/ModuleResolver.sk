@@ -796,17 +796,39 @@ fun isInNodeModules(fpath: FPath): Bool {
   fpath.relative.dirName.path.any(seg -> seg == "node_modules")
 }
 
-// Walk ancestor directories starting from `fromDir` up to `rootMap.projectRoot`
+// Find which loaded root owns `nmDir`: if `nmDir` is equal to or nested inside
+// an entry in `rootMap.importStubs` (e.g. `<projectRoot>/node_modules` or
+// `<stub>/foo/node_modules`), return the deepest matching `RootId::stub(i)` so
+// resolved `FPath`s match the keys loaded by `Files::create`. Otherwise return
+// `(RootId::project, rootMap.projectRoot)`.
+private fun findOwningRoot(
+  nmDir: DAbsolute,
+  rootMap: RootMap,
+): (RootId, DAbsolute) {
+  bestDepth = -1;
+  best: ?(RootId, DAbsolute) = None();
+  for (i => stubDir in rootMap.importStubs) {
+    if (isDirWithin(nmDir, stubDir)) {
+      depth = stubDir.path.size();
+      if (depth > bestDepth) {
+        !bestDepth = depth;
+        !best = Some((RootId::stub(i), stubDir))
+      }
+    }
+  };
+  best.default((RootId::project, rootMap.projectRoot))
+}
+
+// Walk ancestor directories starting from `fromDir` up to `walkBound`
 // (inclusive), checking `<ancestor>/node_modules/<moduleName>` at each level
 // and short-circuiting on the first `StubFound` or `StubError`.
 //
-// Bound: the walk stops at `rootMap.projectRoot` (rather than the filesystem
-// root) for predictability and because SKStore only loads files under the
-// project root and explicit `--import-stubs` roots. When an ancestor's
-// `node_modules` directory matches an entry in `rootMap.importStubs` (e.g.
-// `<projectRoot>/node_modules`), resolution uses that `RootId::stub(i)` so the
-// returned `FPath` matches the loaded stub key. Otherwise it uses
-// `RootId::project` relative to `projectRoot`.
+// Bound: for files inside `projectRoot`, the walk stops at `projectRoot`
+// (rather than the filesystem root) for predictability and because SKStore
+// only loads files under the project root and explicit `--import-stubs` roots.
+// For files inside an external `--import-stubs` root outside `projectRoot`,
+// the walk is bounded by that stub root so nested dependencies inside the stub
+// root (e.g. `<stub>/foo/node_modules/bar`) still resolve.
 fun resolveNodeModulesWalk(
   fs: Fs,
   fromDir: DPath,
@@ -815,34 +837,29 @@ fun resolveNodeModulesWalk(
 ): StubResolveResult {
   projectRoot = rootMap.projectRoot;
   absDir = fromDir.toAbsolute(rootMap);
-  if (!isDirWithin(absDir, projectRoot)) {
+  walkBound = if (isDirWithin(absDir, projectRoot)) {
+    projectRoot
+  } else if (!fromDir.rootId.isProject()) {
+    rootMap.get(fromDir.rootId)
+  } else {
     return StubNotFound()
   };
 
   nodeModulesRel = DRelative::create("node_modules");
   cur = absDir;
   loop {
-    nmDir = cur / nodeModulesRel;
-    if (fs.isDirectory(nmDir.toString())) {
-      // If this node_modules dir is also an explicit import-stubs root,
-      // resolve under that stub RootId so the FPath matches its loaded key.
-      (rootId, rootDir) = {
-        matched: ?(RootId, DAbsolute) = None();
-        for (i => stubDir in rootMap.importStubs) {
-          if (stubDir == nmDir) {
-            !matched = Some((RootId::stub(i), stubDir));
-            break void
-          }
-        };
-        matched.default((RootId::project, projectRoot))
-      };
-      resolvePackageInDir(fs, rootId, rootDir, nmDir, moduleName) match {
-      | found @ StubFound _ -> return found
-      | err @ StubError _ -> return err
-      | StubNotFound() -> void
+    if (cur.basename() != "node_modules") {
+      nmDir = cur / nodeModulesRel;
+      if (fs.isDirectory(nmDir.toString())) {
+        (rootId, rootDir) = findOwningRoot(nmDir, rootMap);
+        resolvePackageInDir(fs, rootId, rootDir, nmDir, moduleName) match {
+        | found @ StubFound _ -> return found
+        | err @ StubError _ -> return err
+        | StubNotFound() -> void
+        }
       }
     };
-    if (cur == projectRoot || cur.isRoot()) {
+    if (cur == walkBound || cur.isRoot()) {
       break void
     };
     !cur = cur.parent()

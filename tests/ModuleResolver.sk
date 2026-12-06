@@ -628,18 +628,17 @@ fun testNodeModulesWalkNestedInStub(): void {
     SKJS.RootId::stub(1),
     SKJS.DRelative::create("foo"),
   );
-  // Pre-fix: stubDir == nmDir only checks exact match, so nested
-  // /proj/node_modules/foo/node_modules falls back to RootId::project even
-  // though Files.sk loaded it under RootId::stub(1).
+  // Nested /proj/node_modules/foo/node_modules is owned by RootId::stub(1),
+  // matching the key Files.sk loaded it under.
   SKTest.expectEq(
     SKJS.resolveBareModule(fsInProj, fooInStubDir, rootMapInProj, "bar"),
     SKJS.StubFound(
       SKJS.FPath::create(
-        SKJS.RootId::project,
-        "node_modules/foo/node_modules/bar/index.d.ts",
+        SKJS.RootId::stub(1),
+        "foo/node_modules/bar/index.d.ts",
       ),
     ),
-    "pre-fix: nested node_modules inside stub root resolves under wrong RootId::project",
+    "nested node_modules inside stub root resolves under owning RootId::stub",
   );
 
   // Case 2: --import-stubs points at a node_modules directory OUTSIDE projectRoot.
@@ -663,12 +662,16 @@ fun testNodeModulesWalkNestedInStub(): void {
       SKJS.DAbsolute::create("/ext/node_modules"),
     ],
   );
-  // Pre-fix: absDir is outside projectRoot, so resolveNodeModulesWalk returns
-  // StubNotFound and flat resolveStubs resolves outer bar instead of nested bar.
+  // External stub root walks up to its own stub root, finding nested bar first.
   SKTest.expectEq(
     SKJS.resolveBareModule(fsExternal, fooInStubDir, rootMapExternal, "bar"),
-    SKJS.StubFound(SKJS.FPath::create(SKJS.RootId::stub(1), "bar/index.d.ts")),
-    "pre-fix: external stub root skips nested node_modules walk",
+    SKJS.StubFound(
+      SKJS.FPath::create(
+        SKJS.RootId::stub(1),
+        "foo/node_modules/bar/index.d.ts",
+      ),
+    ),
+    "external stub root walks up to stub root and finds nested dependency",
   );
 }
 

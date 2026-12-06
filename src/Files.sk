@@ -173,7 +173,6 @@ class Files(
     // These files are stored under `RootId::project` so `resolveNodeModulesWalk`
     // targets exist in `filesContent`/`parsedFiles`, while `Checker.checkFiles`
     // skips type-checking files inside `node_modules/` directly.
-    stubSet = absImportStubs.collect(Set);
     visitedDirs = mutable Set<DAbsolute>[];
     nodeModulesRel = DRelative::create("node_modules");
     for (fpath => _absPath in srcFiles.clone()) {
@@ -185,11 +184,14 @@ class Files(
           break void
         };
         visitedDirs.insert(cur);
-        nmDir = cur / nodeModulesRel;
-        if (!stubSet.contains(nmDir) && fs.isDirectory(nmDir.toString())) {
-          fs.readFilesRecursive(nmDir.toString(), isTsFile).each(p ->
-            addFile(p, RootId::project, rootStr)
-          )
+        if (cur.basename() != "node_modules") {
+          nmDir = cur / nodeModulesRel;
+          alreadyInStubs = absImportStubs.any(s -> isDirWithin(nmDir, s));
+          if (!alreadyInStubs && fs.isDirectory(nmDir.toString())) {
+            fs.readFilesRecursive(nmDir.toString(), isTsFile).each(p ->
+              addFile(p, RootId::project, rootStr)
+            )
+          }
         };
         if (cur == absRoot || cur.isRoot()) {
           break void
