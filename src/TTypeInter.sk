@@ -227,12 +227,13 @@ extension class TType {
     meetBrand = (l: TType, r: TType) ->
       TType::interWithMode(subst, tenv, l, r, narrowing);
     clauses2.getObjectClause() match {
-    | Some((vars, stype)) ->
+    | Some((vars, stype, objBrands)) ->
       boxableOpt = stype.mapOpt(b ->
         if (b.mayBeInhabitedByPrimitive()) Some(b) else None()
       );
       clauses1.intersectPrimWithObject(
         stype,
+        objBrands,
         primKind ->
           boxableOpt match {
           | Some(boxable) ->
@@ -260,12 +261,13 @@ extension class TType {
     | None() -> void
     };
     clauses1.getObjectClause() match {
-    | Some((vars, stype)) ->
+    | Some((vars, stype, objBrands)) ->
       boxableOpt = stype.mapOpt(b ->
         if (b.mayBeInhabitedByPrimitive()) Some(b) else None()
       );
       clauses2.intersectPrimWithObject(
         stype,
+        objBrands,
         primKind ->
           boxableOpt match {
           | Some(boxable) ->

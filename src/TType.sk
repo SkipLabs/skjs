@@ -6357,9 +6357,11 @@ class Clauses private (
   // `string`).
   // Returns `None()` if `this` is empty or contains any non-primitive stype.
   // Otherwise returns `Some((result, allUnchanged))` where `allUnchanged` is
-  // true when every stype was a non-unit primitive satisfying `isBoxedSub`.
+  // true when `objBrands` is empty and every stype was a non-unit primitive
+  // satisfying `isBoxedSub`.
   fun intersectPrimWithObject(
     obj: TObject,
+    objBrands: ArraySet<TBrandEntry>,
     isBoxedSub: Name -> Bool,
     allowBranding: Bool,
     meetType: (TType, TType) -> TType,
@@ -6392,9 +6394,20 @@ class Clauses private (
         res
       }
     };
-    allUnchanged = true;
+    allUnchanged = objBrands.isEmpty();
     acc = Clauses::empty();
     for (clause in this.clauses) {
+      baseBrands = Clause::interBrands(
+        clause.brands,
+        objBrands,
+        meetType,
+        collapseContradiction,
+      ) match {
+      | Some(b) -> b
+      | None() ->
+        !allUnchanged = false;
+        continue
+      };
       stypes = clause.stypes.fromSome();
       unbranded = STypes::empty();
       branded = STypes::empty();
@@ -6418,13 +6431,13 @@ class Clauses private (
           }
         }
       };
-      Clause::create(clause.vars, Some(unbranded), clause.brands).each(c ->
+      Clause::create(clause.vars, Some(unbranded), baseBrands).each(c ->
         !acc = Clauses::union(acc, Clauses::singleClause(c))
       );
       brandEntriesOpt match {
       | Some(brands) ->
         Clause::interBrands(
-          clause.brands,
+          baseBrands,
           brands,
           meetType,
           collapseContradiction,
@@ -6465,15 +6478,17 @@ class Clauses private (
     this.getObjectClause().map(pair -> pair.i1)
   }
 
-  // Returns the single object clause together with its type-parameter guards.
-  // Callers that collapse an intersection against this object must preserve
-  // `vars` — dropping non-empty `vars` turns `string & T` (for `T extends {}`)
-  // into bare `string`, an unsound over-approximation (SkipLabs/skjs#72).
-  fun getObjectClause(): ?(ArraySet<TParam>, TObject) {
+  // Returns the single object clause together with its type-parameter guards
+  // and phantom brands. Callers that collapse an intersection against this
+  // object must preserve both `vars` (dropping non-empty `vars` turns
+  // `string & T` for `T extends {}` into bare `string`, SkipLabs/skjs#72) and
+  // `brands` (dropping phantom brands turns `string & ({} & Brand)` into bare
+  // `string`).
+  fun getObjectClause(): ?(ArraySet<TParam>, TObject, ArraySet<TBrandEntry>) {
     this.clauses.singleElt().flatMap(clause ->
       clause.stypes.flatMap(stypes -> {
         stypes.singleElt() match {
-        | Some(obj @ TObject _) -> Some((clause.vars, obj))
+        | Some(obj @ TObject _) -> Some((clause.vars, obj, clause.brands))
         | _ -> None()
         }
       })

@@ -20,66 +20,65 @@ type TaggedStrB = string & {
 
 // 1. Plain string must NOT satisfy `string & BrandedEmpty`, `BrandedEmpty & string`,
 // or `string & BrandedLength`.
-// Currently unsoundly accepted because `getObjectClause()` drops `clause.brands`.
 function plainToStringBrandedEmpty(s: string): string & BrandedEmpty {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return s;
 }
 
 function plainToBrandedEmptyString(s: string): BrandedEmpty & string {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return s;
 }
 
 function plainToStringBrandedLength(s: string): string & BrandedLength {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return s;
 }
 
-// 2. `string & BrandedEmpty` must be assignable to `BrandedEmpty`.
-// Currently rejected because `[sym]: never` was dropped.
+// 2. `string & BrandedEmpty` is assignable to `BrandedEmpty`.
 function stringBrandedEmptyToBrandedEmpty(
   x: string & BrandedEmpty,
 ): BrandedEmpty {
+  return x;
+}
+
+// 3. `(string | null) & BrandedEmpty` drops `null` and keeps `[sym]: never`.
+function nullableStringInterBrandedEmpty(
+  s: string,
+): (string | null) & BrandedEmpty {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return s;
+}
+
+// 4. Rigid type parameter plus phantom brand: `string & (T & { readonly [sym]: never })`
+// preserves both `T` and `[sym]: never`.
+function genericBrandedEmpty<T extends {}>(
+  x: string & T,
+): string & (T & { readonly [sym]: never }) {
   // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return x;
 }
 
-// 3. `(string | null) & BrandedEmpty` must drop `null` and keep `[sym]: never`.
-// Currently unsoundly accepts bare `string`.
-function nullableStringInterBrandedEmpty(
-  s: string,
-): (string | null) & BrandedEmpty {
-  return s;
-}
-
-// 4. Rigid type parameter plus phantom brand: `string & (T & { readonly [sym]: never })`.
-// Currently preserves `T` but drops `[sym]: never`, so `string & T` is unsoundly accepted.
-function genericBrandedEmpty<T extends {}>(
-  x: string & T,
-): string & (T & { readonly [sym]: never }) {
-  return x;
-}
-
-// 5. Existing primitive brand + object clause phantom brand must preserve BOTH brands.
-// Currently drops `[sym]: never`, so `BrandA` is unsoundly accepted.
+// 5. Existing primitive brand + object clause phantom brand preserves BOTH brands.
 function primBrandPlusObjBrand(b: BrandA): BrandA & BrandedLength {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return b;
 }
 
-// 6. Same-symbol brand payloads across primitive and branded object must meet,
-// not drop the object's brand. Currently `TaggedObjA`'s brand is dropped, so
-// `TaggedStrB` is unsoundly accepted where `TaggedStrB & TaggedObjA` is expected.
+// 6. Same-symbol brand payloads across primitive and branded object meet rather
+// than dropping the object's brand.
 function primAndObjSameSymbolBrand(x: TaggedStrB): TaggedStrB & TaggedObjA {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return x;
 }
 
 // 7. Narrowing path (`TypeReadContext::intersection_`): `s === x` where `s: string`
-// and `x: BrandedEmpty` must retain `[sym]: never` on `s`.
-// Currently `s` stays unbranded `string`, so returning `s` as `BrandedEmpty` fails.
+// and `x: BrandedEmpty` retains `[sym]: never` on `s`.
 function narrowStringAgainstBrandedEmpty(
   s: string,
   x: BrandedEmpty,
 ): BrandedEmpty {
   if (s === x) {
-    // @skjs-expect-error Type of returned value is not assignable to the function's return type
     return s;
   }
   return x;
