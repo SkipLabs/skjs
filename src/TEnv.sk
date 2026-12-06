@@ -1046,6 +1046,12 @@ base class TEnv{
         visited,
         typeofVisited,
       )
+    | TAInst(Name(_, "SKJS_ClosedObject"), targs)
+    | TAInst(
+      Name(_, "SKJS_NonCallable"),
+      targs,
+    ) if (targs.isEmpty()) ->
+      false
     | TAInst(
       Name(_, "SKJS_Fresh"),
       targs,
@@ -3222,6 +3228,21 @@ base class TEnv{
       | _ -> false
       };
       static::buildAssignSourceType(errPos, forbidFnKeys)
+    | TAInst(
+      Name(closedObjPos, "SKJS_ClosedObject"),
+      targs,
+    ) if (targs.isEmpty()) ->
+      // SKJS_ClosedObject: static supertype of all closed public-field objects
+      // (accepts any closed object regardless of named keys; intersect with
+      // `{ readonly k?: never }` in TypeScript to forbid specific keys).
+      static::buildClosedObjectType(this.instantiateAt.default(closedObjPos))
+    | TAInst(
+      Name(nonCallPos, "SKJS_NonCallable"),
+      targs,
+    ) if (targs.isEmpty()) ->
+      // SKJS_NonCallable: static supertype of all provably non-callable,
+      // non-constructible objects (`call = CAbsent()`, `new = CAbsent()`).
+      static::buildNonCallableType(this.instantiateAt.default(nonCallPos))
     | TAInst(
       Name(mergePos, "SKJS_AssignMerge"),
       targs,
@@ -7131,6 +7152,48 @@ base class TEnv{
           call => CUnknown(),
           new => CUnknown(),
           acceptsAnyClosedNamedField => true,
+        },
+        None(),
+        errPos,
+      ),
+    )
+  }
+
+  // Build the static closed-object supertype for `SKJS_ClosedObject`: accepts
+  // any closed object with public fields. Domain-specific key exclusions (such
+  // as `{ readonly toJSON?: never; readonly __proto__?: never }`) compose with
+  // it via ordinary TypeScript intersection.
+  static fun buildClosedObjectType(errPos: PosRange): TType {
+    TType::single(
+      TObject::createSingleBranch(
+        TFields::create{
+          tIndexes => TIndexes{
+            stringIndex => Some(TField::createNeverIndex("k", errPos)),
+            numberIndex => None(),
+            symbolIndex => Some(TField::createNeverIndex("s", errPos)),
+          },
+          call => CUnknown(),
+          new => CUnknown(),
+          acceptsAnyClosedNamedField => true,
+          isNonPrimitive => true,
+        },
+        None(),
+        errPos,
+      ),
+    )
+  }
+
+  // Build the static supertype for `SKJS_NonCallable`: accepts only objects
+  // whose call and construct modes are provably `CAbsent()` (rejecting
+  // `CUnknown()` too).
+  static fun buildNonCallableType(errPos: PosRange): TType {
+    TType::single(
+      TObject::createSingleBranch(
+        TFields::create{
+          call => CAbsent(),
+          new => CAbsent(),
+          isNonPrimitive => true,
+          requiresProvablyNonCallable => true,
         },
         None(),
         errPos,
