@@ -64,6 +64,22 @@
 module SKJS;
 
 class ArrayLitTyping() {
+  // Returns true when `ty` directly contains at least one uncommitted ArrayLit
+  // (either as a standalone literal or as an arm of a union).
+  static fun hasUncommittedArrayLit(
+    subst: mutable Subst,
+    tenv: TEnv,
+    ty: TType,
+  ): Bool {
+    ty.insts.any(inst ->
+      inst match {
+      | arrLit @ TArrayLit _ ->
+        ArrayLitTyping::arrayLitCommittedType(subst, tenv, arrLit).isNone()
+      | _ -> false
+      }
+    )
+  }
+
   // Returns the single uncommitted ArrayLit in ty, or None if none/committed/multiple.
   static private fun getSingleArrayLitUncommitted(
     subst: mutable Subst,
@@ -541,6 +557,9 @@ class ArrayLitTyping() {
     // Example: f([1,2], [3,4]) where T was inferred from [1,2] and reused.
     ArrayLitTyping::getSingleArrayLitUncommitted(subst, tenv, u2) match {
     | Some(arrLit) ->
+      // `never` subtypes any representation (Tuple or Array); do not force-
+      // commit the literal to Array<...> when the LHS is bottom.
+      if (u1.isBottom()) return Some(STOk());
       // Commit RHS to Array<union(elts)> as permissive supertype.
       arrayTy = ArrayLitTyping::arrayLitToArrayTType(subst, tenv, arrLit);
       ArrayLitTyping::arrayLitCommitType(subst, tenv, arrLit, arrayTy);
@@ -758,7 +777,53 @@ class ArrayLitTyping() {
       if (candidateError.isSome()) {
         return candidateError
       }
-    | None() -> void
+    | None() ->
+      // Case 2': union containing one or more uncommitted ArrayLits on the LHS
+      // (since getSingleArrayLitUncommitted returned None, any uncommitted
+      // ArrayLit here is strictly part of a larger union). Decompose
+      // `(lit1 | ... | litk | rest) <: u2` into individual member checks so
+      // each literal gets contextual widening and preserves fresh literal
+      // precision instead of falling through to `establishLiteralForms`.
+      if (ArrayLitTyping::hasUncommittedArrayLit(subst, tenv, u1)) {
+        uncommittedLits = mutable Vector<TArrayLit>[];
+        remainingInsts = mutable Vector<TInst>[];
+        for (inst in u1.insts) {
+          inst match {
+          | arrLit @ TArrayLit _ ->
+            ArrayLitTyping::arrayLitCommittedType(subst, tenv, arrLit) match {
+            | None() -> uncommittedLits.push(arrLit)
+            | Some(_) -> remainingInsts.push(inst)
+            }
+          | _ -> remainingInsts.push(inst)
+          }
+        };
+        if (!uncommittedLits.isEmpty()) {
+          savedSubst = subst.save();
+          for (arrLit in uncommittedLits) {
+            litTy = TType::arrayLit(
+              arrLit.selector,
+              arrLit.tupleElts,
+              arrLit.freshElts,
+            );
+            TType::isSub(subst, tenv, litTy, u2) match {
+            | STOk() -> void
+            | err @ STError _ ->
+              subst.restore(savedSubst);
+              return Some(err)
+            }
+          };
+          restTy = u1.withInsts(TInsts::createFromMVector(remainingInsts));
+          if (!restTy.isBottom()) {
+            TType::isSub(subst, tenv, restTy, u2) match {
+            | STOk() -> void
+            | err @ STError _ ->
+              subst.restore(savedSubst);
+              return Some(err)
+            }
+          };
+          return Some(STOk())
+        }
+      }
     };
     None()
   }

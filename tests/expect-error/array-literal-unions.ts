@@ -14,27 +14,22 @@ declare function takeRoObjPairs(x: { readonly a: [0, 1] | [2, 3] }): void;
 declare function takeRoObjMixed(x: { readonly a: [0, 1] | string[] }): void;
 
 function directPairOrNullArg(): void {
-  // @skjs-expect-error Argument is not assignable to the parameter's type
   takePairOrNull(cond ? [0, 1] : null);
 }
 
 function directPairOrPairArg(): void {
-  // @skjs-expect-error Argument is not assignable to the parameter's type
   takePairOrPair(cond ? [0, 1] : [2, 3]);
 }
 
 function directPairOrStrArrArg(): void {
-  // @skjs-expect-error Argument is not assignable to the parameter's type
   takePairOrStrArr(cond ? [0, 1] : ["a"]);
 }
 
 function directMixedConst(): void {
-  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const mixedConst: [0, 1] | string[] = cond ? [0, 1] : ["a"];
 }
 
 function multiElementArrayOfTuples(): void {
-  // @skjs-expect-error Argument is not assignable to the parameter's type
   takePairs([
     [0, 1],
     [0, 1],
@@ -42,32 +37,26 @@ function multiElementArrayOfTuples(): void {
 }
 
 function readonlyObjectFieldNull(): void {
-  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const o1: { readonly a: [0, 1] | null } = { a: cond ? [0, 1] : null };
 }
 
 function readonlyObjectFieldPairs(): void {
-  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const o2: { readonly a: [0, 1] | [2, 3] } = { a: cond ? [0, 1] : [2, 3] };
 }
 
 function readonlyObjectFieldMixed(): void {
-  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const o3: { readonly a: [0, 1] | string[] } = { a: cond ? [0, 1] : ["a"] };
 }
 
 function readonlyObjectFieldNullArg(): void {
-  // @skjs-expect-error Argument is not assignable to the parameter's type
   takeRoObjNull({ a: cond ? [0, 1] : null });
 }
 
 function readonlyObjectFieldPairsArg(): void {
-  // @skjs-expect-error Argument is not assignable to the parameter's type
   takeRoObjPairs({ a: cond ? [0, 1] : [2, 3] });
 }
 
 function readonlyObjectFieldMixedArg(): void {
-  // @skjs-expect-error Argument is not assignable to the parameter's type
   takeRoObjMixed({ a: cond ? [0, 1] : ["a"] });
 }
 

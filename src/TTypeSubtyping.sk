@@ -1519,6 +1519,7 @@ extension class TFields {
   private static fun isSub_NamedFields(
     typeSub: (TType, TType) -> STResult<TType>,
     memberGetterSub: (TType, TType) -> STResult<TType>,
+    hasUncommittedArrayLit: TType -> Bool,
     namedFields1: InternalKeyedArrayMap<FieldNameString, TField>,
     namedFields2: InternalKeyedArrayMap<FieldNameString, TField>,
     indexFor: (TFields, FieldNameString) -> ?TField,
@@ -1714,24 +1715,24 @@ extension class TFields {
         // getter is load-bearing for inference (reordering breaks
         // pr437-set-check-unsound). Then check the getter (covariant) once.
         //
-        // Exception: when `f1.set` is an uncommitted array literal (e.g. a
-        // nested tuple literal inside a tuple/object field), checking the
-        // contravariant setter `f2.set <: ArrayLit` first would hit
-        // ArrayLitTyping Case 1 and commit the literal to `Array<...>` before
-        // the covariant getter `ArrayLit <: f2.get` can commit it contextually
+        // Exception: when `f1.set` contains an uncommitted array literal (e.g.
+        // a nested tuple literal or a union like `cond ? [0, 1] : null` inside
+        // a tuple/object field), checking the contravariant setter
+        // `f2.set <: f1.set` first would hit ArrayLitTyping Case 1 or
+        // `establishLiteralForms` and commit the literal to `Array<...>` before
+        // the covariant getter `f1.get <: f2.get` can commit it contextually
         // against the target field type (#942). When `f2.set` is bottom
         // (readonly target), `bottom <: f1.set` holds trivially without
         // forcing an Array commitment either. In that case run the getter
         // first so the literal commits in covariant position, then check the
-        // setter against the committed type.
+        // setter against the committed type. Already-committed array literals
+        // keep the normal setter-first order.
         //
         // Exact optional semantics for the getter: `f?: T` promises that a
         // PRESENT key holds a T, so the sub's field -- which describes present
         // values -- must satisfy bare T, never T | undefined (the | undefined
         // of an optional read accounts for ABSENCE only, the Right(f2) case).
-        (setterResult, getterResult) = if (
-          f1.set.getSingleArrayLit().isSome()
-        ) {
+        (setterResult, getterResult) = if (hasUncommittedArrayLit(f1.set)) {
           gRes = memberGetterSub(f1.get, f2.get);
           sRes = if (f2.set.isBottom()) STOk() else typeSub(f2.set, f1.set);
           (sRes, gRes)
@@ -1800,6 +1801,7 @@ extension class TFields {
     funsSub: (TFuns, TFuns) -> STResult<TFuns>,
     symbolId: (PosRange, String) -> ?String,
     fieldsAdmitsPrimitive: TFields -> Bool,
+    hasUncommittedArrayLit: TType -> Bool,
   ): STResult<TFields> {
     // Function-like views can execute @@hasInstance even when the field is
     // omitted. Width subtyping must not erase that implicit call contract.
@@ -1831,6 +1833,7 @@ extension class TFields {
     TFields::isSub_NamedFields(
       typeSub,
       memberGetterSub,
+      hasUncommittedArrayLit,
       fields1.fields,
       fields2.fields,
       (fs, name) -> fs.indexForFieldName(name.value),
@@ -1889,6 +1892,7 @@ extension class TFields {
     TFields::isSub_NamedFields(
       typeSub,
       memberGetterSub,
+      hasUncommittedArrayLit,
       fields1.symbolFields,
       fields2.symbolFields,
       (fs, _) -> fs.symbolIndex,
@@ -2722,6 +2726,7 @@ extension class TType {
                   (pos, name) ->
                     tenv.getWellKnownSymbolUniqueId(subst, pos, name),
                   f -> f.admitsAnyPrimitive(subst, tenv),
+                  ty -> ArrayLitTyping::hasUncommittedArrayLit(subst, tenv, ty),
                 )
               )
             ),
@@ -2784,6 +2789,7 @@ extension class TType {
         (left, right) -> static::isSubFuns(subst, tenv, left, right),
         (pos, name) -> tenv.getWellKnownSymbolUniqueId(subst, pos, name),
         f -> f.admitsAnyPrimitive(subst, tenv),
+        ty -> ArrayLitTyping::hasUncommittedArrayLit(subst, tenv, ty),
       )
     )
   }
@@ -3145,13 +3151,17 @@ extension class TType {
       u2,
       Some(Covariant()),
     );
-    ArrayLitTyping::establishLiteralForms(
-      subst,
-      tenv,
-      u2,
-      u1,
-      Some(Contravariant()),
-    );
+    // `never` subtypes any representation (Tuple or Array); do not force-commit
+    // uncommitted array literals on the RHS against an empty `bottom` context.
+    if (!u1.isBottom()) {
+      ArrayLitTyping::establishLiteralForms(
+        subst,
+        tenv,
+        u2,
+        u1,
+        Some(Contravariant()),
+      );
+    };
     // If growTVars or literal-form establishment bumped inferenceVersion, the
     // recursive premises registered above were tagged with the pre-growth
     // version. Register them at the post-growth version too so recursive
