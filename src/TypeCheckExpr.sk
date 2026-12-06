@@ -6801,7 +6801,7 @@ extension class TypeChecker {
     // isolates `jumpCatchers`, `pendingFinallyEffectDepth`, `forInContext`
     // (and constructor-mode fields when the closure binds its own `this`),
     // installs a fresh function/param sub-scope, and switches `callingContext`.
-    (paramTypes, retType) = tcenv.withClosureEnv(
+    (paramTypes, retType, assertPredOpt) = tcenv.withClosureEnv(
       callingContext,
       hasThisParam,
       savedScope -> {
@@ -6817,9 +6817,9 @@ extension class TypeChecker {
           expectedParamTypes,
         );
 
-        closureRetType = innerRetTypeAstOpt match {
+        (closureRetType, closureAssertPred) = innerRetTypeAstOpt match {
         | None() ->
-          body match {
+          inferredRet = body match {
           | CBExpr(e) ->
             inferredType = this.returnExprType(tcenv, e);
             isAsync match {
@@ -6852,9 +6852,69 @@ extension class TypeChecker {
             !this.retType = Some(tvar);
             _ = this.block(tcenv, bl, None(), None(), Array[], true);
             tvar
-          }
+          };
+          (inferredRet, None())
         | Some(annotatedTypeAst) ->
-          annotatedType = this.normalize(tcenv, annotatedTypeAst);
+          (annotatedType, rawAssertPredOpt, _) = this.normalizeReturnType(
+            tcenv,
+            annotatedTypeAst,
+            params,
+            false,
+            true,
+          );
+          rawAssertPredOpt.each(pred -> {
+            pred.subject match {
+            | ASThis() ->
+              // Arrow functions capture lexical `this` rather than the call-site
+              // receiver, so publishing `asserts this` on an arrow function
+              // would allow narrowing an unrelated receiver object at call sites.
+              tcenv.error(
+                Array[
+                  (
+                    annotatedTypeAst.pos,
+                    "Assertion body does not establish the asserted predicate on 'this'",
+                  ),
+                  (
+                    annotatedTypeAst.pos,
+                    "Arrow functions capture lexical 'this' and cannot declare 'asserts this'",
+                  ),
+                ],
+                SKJSCode(2083),
+              )
+            | ASParam(paramIdx) ->
+              nonThisParams = params.filter(p -> !p.isThisParam());
+              if (paramIdx >= 0 && paramIdx < nonThisParams.size()) {
+                param = nonThisParams[paramIdx];
+                param.default.each(defaultExpr ->
+                  tcenv.error(
+                    Array[
+                      (
+                        defaultExpr.pos,
+                        "An asserted parameter cannot have a default value",
+                      ),
+                    ],
+                    SKJSCode(2084),
+                  )
+                );
+                param.name.value match {
+                | PVar(name) ->
+                  tcenv.scope.setImmutable(
+                    name,
+                    Some(IRAssertedParam(annotatedTypeAst.pos)),
+                  );
+                  !this.activeAssert = Some(
+                    ActiveAssert(
+                      name.value,
+                      name.pos,
+                      pred,
+                      annotatedTypeAst.pos,
+                    ),
+                  )
+                | _ -> void
+                }
+              }
+            }
+          });
           tcenv.collectErrors(() -> {
             isAsync.each(asyncPos ->
               this.checkAsyncReturnType(tcenv, asyncPos, annotatedType)
@@ -6862,6 +6922,7 @@ extension class TypeChecker {
             body match {
             | CBExpr(e) ->
               inferredType = this.returnExprType(tcenv, e);
+              errCountBefore = tcenv.results.errors.size();
               this.checkSubType(
                 tcenv,
                 e.pos,
@@ -6883,14 +6944,39 @@ extension class TypeChecker {
                 },
                 annotatedType,
                 TSCode(2322),
-              )
+              );
+              if (
+                isAsync.isNone() &&
+                tcenv.results.errors.size() == errCountBefore &&
+                !inferredType
+                  .expand(tcenv.subst, this, Some(Covariant()))
+                  .isBottom()
+              ) {
+                this.checkActiveAssert(tcenv, tcenv.scope, e.pos)
+              }
             | CBBlock(bl) ->
               if (isAsync is Some _) !this.isAsync = true;
               !this.retType = Some(annotatedType);
-              _ = this.block(tcenv, bl, None(), None(), Array[], true)
+              (bodyScope, term) = this.block(
+                tcenv,
+                bl,
+                None(),
+                None(),
+                Array[],
+                true,
+              );
+              if (term.mayFallthrough && isAsync.isNone()) {
+                this.checkActiveAssert(tcenv, bodyScope, pos)
+              }
             }
           });
-          annotatedType
+          publishedAssertPred = rawAssertPredOpt.flatMap(ap ->
+            ap.subject match {
+            | ASThis() -> None()
+            | ASParam _ -> Some(ap)
+            }
+          );
+          (annotatedType, publishedAssertPred)
         };
         if (tcenv.subst.skolemCheckpoint() > firstLocalSkolem) {
           this.checkHiddenBindingEscape(
@@ -6900,7 +6986,7 @@ extension class TypeChecker {
             savedScope,
           )
         };
-        (closureParamTypes, closureRetType)
+        (closureParamTypes, closureRetType, closureAssertPred)
       },
     );
 
@@ -6964,7 +7050,7 @@ extension class TypeChecker {
             spreadParam,
             retType,
             CGNodes::singleton(callingContext),
-            None(),
+            assertPredOpt,
             None(),
             unsoundReason,
           ),

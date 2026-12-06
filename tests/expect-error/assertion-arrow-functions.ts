@@ -1,7 +1,5 @@
-// Pinning tests for arrow functions with explicit assertion return types
+// Tests for arrow functions with explicit assertion return types
 // (`(x: unknown): asserts x is T => { ... }` and `(x: boolean): asserts x => { ... }`).
-// Currently `anonFunction` normalizes annotated arrow return types via
-// `normalize` rather than `normalizeReturnType`, rejecting all of them with TS1228.
 
 type AssertStrFn = (x: unknown) => asserts x is string;
 type AssertTruthyFn = (x: boolean) => asserts x;
@@ -22,39 +20,29 @@ function fail(msg: string): never {
 
 // 1. Valid `asserts x is string` arrow passed to a higher-order function.
 function okArrowIsString(v: string | number): string {
-  return runWithStr(
-    // @skjs-expect-error A type predicate is only allowed in return type position for functions and methods
-    (x: unknown): asserts x is string => {
-      if (typeof x !== "string") {
-        throw new Error("not string");
-      }
-    },
-    v,
-  );
+  return runWithStr((x: unknown): asserts x is string => {
+    if (typeof x !== "string") {
+      throw new Error("not string");
+    }
+  }, v);
 }
 
 // 2. Valid `asserts x` arrow passed to a higher-order function.
 function okArrowTruthy(v: string | number): string {
-  return runWithTruthy(
-    // @skjs-expect-error A type predicate is only allowed in return type position for functions and methods
-    (x: boolean): asserts x => {
-      if (!x) {
-        throw new Error("falsy");
-      }
-    },
-    v,
-  );
+  return runWithTruthy((x: boolean): asserts x => {
+    if (!x) {
+      throw new Error("falsy");
+    }
+  }, v);
 }
 
 // 3. Valid `asserts x is string` arrow assigned to an annotated local and called.
 function okArrowLocal(v: string | number): string {
-  const check: AssertStrFn =
-    // @skjs-expect-error A type predicate is only allowed in return type position for functions and methods
-    (x: unknown): asserts x is string => {
-      if (typeof x !== "string") {
-        throw new Error("not string");
-      }
-    };
+  const check: AssertStrFn = (x: unknown): asserts x is string => {
+    if (typeof x !== "string") {
+      throw new Error("not string");
+    }
+  };
   check(v);
   return v;
 }
@@ -62,7 +50,6 @@ function okArrowLocal(v: string | number): string {
 // 4. Valid expression-body arrow returning `never`.
 function okArrowExprNever(v: string | number): string {
   return runWithStr(
-    // @skjs-expect-error A type predicate is only allowed in return type position for functions and methods
     (x: unknown): asserts x is string => fail("always throws"),
     v,
   );
@@ -70,20 +57,21 @@ function okArrowExprNever(v: string | number): string {
 
 // 5. Lying empty arrow body must be rejected.
 function badArrowEmpty(): AssertStrFn {
-  // @skjs-expect-error A type predicate is only allowed in return type position for functions and methods
+  // @skjs-expect-error Assertion body does not establish that 'x' has type 'string'
   return (x: unknown): asserts x is string => {};
 }
 
 // 6. Lying expression-body arrow returning `undefined` must be rejected.
 function badArrowExprUndefined(): AssertStrFn {
-  // @skjs-expect-error A type predicate is only allowed in return type position for functions and methods
+  // @skjs-expect-error Assertion body does not establish that 'x' has type 'string'
   return (x: unknown): asserts x is string => undefined;
 }
 
 // 7. Reassigning the asserted parameter inside an arrow must be rejected.
 function badArrowReassign(): AssertStrFn {
-  // @skjs-expect-error A type predicate is only allowed in return type position for functions and methods
   return (x: unknown): asserts x is string => {
+    // @skjs-expect-error Cannot reassign asserted parameter 'x'
+    // @skjs-expect-error-line2 Assertion signature declared here
     x = "ok";
     if (typeof x !== "string") {
       throw new Error("unreachable");
@@ -93,7 +81,7 @@ function badArrowReassign(): AssertStrFn {
 
 // 8. Default initializer on asserted arrow parameter must be rejected.
 function badArrowDefault(): void {
-  // @skjs-expect-error A type predicate is only allowed in return type position for functions and methods
+  // @skjs-expect-error An asserted parameter cannot have a default value
   const f = (x: string | undefined = "hi"): asserts x is string => {
     if (typeof x !== "string") {
       throw new Error("unreachable");
@@ -104,7 +92,7 @@ function badArrowDefault(): void {
 
 // 9. Async arrow with `asserts` must be rejected (TS1064).
 function badArrowAsync(): void {
-  // @skjs-expect-error A type predicate is only allowed in return type position for functions and methods
+  // @ts-expect-error The return type of an async function must be the global Promise<T> type
   const f = async (x: unknown): asserts x is string => {
     if (typeof x !== "string") {
       throw new Error("not string");
@@ -118,7 +106,7 @@ function badArrowAsync(): void {
 class ArrowThisBox {
   readonly value: string | null = null;
   make(): void {
-    // @skjs-expect-error A type predicate is only allowed in return type position for functions and methods
+    // @skjs-expect-error Assertion body does not establish the asserted predicate on 'this'
     const f = (): asserts this is { readonly value: string } => {
       if (this.value === null) {
         throw new Error("null");
