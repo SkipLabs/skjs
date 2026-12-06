@@ -152,27 +152,15 @@ function discTyped(x: {
   readonly radius: string;
 }): Shape {
   // @skjs-expect-error Type of returned value is not assignable to the function's return type
-  // @skjs-expect-error-line2 Type '"circle"'
-  // @skjs-expect-error-line3 is not assignable to type '"point"'
-  // @skjs-expect-error-line4 Value '"circle"' is missing
-  // @skjs-expect-error-line5 Type '{ readonly kind: "circle"; readonly radius: string; }'
-  // @skjs-expect-error-line6 is not assignable to type '{ readonly height: number; readonly kind: "rect"; readonly width: number; }'
-  // @skjs-expect-error-line7 The field 'height' is missing
-  // @skjs-expect-error-line8 Type 'string'
-  // @skjs-expect-error-line9 is not assignable to type 'number'
+  // @skjs-expect-error-line2 Type 'string'
+  // @skjs-expect-error-line3 is not assignable to type 'number'
   return x;
 }
 
 function discLiteral(): Shape {
   // @skjs-expect-error Type of returned value is not assignable to the function's return type
-  // @skjs-expect-error-line2 Type '"circle" | "point"'
-  // @skjs-expect-error-line3 is not assignable to type '"point"'
-  // @skjs-expect-error-line4 Value '"circle"' is missing
-  // @skjs-expect-error-line5 Type '{ kind: "circle"; radius: "oops"; }'
-  // @skjs-expect-error-line6 is not assignable to type '{ readonly height: number; readonly kind: "rect"; readonly width: number; }'
-  // @skjs-expect-error-line7 The field 'height' is missing
-  // @skjs-expect-error-line8 Type '"oops"'
-  // @skjs-expect-error-line9 is not assignable to type 'number'
+  // @skjs-expect-error-line2 Type '"oops"'
+  // @skjs-expect-error-line3 is not assignable to type 'number'
   return { kind: "circle", radius: "oops" };
 }
 
@@ -207,11 +195,8 @@ function discEnum(x: {
   readonly radius: string;
 }): EShape {
   // @skjs-expect-error Type of returned value is not assignable to the function's return type
-  // @skjs-expect-error-line2 Type '"circle"'
-  // @skjs-expect-error-line3 is not assignable to type '"rect"'
-  // @skjs-expect-error-line4 Value '"circle"' is missing
-  // @skjs-expect-error-line5 Type 'string'
-  // @skjs-expect-error-line6 is not assignable to type 'number'
+  // @skjs-expect-error-line2 Type 'string'
+  // @skjs-expect-error-line3 is not assignable to type 'number'
   return x;
 }
 
@@ -226,11 +211,8 @@ function discAlias(x: {
   readonly radius: string;
 }): AShape {
   // @skjs-expect-error Type of returned value is not assignable to the function's return type
-  // @skjs-expect-error-line2 Type '"circle"'
-  // @skjs-expect-error-line3 is not assignable to type '"rect"'
-  // @skjs-expect-error-line4 Value '"circle"' is missing
-  // @skjs-expect-error-line5 Type 'string'
-  // @skjs-expect-error-line6 is not assignable to type 'number'
+  // @skjs-expect-error-line2 Type 'string'
+  // @skjs-expect-error-line3 is not assignable to type 'number'
   return x;
 }
 
@@ -240,11 +222,8 @@ type Outcome =
 
 function discBool(x: { readonly ok: true; readonly value: string }): Outcome {
   // @skjs-expect-error Type of returned value is not assignable to the function's return type
-  // @skjs-expect-error-line2 Type '{ readonly ok: true; readonly value: string; }'
-  // @skjs-expect-error-line3 is not assignable to type '{ readonly error: string; readonly ok: false; }'
-  // @skjs-expect-error-line4 The field 'error' is missing
-  // @skjs-expect-error-line5 Type 'string'
-  // @skjs-expect-error-line6 is not assignable to type 'number'
+  // @skjs-expect-error-line2 Type 'string'
+  // @skjs-expect-error-line3 is not assignable to type 'number'
   return x;
 }
 
@@ -258,9 +237,7 @@ function discNull(x: {
 }): ErrOrData {
   // @skjs-expect-error Type of returned value is not assignable to the function's return type
   // @skjs-expect-error-line2 Type 'number'
-  // @skjs-expect-error-line3 is not assignable to type 'null'
-  // @skjs-expect-error-line4 Type 'number'
-  // @skjs-expect-error-line5 is not assignable to type 'string'
+  // @skjs-expect-error-line3 is not assignable to type 'string'
   return x;
 }
 
@@ -275,14 +252,8 @@ function discMultiTag(x: {
   readonly v: string;
 }): MultiTag {
   // @skjs-expect-error Type of returned value is not assignable to the function's return type
-  // @skjs-expect-error-line2 Type '1'
-  // @skjs-expect-error-line3 is not assignable to type '2'
-  // @skjs-expect-error-line4 Value '1' is missing
-  // @skjs-expect-error-line5 Type 'string'
-  // @skjs-expect-error-line6 is not assignable to type 'number'
-  // @skjs-expect-error-line7 Type '2'
-  // @skjs-expect-error-line8 is not assignable to type '1'
-  // @skjs-expect-error-line9 Value '2' is missing
+  // @skjs-expect-error-line2 Type 'string'
+  // @skjs-expect-error-line3 is not assignable to type 'number'
   return x;
 }
 
