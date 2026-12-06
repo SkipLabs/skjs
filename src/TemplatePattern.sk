@@ -416,7 +416,7 @@ class TemplatePats private (
   fun xxhash(): XXHash {
     // Custom xxhash over the renderings only: positions never enter (the
     // patterns themselves store none), mirroring PrimLiterals.
-    result = 0;
+    result = UInt64::zero;
     for (pat in this.inner.values()) {
       !result = XXHash64.xxHash64(result, pat.render().xxhash().value)
     };
