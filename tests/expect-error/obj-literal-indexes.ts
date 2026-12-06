@@ -842,3 +842,245 @@ function testResidualIndexDroppingNamedFieldStillRejected(): void {
   // @skjs-expect-error-line2 But this object has already been used here
   const g: { [k: string]: string } = t;
 }
+
+// ============================================================================
+// Tracked local-object synthetic-index escape holes (through-function,
+// through-loop named optional, unannotated alias, and non-bindType / non-Var
+// second-use paths). Pinned here as currently accepted before stripping
+// synthetic indexes on escaped/repeated reads of tracked locals.
+// ============================================================================
+
+class LoopHiddenBox<T> {
+  v: T;
+  read: (x: T) => void;
+  constructor(v: T, read: (x: T) => void) {
+    this.v = v;
+    this.read = read;
+  }
+}
+
+function useLoopHiddenBox<T>(b: LoopHiddenBox<T>, o: { a?: T }): void {
+  if (o.a !== undefined) {
+    b.read(o.a);
+  } else {
+    o.a = b.v;
+  }
+}
+
+function mutateWideIndexMap(m: { [k: string]: number | string }): void {
+  m["x"] = "oops";
+}
+
+function writeOptNum(o: { a?: number }): void {
+  o.a = 42;
+}
+
+function writeWideOptNumOrStr(o: { a?: number | string }): void {
+  o.a = "oops";
+}
+
+function readStrIndexMap(m: { [k: string]: string }): string {
+  const s = m["a"];
+  return s !== undefined ? s.toUpperCase() : "";
+}
+
+// Generic closure capturing a tracked local can grant conflicting index views
+// across calls (a["x"] = 42; b["x"] read as string -> TypeError in Node).
+function testThroughFunctionGenericClosureBind(): string {
+  const t = {};
+  const view = <U>(): { [k: string]: U } => {
+    const f: { [k: string]: U } = t;
+    return f;
+  };
+  const a = view<number>();
+  const b = view<string>();
+  a["x"] = 42;
+  const s = b["x"];
+  return s !== undefined ? s.toUpperCase() : "";
+}
+
+function testThroughFunctionGenericClosureReturn(): string {
+  const t = {};
+  const view = <U>(): { [k: string]: U } => t;
+  const a = view<number>();
+  const b = view<string>();
+  a["x"] = 42;
+  const s = b["x"];
+  return s !== undefined ? s.toUpperCase() : "";
+}
+
+function testThroughFunctionGenericClosureNamedOpt(): string {
+  const t = {};
+  const view = <U>(): { a?: U } => t;
+  const a = view<number>();
+  const b = view<string>();
+  a.a = 42;
+  const s = b.a;
+  return s !== undefined ? s.toUpperCase() : "";
+}
+
+// Loop-local instanceof hidden witness in a named optional view of an
+// outside-declared local: iteration 1 writes T1, iteration 2 reads it as T2.
+function testThroughLoopHiddenWitnessNamedOpt(boxes: Array<unknown>): void {
+  const t = {};
+  for (const b of boxes) {
+    if (b instanceof LoopHiddenBox) {
+      const f: { a?: typeof b.v } = t;
+      if (f.a !== undefined) {
+        b.read(f.a);
+      } else {
+        f.a = b.v;
+      }
+    }
+  }
+}
+
+function testThroughLoopHiddenWitnessNamedOptCall(boxes: Array<unknown>): void {
+  const t = {};
+  for (const b of boxes) {
+    if (b instanceof LoopHiddenBox) {
+      useLoopHiddenBox(b, t);
+    }
+  }
+}
+
+// Unannotated alias (`const u = t`) before or after another view bypasses the
+// `localObjects`-keyed second-view gate.
+function testUnannotatedAliasAfterView(): string {
+  const t = {};
+  const f: { a?: number } = t;
+  const u = t;
+  const g: { [k: string]: string } = u;
+  f.a = 42;
+  const s = g["a"];
+  return s !== undefined ? s.toUpperCase() : "";
+}
+
+function testUnannotatedAliasBeforeViews(): string {
+  const t = {};
+  const u = t;
+  const f: { a?: number } = u;
+  const g: { [k: string]: string } = u;
+  f.a = 42;
+  const s = g["a"];
+  return s !== undefined ? s.toUpperCase() : "";
+}
+
+// Non-bindType / non-Var second-use paths bypassing the second-view gate.
+function testSecondViewViaCallMutWide(): string {
+  const t = {};
+  const f: { [k: string]: number } = t;
+  mutateWideIndexMap(t);
+  const n = f["x"];
+  return n !== undefined ? n.toFixed() : "";
+}
+
+function testSecondViewViaTwoCalls(): string {
+  const t = {};
+  writeOptNum(t);
+  return readStrIndexMap(t);
+}
+
+function testSecondViewViaCallNamedOptWide(): string {
+  const t = {};
+  const f: { a?: number } = t;
+  writeWideOptNumOrStr(t);
+  const n = f.a;
+  return n !== undefined ? n.toFixed() : "";
+}
+
+function testUnrecordedCallThenAnnotOptional(): string {
+  const t = {};
+  writeOptNum(t);
+  const g: { a?: string } = t;
+  const s = g.a;
+  return s !== undefined ? s.toUpperCase() : "";
+}
+
+function testSecondViewViaReturn(): { [k: string]: string } {
+  const t = {};
+  const f: { a?: number } = t;
+  f.a = 42;
+  return t;
+}
+
+function testSecondViewViaAssignment(): string {
+  const t = {};
+  const f: { a?: number } = t;
+  const box: { m: { [k: string]: string } } = { m: {} };
+  box.m = t;
+  f.a = 42;
+  const s = box.m["a"];
+  return s !== undefined ? s.toUpperCase() : "";
+}
+
+function testSecondViewViaTernary(c: boolean): string {
+  const t = {};
+  const f: { a?: number } = t;
+  const g: { [k: string]: string } = c ? t : {};
+  f.a = 42;
+  const s = g["a"];
+  return s !== undefined ? s.toUpperCase() : "";
+}
+
+function testSecondViewViaEmbeddedObject(): string {
+  const t = {};
+  const f: { a?: number } = t;
+  const o: { m: { [k: string]: string } } = { m: t };
+  f.a = 42;
+  const s = o.m["a"];
+  return s !== undefined ? s.toUpperCase() : "";
+}
+
+function testSecondViewViaTrackedContainerProp(): string {
+  const t = {};
+  const o = { a: t };
+  const f: { a?: number } = o.a;
+  const g: { [k: string]: string } = o.a;
+  f.a = 42;
+  const s = g["a"];
+  return s !== undefined ? s.toUpperCase() : "";
+}
+
+function testSecondViewViaTuple(): string {
+  const t = {};
+  const pair: [{ a?: number }, { [k: string]: string }] = [t, t];
+  pair[0].a = 42;
+  const s = pair[1]["a"];
+  return s !== undefined ? s.toUpperCase() : "";
+}
+
+function testSecondViewViaAsCast(): string {
+  const t = {};
+  const f: { a?: number } = t;
+  const g = t as { [k: string]: string };
+  f.a = 42;
+  const s = g["a"];
+  return s !== undefined ? s.toUpperCase() : "";
+}
+
+function testSecondViewViaSatisfies(): void {
+  const t = {};
+  const f: { a?: number } = t;
+  const g = t satisfies { [k: string]: string };
+}
+
+// Legitimate existing-field reads on tracked locals across loops, closures,
+// unannotated aliases, and after unrecorded uses must stay accepted.
+function testTrackedLocalExistingFieldReadsPreserved(): void {
+  const t1 = { x: 1 };
+  for (const i of [1, 2]) {
+    const f: { x: number } = t1;
+  }
+
+  const t2 = { x: 1 };
+  const fn = (): { readonly x: number } => t2;
+
+  const t3 = { x: 1 };
+  readOnce(t3);
+  const f3: { x: number } = t3;
+
+  const t4 = { x: 1 };
+  const u4 = t4;
+  const f4: { x: number } = u4;
+}
