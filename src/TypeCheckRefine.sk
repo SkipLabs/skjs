@@ -1005,33 +1005,34 @@ extension class TypeChecker {
     path2Reachable =
       !static::isUnsatisfiableBoolLit(e1, !shortCircuitTarget) &&
       !static::isUnsatisfiableBoolLit(e2, shortCircuitTarget);
-    savedScope = tcenv.scope;
-    savedEpoch = tcenv.state.effectEpoch;
     shortCircuitEpoch = tcenv.state.shortCircuitEpochs.maybeGet(pos) match {
-    | Some((e1EndEpoch, totalEndEpoch)) if (savedEpoch == totalEndEpoch) ->
+    | Some(
+      (e1EndEpoch, totalEndEpoch),
+    ) if (tcenv.state.effectEpoch == totalEndEpoch) ->
       e1EndEpoch
-    | _ -> savedEpoch
+    | _ -> tcenv.state.effectEpoch
     };
     (path1Reachable, path2Reachable) match {
     | (false, false) -> void
     | (true, false) ->
-      tcenv.setEffectEpoch(shortCircuitEpoch);
-      this.evalStableCond(tcenv, writes, e1, shortCircuitTarget);
-      tcenv.setEffectEpoch(savedEpoch)
+      tcenv.withEffectEpoch(shortCircuitEpoch, () ->
+        this.evalStableCond(tcenv, writes, e1, shortCircuitTarget)
+      )
     | (false, true) ->
       this.evalStableCond(tcenv, writes, e1, !shortCircuitTarget);
       this.evalStableCond(tcenv, writes, e2, shortCircuitTarget)
     | (true, true) ->
       scope1 = tcenv.mcreateSubScope{isLoop => false};
       scope2 = tcenv.mcreateSubScope{isLoop => false};
-      tcenv.!scope = scope1;
-      tcenv.setEffectEpoch(shortCircuitEpoch);
-      this.evalStableCond(tcenv, writes, e1, shortCircuitTarget);
-      tcenv.setEffectEpoch(savedEpoch);
-      tcenv.!scope = scope2;
-      this.evalStableCond(tcenv, writes, e1, !shortCircuitTarget);
-      this.evalStableCond(tcenv, writes, e2, shortCircuitTarget);
-      tcenv.!scope = savedScope;
+      tcenv.withScope(scope1, () ->
+        tcenv.withEffectEpoch(shortCircuitEpoch, () ->
+          this.evalStableCond(tcenv, writes, e1, shortCircuitTarget)
+        )
+      );
+      tcenv.withScope(scope2, () -> {
+        this.evalStableCond(tcenv, writes, e1, !shortCircuitTarget);
+        this.evalStableCond(tcenv, writes, e2, shortCircuitTarget)
+      });
       tcenv.mergeScope(this, scope1, scope2)
     }
   }

@@ -576,7 +576,6 @@ extension class TypeChecker {
       StmtTermination::cond(cond).loop_(() -> bodyTerm)
     | Switch(e, branches) -> this.switch(tcenv, e, branches)
     | Try(tryBlock, catchClause, finallyBlock) ->
-      scopeCopy = tcenv.scope;
       // A jump out of the try or catch blocks leaves through the `finally`,
       // whose writes must then reach what the edge carries; mark the catchers
       // now so those edges can be found once the finally is checked.
@@ -602,12 +601,9 @@ extension class TypeChecker {
       // (SkipLabs/skjs#963). Each block gets its own log; what escapes to any
       // enclosing try is decided at the end, gated on who can actually throw.
       tryScope = tcenv.mcreateSubScope{isLoop => false};
-      (tryTerm, tryLog) = tcenv.withTryWriteLog(() -> {
-        tcenv.!scope = tryScope;
-        term = this.blockStatements(tcenv, tryBlock);
-        tcenv.!scope = scopeCopy;
-        term
-      });
+      (tryTerm, tryLog) = tcenv.withTryWriteLog(() ->
+        tcenv.withScope(tryScope, () -> this.blockStatements(tcenv, tryBlock))
+      );
 
       (
         afterCatchTerm,
@@ -621,32 +617,31 @@ extension class TypeChecker {
         // any value the try wrote.
         catchScope.uniteEscapingRefs(tcenv.subst, this, tryScope);
         catchScope.uniteTryWrites(tcenv.subst, this, tryLog);
-        (catchTerm, catchLog) = tcenv.withTryWriteLog(() -> {
-          tcenv.!scope = catchScope;
-          param match {
-          | Some(pat) ->
-            errorType = type match {
-            | Some(t) ->
-              tcenv.error(
-                Array[
-                  (
-                    t.pos,
-                    "A 'catch' clause variable may not have a type annotation",
-                  ),
-                ],
-                SKJSCode(2018),
-              );
-              this.normalize(tcenv, t)
-            | None() -> TType::top(pat.pos)
+        (catchTerm, catchLog) = tcenv.withTryWriteLog(() ->
+          tcenv.withScope(catchScope, () -> {
+            param match {
+            | Some(pat) ->
+              errorType = type match {
+              | Some(t) ->
+                tcenv.error(
+                  Array[
+                    (
+                      t.pos,
+                      "A 'catch' clause variable may not have a type annotation",
+                    ),
+                  ],
+                  SKJSCode(2018),
+                );
+                this.normalize(tcenv, t)
+              | None() -> TType::top(pat.pos)
+              };
+              tcenv.setExprType((pat.pos, false, true), errorType);
+              this.bind(tcenv, BKLet(), pat, errorType, false, true, false)
+            | None() -> void
             };
-            tcenv.setExprType((pat.pos, false, true), errorType);
-            this.bind(tcenv, BKLet(), pat, errorType, false, true, false)
-          | None() -> void
-          };
-          term = this.blockStatements(tcenv, catchBlock);
-          tcenv.!scope = scopeCopy;
-          term
-        });
+            this.blockStatements(tcenv, catchBlock)
+          })
+        );
         if (!catchTerm.mayFallthrough) {
           // The catch never completes normally, so its state is not part of
           // the flow after the construct — merging it would put states there
@@ -696,16 +691,20 @@ extension class TypeChecker {
         catchLogOpt.each(catchLog ->
           finallyEntryScope.uniteTryWrites(tcenv.subst, this, catchLog)
         );
-        tcenv.!scope = finallyEntryScope;
-        finallyScope = tcenv.mcreateSubScope{isLoop => false};
-        (finallyTerm, finallyLog) = tcenv.withTryWriteLog(() -> {
-          tcenv.!scope = finallyScope;
-          term = this.blockStatements(tcenv, finallyStmts);
-          tcenv.!scope = finallyEntryScope;
-          tcenv.foldFinallyIntoJumpEdges(this, edgeMarks, finallyScope);
-          tcenv.!scope = scopeCopy;
-          term
-        });
+        (finallyScope, finallyTerm, finallyLog) = tcenv.withScope(
+          finallyEntryScope,
+          () -> {
+            fScope = tcenv.mcreateSubScope{isLoop => false};
+            (fTerm, fLog) = tcenv.withTryWriteLog(() -> {
+              term = tcenv.withScope(fScope, () ->
+                this.blockStatements(tcenv, finallyStmts)
+              );
+              tcenv.foldFinallyIntoJumpEdges(this, edgeMarks, fScope);
+              term
+            });
+            (fScope, fTerm, fLog)
+          },
+        );
         // TODO: warning if afterCatchTerm always loops or terminates normally
         (
           afterCatchTerm.finally(finallyTerm),
@@ -735,7 +734,7 @@ extension class TypeChecker {
       // body on top of the normal `try`/`catch` exit state.
       if (finallyMayFallthrough) {
         finallyScopeOpt.each(finallyScope ->
-          scopeCopy.applyFinallyFallthrough(finallyScope)
+          tcenv.scope.applyFinallyFallthrough(finallyScope)
         )
       };
       // What escapes to an enclosing try is what an exception can leave THIS
@@ -875,38 +874,38 @@ extension class TypeChecker {
       caseStatements.extend(branch.block)
     };
     reservations = caseStatements.toArray();
-    savedPendingBindings = tcenv.state.pendingBindings;
-    labelParent = tcenv.scope;
-    tcenv.!scope = tcenv.mcreateSubScope{isLoop => false};
-    this.reserveBlockBindings(tcenv, reservations);
-    noCaseMatched: ?Expr = None();
-    for (branch in branches) {
-      branch match {
-      | SwitchBranch(Case(v), _, _) ->
-        _ = this.expr(tcenv, v, true);
-        if (this.isNaNExpr(tcenv, v)) {
-          tcenv.warning(
-            Array[
-              (
-                v.pos,
-                "'case NaN' can never match. Use 'Number.isNaN' instead.",
-              ),
-            ],
-            ESLintCode("use-isnan"),
-          )
+    noCaseMatched = tcenv.withPendingBindings(() ->
+      tcenv.withScope(tcenv.mcreateSubScope{isLoop => false}, () -> {
+        this.reserveBlockBindings(tcenv, reservations);
+        accNoCase: ?Expr = None();
+        for (branch in branches) {
+          branch match {
+          | SwitchBranch(Case(v), _, _) ->
+            _ = this.expr(tcenv, v, true);
+            if (this.isNaNExpr(tcenv, v)) {
+              tcenv.warning(
+                Array[
+                  (
+                    v.pos,
+                    "'case NaN' can never match. Use 'Number.isNaN' instead.",
+                  ),
+                ],
+                ESLintCode("use-isnan"),
+              )
+            };
+            ne = Expr(e.pos, (Binop(BOStrictInequality(), e, v)));
+            !accNoCase = Some(
+              accNoCase match {
+              | None() -> ne
+              | Some(acc) -> Expr(e.pos, (Binop(BOLogicalAnd(), acc, ne)))
+              },
+            )
+          | SwitchBranch(Default(), _, _) -> void
+          }
         };
-        ne = Expr(e.pos, (Binop(BOStrictInequality(), e, v)));
-        !noCaseMatched = Some(
-          noCaseMatched match {
-          | None() -> ne
-          | Some(acc) -> Expr(e.pos, (Binop(BOLogicalAnd(), acc, ne)))
-          },
-        )
-      | SwitchBranch(Default(), _, _) -> void
-      }
-    };
-    tcenv.!scope = labelParent;
-    tcenv.setPendingBindings(savedPendingBindings);
+        accNoCase
+      })
+    );
     // Two `default` positions, which differ only in a switch that has more
     // than one (already an error): the first names the clause a duplicate
     // conflicts with, and answers whether the switch has a `default` at all;
@@ -1080,17 +1079,12 @@ extension class TypeChecker {
           }
         };
         tcenv.setEffectEpoch(guardEpoch);
-        (scopeBranch, blockTerm) = this.block(
-          tcenv,
-          block,
-          cond,
-          fallenFrom,
-          reservations,
+        (scopeBranch, blockTerm) = tcenv.withPendingBindings(() ->
+          this.block(tcenv, block, cond, fallenFrom, reservations)
         );
         if (tcenv.state.effectEpoch > maxEpoch) {
           !maxEpoch = tcenv.state.effectEpoch
         };
-        tcenv.setPendingBindings(savedPendingBindings);
         // Falling *through* means running one clause's statements and then
         // running the next clause's too. An empty clause has none to run — it is
         // how several labels are given one body — and the last clause has nothing
