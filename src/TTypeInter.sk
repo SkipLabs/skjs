@@ -263,6 +263,23 @@ extension class TType {
       }
     | None() -> void
     };
+    expandPayload = (ty: TType) -> ty.expandToClauses(subst, tenv, Covariant());
+    clauses2.getUnbrandedObject() match {
+    | Some(brandObj) ->
+      clauses1.intersectObjectWithBrand(brandObj, expandPayload) match {
+      | Some(res) -> return TType::fromClauses(ty1.pos, res)
+      | None() -> void
+      }
+    | None() -> void
+    };
+    clauses1.getUnbrandedObject() match {
+    | Some(brandObj) ->
+      clauses2.intersectObjectWithBrand(brandObj, expandPayload) match {
+      | Some(res) -> return TType::fromClauses(ty2.pos, res)
+      | None() -> void
+      }
+    | None() -> void
+    };
     clauses = Clauses::interWith(
       clauses1,
       clauses2,

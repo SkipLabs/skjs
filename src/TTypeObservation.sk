@@ -1329,6 +1329,25 @@ mutable class TypeReadContext private {
       }
     | None() -> void
     };
+    if (!narrowing) {
+      expandPayload = (ty: TType) -> context.expandClauses(ty, Covariant());
+      b.getUnbrandedObject() match {
+      | Some(brandObj) ->
+        a.intersectObjectWithBrand(brandObj, expandPayload) match {
+        | Some(res) -> return TType::ofClauses(left.pos, res)
+        | None() -> void
+        }
+      | None() -> void
+      };
+      a.getUnbrandedObject() match {
+      | Some(brandObj) ->
+        b.intersectObjectWithBrand(brandObj, expandPayload) match {
+        | Some(res) -> return TType::ofClauses(right.pos, res)
+        | None() -> void
+        }
+      | None() -> void
+      }
+    };
     TType::ofClauses(
       left.pos,
       Clauses::interWith(
