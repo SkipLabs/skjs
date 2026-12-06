@@ -5182,9 +5182,11 @@ base class TEnv{
           for (atom in atoms) {
             branchEnv = this with {
               bindings => this.bindings.set(paramName, atom),
+              tparamKeyOfTargets => this.tparamKeyOfTargets.remove(paramName),
             };
+            atomExtTy = branchEnv.normalize(tcenvb, extAst);
             branchTy = if (
-              branchEnv.materializeSubtypeDecision(tcenvb, pos, atom, extTy)
+              branchEnv.materializeSubtypeDecision(tcenvb, pos, atom, atomExtTy)
             ) {
               branchEnv.normalize(tcenvb, trueAst)
             } else {

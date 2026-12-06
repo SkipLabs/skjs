@@ -31,16 +31,14 @@ export function testKeptPurePatsKey(): keyof KeptPurePats {
 }
 
 // 2. When `extAst` references the distributed naked type parameter `K`,
-// `TEnv::normalizeConcreteConditional` currently tests each distributed atom
-// against the pre-distribution `extTy` evaluated on the whole union `"a" | "b"`
-// instead of re-normalizing `extAst` with `K = atom`, producing `{ a: number; b: number }`
-// instead of `{}` (`keyof` = `never`).
+// `TEnv::normalizeConcreteConditional` re-normalizes `extAst` per distributed
+// atom (`K = atom`), matching `tsc` (`keyof EmptyFromSelfExt` is `never`).
 type SelfExt<K extends string> = {
   [P in "x" as K extends (K extends "a" ? "b" : "a") ? K : never]: number;
 };
 type EmptyFromSelfExt = SelfExt<"a" | "b">;
 
 export function testSelfExtKey(): keyof EmptyFromSelfExt {
-  // Currently accepted because `EmptyFromSelfExt` wrongly evaluates to `{ a: number; b: number }`.
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return "a";
 }
