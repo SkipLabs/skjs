@@ -346,3 +346,78 @@ function contravariantConstrainedTVarRejectsMismatch(): void {
   // @skjs-expect-error Argument is not assignable to the parameter's type
   passToConstrained(fn, [2, 3]);
 }
+
+// Array-shaped and mixed tuple/array generic constraints must also preserve
+// fresh literal precision and nested tuple context, while keeping soundness
+// guards (intersections, abstract constraints, open constraint variables).
+declare function litArr<K extends (2 | 3)[]>(x: K): K;
+function arrayConstraintLiteralElements(): void {
+  // @skjs-expect-error Argument is not assignable to the parameter's type
+  let r = litArr([2, 3]);
+}
+
+declare function roLitArr<K extends readonly (2 | 3)[]>(x: K): K;
+function readonlyArrayConstraintLiteralElements(): void {
+  // @skjs-expect-error Argument is not assignable to the parameter's type
+  let r = roLitArr([2, 3]);
+}
+
+declare function pairArr<K extends [0, 1][]>(x: K): K;
+function arrayConstraintNestedTuples(): void {
+  let r = pairArr([
+    [0, 1],
+    [0, 1],
+  ]);
+}
+
+declare function tupOrPairArr<K extends [0, 1] | [0, 1][]>(x: K): K;
+function mixedTupleOrPairArrayConstraint(): void {
+  let okTup = tupOrPairArr([0, 1]);
+  let r = tupOrPairArr([
+    [0, 1],
+    [0, 1],
+  ]);
+}
+
+declare function tupOrLitArr<K extends [0, 1] | (2 | 3)[]>(x: K): K;
+function mixedTupleOrLitArraySameArity(): void {
+  let okTup = tupOrLitArr([0, 1]);
+  // @skjs-expect-error Argument is not assignable to the parameter's type
+  let r = tupOrLitArr([2, 3]);
+}
+
+function mixedTupleOrLitArrayDifferentArity(): void {
+  // @skjs-expect-error Argument is not assignable to the parameter's type
+  let r = tupOrLitArr([2, 3, 2]);
+}
+
+// Negative soundness cases for array constraints must remain rejected.
+declare function arrBranded<K extends (0 | 1)[] & { foo: string }>(x: K): K;
+function arrayConstraintIntersectionRejected(): void {
+  // @skjs-expect-error Argument is not assignable to the parameter's type
+  let r = arrBranded([0, 1]);
+}
+
+function arrayConstraintAbstractRejected<L extends (0 | 1)[]>(
+  f: <K extends L>(x: K) => K,
+): void {
+  // @skjs-expect-error Argument is not assignable to the parameter's type
+  let r = f([0, 1]);
+}
+
+declare function viaArrVar<B, K extends B[]>(b: B, x: K): K;
+function arrayConstraintOpenVariable(): void {
+  let ok = viaArrVar("a", ["a"]);
+  // @skjs-expect-error Argument is not assignable to the parameter's type
+  let bad = viaArrVar("a", [1]);
+}
+
+function mixedTupleOrLitArrayMismatchRejected(): void {
+  // @skjs-expect-error Argument is not assignable to the parameter's type
+  let r = tupOrLitArr([0, 2]);
+}
+
+function arrayConstraintNestedTupleMismatchRejected(): void {
+  // @skjs-expect-error Argument is not assignable to the parameter's type
+  let r = pairArr([[0, 2]]);
+}
