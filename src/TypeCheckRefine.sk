@@ -458,7 +458,7 @@ extension class TypeChecker {
   ): void {
     this.typeofFilterSpec(tcenv, local.pos, typeStr, typePos, target) match {
     | Some((default, filterMap)) ->
-      this.setLocalFilterMap(tcenv, local, default, filterMap);
+      this.setLocalFlatMap(tcenv, local, default, filterMap);
       if (!target) {
         excludedOpt = typeStr match {
         | "symbol" -> Some(TType::single(TPrimValue::symbol(typePos)))
@@ -618,7 +618,7 @@ extension class TypeChecker {
       f = sTypesOpt ->
         sTypesOpt match {
         | None() -> default
-        | Some(sTypes) -> Some(sTypes.filterMap(filterMap))
+        | Some(sTypes) -> Some(sTypes.flatMapSTypes(filterMap))
         };
       Some(established.mapSTypesWith((_, _) -> None(), f))
     | TRUnavailable()
