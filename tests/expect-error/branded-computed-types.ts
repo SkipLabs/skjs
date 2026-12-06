@@ -53,3 +53,26 @@ export function testBrandedInvalidIndexes(
   void _a;
   void _b;
 }
+
+// 2. Branded primitive mapped-type keys currently strip `clause.brands` in
+// `TEnv::mappedKeyFrom` and silently widen to plain string/number/literal keys.
+type BrandedMapped = { [K in UserId]: number };
+type BrandedRecord = Record<UserId, number>;
+type BrandedLitMapped = { [K in BrandedLit]: number };
+type BrandedNumMapped = { [K in NumId]: string };
+
+export function testBrandedMapped(): BrandedMapped {
+  return { plain: 1 };
+}
+
+export function testBrandedRecord(r: BrandedRecord): number | undefined {
+  return r["plain"];
+}
+
+export function testBrandedLitMapped(m: BrandedLitMapped): number {
+  return m.a;
+}
+
+export function testBrandedNumMapped(m: BrandedNumMapped): string | undefined {
+  return m[0];
+}
