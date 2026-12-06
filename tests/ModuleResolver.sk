@@ -976,21 +976,19 @@ fun testFilesCreateTypeRootsInsideNodeModulesStub(): void {
     Array["/proj/node_modules"],
   ).fromSuccess();
 
-  // Pre-fix: node_modules/@types is registered as a second stub root (stub(1)),
-  // so @types/skjs/index.d.ts is loaded a second time as an ambient file
-  // alongside builtinsFileName (stub(0)).
+  // node_modules/@types lies inside --import-stubs /proj/node_modules, so it
+  // reuses stub(0) and @types/skjs/index.d.ts is not duplicated in ambientFiles.
   SKTest.expectEq(
     files.rootMap.importStubs.size(),
-    2,
-    "pre-fix: registers node_modules/@types as a separate stub root",
+    1,
+    "reuses node_modules stub root for nested node_modules/@types",
   );
   SKTest.expectEq(
     files.ambientFiles,
     Array[
-      SKJS.FPath::create(SKJS.RootId::stub(1), "auto-lib/index.d.ts"),
-      SKJS.FPath::create(SKJS.RootId::stub(1), "skjs/index.d.ts"),
+      SKJS.FPath::create(SKJS.RootId::stub(0), "@types/auto-lib/index.d.ts"),
     ],
-    "pre-fix: duplicates @types/skjs/index.d.ts in ambientFiles",
+    "loads @types/auto-lib under stub(0) without duplicating @types/skjs",
   );
 }
 

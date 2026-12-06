@@ -148,7 +148,13 @@ class Files(
     typeRootIndices = mutable Vector[];
     for (tr in effectiveTypeRoots) {
       if (!fs.isDirectory(tr)) continue;
-      existingIdx = allStubDirs.findIndex(d -> d == tr);
+      trAbs = DAbsolute::create(tr);
+      // Reuse an existing stub root when `tr` equals or lies inside it (e.g.
+      // `<projectRoot>/node_modules/@types` inside `--import-stubs ./node_modules`)
+      // so files are not loaded twice under two different RootIds.
+      existingIdx = allStubDirs.findIndex(d ->
+        isDirWithin(trAbs, DAbsolute::create(d))
+      );
       idx = existingIdx match {
       | Some(i) -> i
       | None() ->
@@ -203,10 +209,11 @@ class Files(
     // Enumerate packages inside each typeRoot, optionally filtered by `types`,
     // and resolve each package's entry point using `resolvePackageInDir`.
     ambientFiles = mutable Vector[];
-    seenAmbient = mutable Set[];
+    seenAmbient = mutable Set[builtinsStr];
     typesFilter = compilerOptions.types.map(ts -> ts.collect(Set));
     for ((stubIdx, trDir) in typeRootIndices) {
-      trAbs = absImportStubs[stubIdx];
+      rootDirAbs = absImportStubs[stubIdx];
+      trAbs = DAbsolute::create(trDir);
       rootId = RootId::stub(stubIdx);
       entries = fs.readDirectory(trDir).sorted();
       for (pkgName in entries) {
@@ -219,10 +226,13 @@ class Files(
         | Some(allowed) if (!allowed.contains(pkgName)) -> continue
         | _ -> void
         };
-        resolvePackageInDir(fs, rootId, trAbs, trAbs, pkgName) match {
+        resolvePackageInDir(fs, rootId, rootDirAbs, trAbs, pkgName) match {
         | StubFound(fpath) ->
-          if (fpath != builtinsFileName && !seenAmbient.contains(fpath)) {
-            seenAmbient.insert(fpath);
+          absResolved = Path.resolve(
+            Path.join(rootDirAbs.toString(), fpath.relative.toString()),
+          );
+          if (fpath != builtinsFileName && !seenAmbient.contains(absResolved)) {
+            seenAmbient.insert(absResolved);
             ambientFiles.push(fpath)
           }
         | StubNotFound()
