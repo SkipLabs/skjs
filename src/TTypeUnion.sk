@@ -280,11 +280,30 @@ extension class TPrimValue {
 
 extension class TPrimString {
   static fun union(t1: TPrimString, t2: TPrimString): TPrimString {
-    (t1.literals, t2.literals) match {
-    | (None(), _) -> t1
-    | (Some _, None()) -> t2
-    | (Some(lits1), Some(lits2)) ->
-      TPrimString(Some(lits1.union(lits2)), t1.pos)
+    (t1.dom, t2.dom) match {
+    | (PDFull(), _)
+    | (_, PDFull()) ->
+      TPrimString(PDFull(), t1.pos)
+    | (PDLits(lits1), PDLits(lits2)) ->
+      TPrimString(PDLits(lits1.union(lits2)), t1.pos)
+    | (PDLits(lits1), PDMixed(lits2, pats)) ->
+      TPrimString(
+        PDMixed(Some(lits1.union(lits2.default(lits1))), pats),
+        t1.pos,
+      )
+    | (PDMixed(lits1, pats), PDLits(lits2)) ->
+      TPrimString(
+        PDMixed(Some(lits1.default(lits2).union(lits2)), pats),
+        t1.pos,
+      )
+    | (PDMixed(lits1, pats1), PDMixed(lits2, pats2)) ->
+      lits = (lits1, lits2) match {
+      | (Some(l1), Some(l2)) -> Some(l1.union(l2))
+      | (Some(l1), None()) -> Some(l1)
+      | (None(), Some(l2)) -> Some(l2)
+      | (None(), None()) -> None()
+      };
+      TPrimString(PDMixed(lits, pats1.union(pats2)), t1.pos)
     }
   }
 }

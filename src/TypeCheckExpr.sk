@@ -2463,7 +2463,7 @@ extension class TypeChecker {
           oob = idxSType match {
           | TPrimValue(TNum(), Some(lits), _) ->
             lits.values().any(lit -> isOob(lit.val))
-          | TPrimString(Some(lits), _) ->
+          | TPrimString(PDLits(lits), _) ->
             lits.values().any(lit ->
               isJSNumberKeyName(lit.val) && isOob(lit.val)
             )
@@ -2498,8 +2498,8 @@ extension class TypeChecker {
                 | None() -> true
                 }
               )
-              .map(remainingLits ->
-                idxSType.withPrimLiterals(Some(remainingLits))
+              .flatMap(remainingLits ->
+                idxSType.withRemainingLiterals(Some(remainingLits))
               )
           } match {
           | None() -> void
@@ -2512,7 +2512,7 @@ extension class TypeChecker {
             | None() ->
               // Unique symbols naming no declared field, or a general symbol,
               // with no symbol index to resolve through.
-              if (remainingIdxSType.primLiterals().isNone()) {
+              if (!remainingIdxSType.hasOnlyLits()) {
                 fatalError(
                   Array[
                     (
@@ -2534,7 +2534,7 @@ extension class TypeChecker {
             | Some(index) ->
               addResultCase(resolveIndex(index));
               // A general symbol may also name any declared symbol field.
-              if (remainingIdxSType.primLiterals().isNone()) {
+              if (!remainingIdxSType.hasOnlyLits()) {
                 for (symFd in obj.namedFieldsForKeyKind(TSymbol())) {
                   this.checkFieldAccess(tcenv, symFd, idxPos);
                   addResultCase(resolveField(symFd, idxPos))
@@ -2602,9 +2602,7 @@ extension class TypeChecker {
                 TSCode(2339),
               )
             };
-            remaining.map(remainingLits ->
-              idxSType.withPrimLiterals(Some(remainingLits))
-            )
+            idxSType.withRemainingLiterals(remaining)
           } match {
           | None() -> void
           | Some(remainingIdxSType) ->
@@ -2615,7 +2613,7 @@ extension class TypeChecker {
             // `stringIndex`). Falling back to `stringIndex` here would let a
             // numeric string literal like `"0"` or `"Infinity"` bypass a
             // `[k: number]: never` signature on a dual-indexed object.
-            | TPrimString(Some _, _) -> None()
+            | TPrimString(PDLits _, _) -> None()
             | _ ->
               obj.maybeGetAccessibleIndexForKeyKind(
                 tcenv.subst,
@@ -2654,8 +2652,15 @@ extension class TypeChecker {
             };
             matchedIndex match {
             | None() ->
-              remainingIdxSType.primLiterals() match {
-              | None() ->
+              if (remainingIdxSType.hasOnlyLits()) {
+                lits = remainingIdxSType.primLiterals().fromSome();
+                obj.getTypeTypingError(
+                  lits.toStringList(),
+                  pos,
+                  receiverNotes,
+                  Some(lits.values().map(lit -> lit.val).collect(Array)),
+                )
+              } else {
                 fatalError(
                   Array[
                     (
@@ -2669,13 +2674,6 @@ extension class TypeChecker {
                     (objectPos, "But object has no index field"),
                   ],
                   TSCode(7053),
-                )
-              | Some(lits) ->
-                obj.getTypeTypingError(
-                  lits.toStringList(),
-                  pos,
-                  receiverNotes,
-                  Some(lits.values().map(lit -> lit.val).collect(Array)),
                 )
               }
             | Some(index) ->
@@ -2697,7 +2695,7 @@ extension class TypeChecker {
               // non-literal keys: specific literals that reach here were already
               // checked against the declared fields and found absent, so they
               // only hit the index.
-              if (remainingIdxSType.primLiterals().isNone()) {
+              if (!remainingIdxSType.hasOnlyLits()) {
                 // A non-literal `string` key may also name a numeric key at
                 // runtime (e.g. `"0"`, `"Infinity"`), hitting any branch's
                 // `numberIndex` instead of `stringIndex`:
@@ -2969,7 +2967,7 @@ extension class TypeChecker {
         }
       };
       PrimLiterals::ofSet(SortedSet::createFromItems(tags), pos).map(lits ->
-        STypes::single(TPrimString(Some(lits), pos))
+        STypes::single(TPrimString(PDLits(lits), pos))
       )
     | _ -> None()
     }
@@ -3296,7 +3294,7 @@ extension class TypeChecker {
           | (Some(lit1), Some(lit2)) -> lit1.val == lit2.val
           | _ -> false
           })
-      | (TPrimString(Some(lits1), _), TPrimString(Some(lits2), _)) ->
+      | (TPrimString(PDLits(lits1), _), TPrimString(PDLits(lits2), _)) ->
         (lits1.singleElt(), lits2.singleElt()) match {
         | (Some(lit1), Some(lit2)) -> lit1.val == lit2.val
         | _ -> false
@@ -4479,9 +4477,10 @@ extension class TypeChecker {
                   // ('a' | bigint reads 'bigint | string').
                   !invalid = true;
                   TPrimValue(k, None(), primPos)
-                | TPrimString(Some _, primPos) ->
+                | TPrimString(PDLits _, primPos)
+                | TPrimString(PDMixed _, primPos) ->
                   !invalid = true;
-                  TPrimString(None(), primPos)
+                  TPrimString::full(primPos)
                 | _ ->
                   !invalid = true;
                   stype
@@ -6464,7 +6463,7 @@ extension class TypeChecker {
                   for (field in fields.namedFieldsForKeyKind(kind)) {
                     add(field.get)
                   }
-                | TPrimString(None(), _) ->
+                | TPrimString(PDFull(), _) ->
                   add(
                     fields
                       .nonSyntheticIndexForKeyKind(TString())
@@ -7111,7 +7110,7 @@ extension class TypeChecker {
                   stype match {
                   | TPrimValue(k, Some _, primPos) ->
                     TPrimValue::full(k, primPos)
-                  | TPrimString(Some _, primPos) -> TPrimString::full(primPos)
+                  | TPrimString(_, primPos) -> TPrimString::full(primPos)
                   | _ -> stype
                   }
                 )
@@ -7668,8 +7667,15 @@ extension class TypeChecker {
       symLitsOpt: ??PrimLiterals = None();
       for (stype1 in stypes1) {
         stype1 match {
-        | TPrimValue(TNum(), lits, _)
-        | TPrimString(lits, _) ->
+        | TPrimValue(TNum(), lits, _) ->
+          !fieldLitsOpt = fieldLitsOpt match {
+          | Some(None()) -> Some(None())
+          | None() -> Some(lits)
+          | Some(Some(_)) if (lits.isNone()) -> Some(None())
+          | Some(Some(existing)) -> Some(lits.map(more -> existing.union(more)))
+          }
+        | prim @ TPrimString _ ->
+          lits = prim.keyLits();
           !fieldLitsOpt = fieldLitsOpt match {
           | Some(None()) -> Some(None())
           | None() -> Some(lits)

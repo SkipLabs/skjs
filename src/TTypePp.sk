@@ -422,7 +422,7 @@ mutable class TypePp{
       }
     | TPrimUnit(k, _) -> this.out(level, margin, k.toString())
     | TPrimValue(k, None(), _) -> this.out(level, margin, k.toString())
-    | TPrimString(None(), _) -> this.out(level, margin, TString().toString())
+    | TPrimString(PDFull(), _) -> this.out(level, margin, TString().toString())
     | TPrimValue(k, Some(arr), _) ->
       rendered = arr
         .values()
@@ -430,13 +430,22 @@ mutable class TypePp{
         .collect(Array)
         .join(" | ");
       this.out(level, margin, rendered)
-    | TPrimString(Some(arr), _) ->
+    | TPrimString(PDLits(arr), _) ->
       rendered = arr
         .values()
         .map(lit -> TypePp::renderPrimLiteral(TString(), lit))
         .collect(Array)
         .join(" | ");
       this.out(level, margin, rendered)
+    | TPrimString(PDMixed(lits, pats), _) ->
+      members = mutable Vector<String>[];
+      lits.each(ls ->
+        ls.values().each(lit ->
+          members.push(TypePp::renderPrimLiteral(TString(), lit))
+        )
+      );
+      pats.values().each(pat -> members.push(pat.render()));
+      this.out(level, margin, members.toArray().join(" | "))
     }
   }
 
@@ -1336,10 +1345,12 @@ mutable class TypePp{
         TypePp::bareSignature(branches[0]).isSome()
       }
     | TPrimValue(_, Some(arr), _)
-    | TPrimString(Some(arr), _) ->
+    | TPrimString(PDLits(arr), _) ->
       arr.size() > 1
+    | TPrimString(PDMixed(lits, pats), _) ->
+      lits.map(l -> l.size()).default(0) + pats.size() > 1
     | TPrimValue(_, None(), _)
-    | TPrimString(None(), _)
+    | TPrimString(PDFull(), _)
     | TPrimUnit _ ->
       false
     }
