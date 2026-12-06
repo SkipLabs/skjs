@@ -54,25 +54,35 @@ export function testBrandedInvalidIndexes(
   void _b;
 }
 
-// 2. Branded primitive mapped-type keys currently strip `clause.brands` in
-// `TEnv::mappedKeyFrom` and silently widen to plain string/number/literal keys.
+// 2. Branded primitive mapped-type keys must be rejected rather than silently
+// stripping `clause.brands` in `TEnv::mappedKeyFrom`.
+// @skjs-expect-error This mapped type key shape is not yet supported by SKJS
 type BrandedMapped = { [K in UserId]: number };
 type BrandedRecord = Record<UserId, number>;
+// @skjs-expect-error This mapped type key shape is not yet supported by SKJS
 type BrandedLitMapped = { [K in BrandedLit]: number };
+// @skjs-expect-error This mapped type key shape is not yet supported by SKJS
 type BrandedNumMapped = { [K in NumId]: string };
 
+// @skjs-expect-error This mapped type key shape is not yet supported by SKJS
 export function testBrandedMapped(): BrandedMapped {
   return { plain: 1 };
 }
 
+// @skjs-expect-error This mapped type key shape is not yet supported by SKJS
 export function testBrandedRecord(r: BrandedRecord): number | undefined {
+  // @skjs-expect-error Property 'plain' does not exist on this type
   return r["plain"];
 }
 
+// @skjs-expect-error This mapped type key shape is not yet supported by SKJS
 export function testBrandedLitMapped(m: BrandedLitMapped): number {
+  // @skjs-expect-error Property 'a' does not exist on this type
   return m.a;
 }
 
+// @skjs-expect-error This mapped type key shape is not yet supported by SKJS
 export function testBrandedNumMapped(m: BrandedNumMapped): string | undefined {
+  // @skjs-expect-error Property '0' does not exist on this type
   return m[0];
 }

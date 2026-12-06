@@ -4758,6 +4758,10 @@ base class TEnv{
       ok = insts.isEmpty();
       for (clause in clauses) {
         if (!clause.vars.isEmpty()) !isAbstract = true;
+        // Branded primitive keys (e.g. `string & Brand` or `"a" & Brand`)
+        // cannot be represented as plain string/number/symbol keys or fields
+        // without silently stripping their brand (#76).
+        if (!clause.brands.isEmpty()) !ok = false;
         clause.stypes match {
         | None() -> !ok = false
         | Some(stypes) ->
@@ -5739,7 +5743,7 @@ base class TEnv{
                 tcenvb.error(
                   Array[
                     (
-                      fd.pos,
+                      errPos,
                       "This mapped type key shape is not yet supported by SKJS",
                     ),
                   ],
