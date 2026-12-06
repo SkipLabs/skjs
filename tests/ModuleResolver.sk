@@ -901,4 +901,52 @@ fun testPackageTargetEdgeCases(): void {
   );
 }
 
+@test
+fun testExportsNullExclusionAndMultiWildcard(): void {
+  stubs = Array[SKJS.DAbsolute::create("/stubs")];
+
+  // 1. Pattern exclusion: "./internal/*": null must override broader "./*".
+  fsNullPat = mkStubMem(
+    Array[
+      (
+        "/stubs/patpkg/package.json",
+        `{
+          "exports": {
+            "./*": "./dist/*.d.ts",
+            "./internal/*": null
+          }
+        }`,
+      ),
+      ("/stubs/patpkg/dist/pub.d.ts", "export declare const ok: number;"),
+      (
+        "/stubs/patpkg/dist/internal/sec.d.ts",
+        "export declare const secret: string;",
+      ),
+    ],
+  );
+  SKTest.expectEq(
+    SKJS.resolveStubs(fsNullPat, stubs, "patpkg/pub"),
+    SKJS.StubFound(
+      SKJS.FPath::create(SKJS.RootId::stub(0), "patpkg/dist/pub.d.ts"),
+    ),
+    "non-excluded subpath resolves via wildcard",
+  );
+  // Pre-fix: null pattern entry does not update bestPrefixLen, so "./*" wins.
+  SKTest.expectEq(
+    SKJS.resolveStubs(fsNullPat, stubs, "patpkg/internal/sec"),
+    SKJS.StubFound(
+      SKJS.FPath::create(SKJS.RootId::stub(0), "patpkg/dist/internal/sec.d.ts"),
+    ),
+    "pre-fix: null pattern exclusion bypassed by shorter wildcard",
+  );
+
+  // 2. Multi-wildcard pattern in matchPathPattern.
+  // Pre-fix: segments after the second '*' are silently ignored.
+  SKTest.expectEq(
+    SKJS.matchPathPattern("./a/x/b/", "./a/*/b/*"),
+    Some("x"),
+    "pre-fix: multi-wildcard pattern silently ignores trailing wildcard",
+  );
+}
+
 module end;
