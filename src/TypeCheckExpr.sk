@@ -4035,7 +4035,7 @@ extension class TypeChecker {
                   // `allowToplevelLetVar`: a top-level let/var reference reads
                   // at its (widened) initializer's type.
                   value match {
-                  | Some(init) -> this.toplevelVarInitType(tcenv, init)
+                  | Some(init) -> this.toplevelVarInitType(tcenv, local, init)
                   | None() -> this.newTVar(tcenv, pos, FromUntypedVar(pos))
                   }
                 } else {
@@ -6555,9 +6555,17 @@ extension class TypeChecker {
   // its initializer's type, widened like a `let` binding. Computed in a
   // throwaway env so initializer diagnostics are not repeated at every
   // reference — the declaration site (TypeCheckDef.validateToplevelVar)
-  // reports them once. Re-entering an initializer already being resolved
-  // (circular `var a = b; var b = a;`) yields top instead of looping forever.
-  private fun toplevelVarInitType(tcenv: mutable TCEnv, e: Expr): TType {
+  // reports them once. Materialize the scratch result before it leaves `subst`
+  // so no raw scratch TVar leaks into the caller's `Subst`; if a genuinely
+  // unbound scratch TVar remains (e.g. `let a = []`), report SKJS2091 instead
+  // of leaking an unconstrained variable across references (#76). Re-entering
+  // an initializer already being resolved (circular `var a = b; var b = a;`)
+  // yields top instead of looping forever.
+  private fun toplevelVarInitType(
+    tcenv: mutable TCEnv,
+    varName: Name,
+    e: Expr,
+  ): TType {
     if (this.resolvingToplevelVarInits.contains(e.pos)) {
       return TType::top(e.pos)
     };
@@ -6568,12 +6576,33 @@ extension class TypeChecker {
     scratch = TCEnv::mcreate(subst, tcenv.state.callingContext);
     cell = SubstReadCell<TType>::mcreate();
     _ = catchError(() -> {
-      !cell.value = Some(this.expr(scratch, e, false))
+      ty = this.expr(scratch, e, false);
+      !cell.value = Some(
+        (mutable MaterializeScratchType()).type((subst, this), ty),
+      )
     });
     !this.resolvingToplevelVarInits = this.resolvingToplevelVarInits.remove(
       e.pos,
     );
-    cell.value.default(TType::top(e.pos))
+    cell.value match {
+    | Some(ty) if (!typeContainsTVar(ty)) -> ty
+    | Some _ ->
+      if (results.errors.isEmpty() && this.instantiateAt is None()) {
+        tcenv.error(
+          Array[
+            (
+              varName.pos,
+              `Cannot infer a concrete type for '${
+                varName.value
+              }'; add an explicit type annotation`,
+            ),
+          ],
+          SKJSCode(2091),
+        )
+      };
+      TType::bottom(varName.pos)
+    | None() -> TType::top(e.pos)
+    }
   }
 
   /* The precise type of a const-foldable expression -- a primitive literal, a
@@ -7371,7 +7400,7 @@ extension class TypeChecker {
           )
         | None() ->
           value match {
-          | Some(e) -> this.toplevelVarInitType(tcenv, e)
+          | Some(e) -> this.toplevelVarInitType(tcenv, n, e)
           | None() -> TType::top(n.pos)
           }
         };

@@ -2512,14 +2512,17 @@ base class TEnv{
         (isMethod == prevIsMethod &&
           (prev.isOptional != f.isOptional ||
             prev.set.isBottom() != f.set.isBottom()));
+      displayName = if (f.name.value.startsWith("unique_symbol:")) {
+        `[${TypePp::displayUniqueSymbolId(f.name.value)}]`
+      } else {
+        f.name.value
+      };
       if (modifiersDiffer) {
         tcenvb.error(
           Array[
             (
               f.pos,
-              `All declarations of '${
-                f.name.value
-              }' must have identical modifiers.`,
+              `All declarations of '${displayName}' must have identical modifiers.`,
             ),
           ],
           TSCode(2687),
@@ -2535,9 +2538,7 @@ base class TEnv{
             Array[
               (
                 f.pos,
-                `Subsequent property declarations must have the same type. Property '${
-                  f.name.value
-                }' must be of type ${quoteRenderedType(
+                `Subsequent property declarations must have the same type. Property '${displayName}' must be of type ${quoteRenderedType(
                   prevTy,
                 )}, but here has type ${quoteRenderedType(newTy)}.`,
               ),
@@ -3031,19 +3032,6 @@ base class TEnv{
           Name(pos, "ReadonlyArray"),
           TArgs(Array[innerEnv.normalize(tcenvb, ty)]),
         )
-      | TAInst(Name(_, "Array"), arr) ->
-        if (arr.size() != 1) {
-          tcenvb.error(
-            Array[(pos, "Array<T> requires exactly 1 type argument")],
-            TSCode(2707),
-          )
-        };
-        elemType = if (arr.isEmpty()) {
-          TType::top(pos)
-        } else {
-          innerEnv.normalize(tcenvb, arr[0])
-        };
-        TType::inst(Name(pos, "ReadonlyArray"), TArgs(Array[elemType]))
       | TAEmptyArray _ -> TType::tuple(pos, Array[], true)
       | taTuple @ TATuple _ ->
         innerEnv.normalizeTuple(tcenvb, pos, taTuple, true)
@@ -4949,76 +4937,6 @@ base class TEnv{
     )
   }
 
-  // Extract per-key readonly and optional modifiers from the source type `T`
-  // of a homomorphic mapped type `{ [P in keyof T as ...]: V }`.
-  // Across union branches of `T`, a property is readonly if any branch marks
-  // it readonly and optional if any branch marks it optional (matching tsc).
-  private static fun homomorphicModifiersFrom(
-    expanded: ?(mutable Vector<TInst>, mutable Vector<Clause>),
-  ): HomomorphicSourceModifiers {
-    expanded match {
-    | None() -> HomomorphicSourceModifiers::empty()
-    | Some((_, clauses)) ->
-      named = mutable Map<String, HomomorphicMemberModifiers>[];
-      symbols = mutable Map<String, HomomorphicMemberModifiers>[];
-      stringIndexReadonly = false;
-      numberIndexReadonly = false;
-      symbolIndexReadonly = false;
-      mergeMod = (prev: ?HomomorphicMemberModifiers, ro: Bool, opt: Bool) ->
-        prev match {
-        | Some(p) ->
-          HomomorphicMemberModifiers(p.isReadonly || ro, p.isOptional || opt)
-        | None() -> HomomorphicMemberModifiers(ro, opt)
-        };
-      for (clause in clauses) {
-        clause.stypes.each(stypes -> {
-          for (stype in stypes) {
-            stype match {
-            | obj @ TObject _ ->
-              for (fields in obj.getAllFields()) {
-                for (field in fields.fields) {
-                  k = field.name.value;
-                  ro = field.set.isBottom();
-                  opt = field.isOptional;
-                  named![k] = mergeMod(named.maybeGet(k), ro, opt)
-                };
-                for (field in fields.symbolFields) {
-                  k = field.name.value;
-                  ro = field.set.isBottom();
-                  opt = field.isOptional;
-                  symbols![k] = mergeMod(symbols.maybeGet(k), ro, opt)
-                };
-                fields.stringIndex.each(idx ->
-                  if (!idx.get.isBottom() && idx.set.isBottom()) {
-                    !stringIndexReadonly = true
-                  }
-                );
-                fields.numberIndex.each(idx ->
-                  if (!idx.get.isBottom() && idx.set.isBottom()) {
-                    !numberIndexReadonly = true
-                  }
-                );
-                fields.symbolIndex.each(idx ->
-                  if (!idx.get.isBottom() && idx.set.isBottom()) {
-                    !symbolIndexReadonly = true
-                  }
-                )
-              }
-            | _ -> void
-            }
-          }
-        })
-      };
-      HomomorphicSourceModifiers(
-        SortedMap::createFromIterator(named.items()),
-        SortedMap::createFromIterator(symbols.items()),
-        stringIndexReadonly,
-        numberIndexReadonly,
-        symbolIndexReadonly,
-      )
-    }
-  }
-
   // Syntactic check for `infer` inside an `extends` clause of a conditional
   // type evaluated in a mapped-type `as` clause.
   private static fun typeContainsInfer(ty: Type): Bool {
@@ -5365,25 +5283,23 @@ base class TEnv{
     indexes: mutable Vector<(IndexKeyKinds, TField)>,
   ): void {
     errPos = this.instantiateAt.default(fd.pos);
-    homMods = kType.value match {
-    | TAKeyOf(srcAst) ->
-      srcType = this.normalize(tcenvb, srcAst);
-      this.materializeReadContext<HomomorphicSourceModifiers>(
-        tcenvb,
-        errPos,
-        context ->
-          TEnv::homomorphicModifiersFrom(
-            context.expandVectors(srcType, Some(Covariant())),
-          ),
-        (scratch, readEnv) ->
-          TEnv::homomorphicModifiersFrom(
-            srcType.expandToVectors(scratch, readEnv, Some(Covariant())),
-          )
-        ,
-      )
-    | _ -> HomomorphicSourceModifiers::empty()
-    };
-    isHomomorphic = kType.value is TAKeyOf _;
+    homModsOpt = this.homomorphicTargetOfConstraint(tcenvb, kType).map(
+      srcType ->
+        this.materializeReadContext<HomomorphicSourceModifiers>(
+          tcenvb,
+          errPos,
+          context -> context.homomorphicSourceModifiers(srcType),
+          (scratch, readEnv) ->
+            TEnv::homomorphicSourceModifiersFromClauses(
+              srcType.expandToClauses(scratch, readEnv, Covariant()),
+              name -> readEnv.newObject(scratch, name, Array[]),
+            )
+          ,
+        )
+      ,
+    );
+    isHomomorphic = homModsOpt.isSome();
+    homMods = homModsOpt.default(HomomorphicSourceModifiers::empty());
 
     resolveModifiers = (srcRo: Bool, srcOpt: Bool) -> {
       outRo: ?PosRange = readonly_ match {
@@ -5418,7 +5334,7 @@ base class TEnv{
       sourceKeys.push(
         (
           TType::single(TPrimValue::number(boundName.pos)),
-          homMods.numberIndexReadonly,
+          homMods.numberIndexReadonly || homMods.stringIndexReadonly,
           false,
         ),
       )
@@ -5535,8 +5451,15 @@ base class TEnv{
         continue
       };
       // In TypeScript, `ValueType` still sees the original `P`, NOT the
-      // remapped key name.
-      valType = envForKey.normalize(tcenvb, fieldTy);
+      // remapped key name. Preserve exact optionality on homomorphic `T[P]`
+      // lookups just like `createTFields` does without `as`.
+      valEnv = envForKey with {
+        exactHomomorphicValue => isHomomorphic,
+        tparamKeyOfTargets => envForKey.tparamKeyOfTargets.remove(
+          boundName.value,
+        ),
+      };
+      valType = valEnv.normalize(tcenvb, fieldTy);
       (outRo, outOpt) = resolveModifiers(srcRo, srcOpt);
 
       if (remappedShape.hasString) {
@@ -5693,6 +5616,10 @@ base class TEnv{
   ): TFields {
     fieldsMap = mutable Map[];
     symbolFields = mutable Map[];
+    ownFields = mutable Map<FieldNameString, TField>[];
+    ownMethods = mutable Set<FieldNameString>[];
+    ownSymFields = mutable Map<FieldNameString, TField>[];
+    ownSymMethods = mutable Set<FieldNameString>[];
     indexes = mutable Vector[];
     ownIndexKinds = mutable Set<String>[];
     call: ?TFuns = None();
@@ -5705,6 +5632,31 @@ base class TEnv{
       FieldNameString,
       (TField, Array<(PosRange, TFun)>),
     >[];
+
+    // tsc TS7061: a mapped type cannot be combined with other members in the
+    // same object type literal.
+    hasMappedMember = fieldTypes.any(elt ->
+      elt is ObjectFieldValue{name => FNIn _}
+    );
+    if (hasMappedMember && fieldTypes.size() > 1) {
+      seenMapped = false;
+      for (elt in fieldTypes) {
+        if (elt is ObjectFieldValue{name => FNIn _} && !seenMapped) {
+          !seenMapped = true
+        } else {
+          eltPos = elt match {
+          | ObjectFieldValue{pos} -> pos
+          | ObjectFieldMethod{name} -> name.getPos()
+          };
+          tcenvb.error(
+            Array[
+              (eltPos, "A mapped type may not declare properties or methods."),
+            ],
+            TSCode(7061),
+          )
+        }
+      }
+    };
 
     for (elt in fieldTypes) {
       elt match {
@@ -5943,29 +5895,28 @@ base class TEnv{
                       ),
                     )
                   };
-                  emittedNamed = mutable Set<String>[];
+                  emittedStrings = mutable Set<String>[];
                   for (litVal in stringLiterals) {
-                    if (emittedNamed.contains(litVal)) continue;
-                    emittedNamed.insert(litVal);
+                    if (!emittedStrings.maybeInsert(litVal)) continue;
                     srcMod = homomorphicMods
                       .map(m -> m.namedModifiers(litVal))
                       .default(HomomorphicMemberModifiers(false, false));
                     valTy = evalValueForKey(
                       TType::single(TPrimString::single(litVal, boundName.pos)),
                     );
-                    field = TField::create{
-                      pos => boundName.pos,
-                      name => litVal,
-                      isOptional => resolveOptional(srcMod.isOptional),
-                      isReadonly => resolveReadonly(srcMod.isReadonly),
-                      type => valTy,
-                      access => FAPublic(),
-                    };
-                    fieldsMap![field.name] = field
+                    key = FieldNameString(litVal);
+                    fieldsMap![key] = static::mergeMappedField(
+                      fieldsMap.maybeGet(key),
+                      boundName.pos,
+                      litVal,
+                      resolveOptional(srcMod.isOptional),
+                      resolveReadonly(srcMod.isReadonly),
+                      valTy,
+                    )
                   };
+                  emittedNumbers = mutable Set<String>[];
                   for (litVal in numberLiterals) {
-                    if (emittedNamed.contains(litVal)) continue;
-                    emittedNamed.insert(litVal);
+                    if (!emittedNumbers.maybeInsert(litVal)) continue;
                     srcMod = homomorphicMods
                       .map(m -> m.namedModifiers(litVal))
                       .default(HomomorphicMemberModifiers(false, false));
@@ -5974,15 +5925,15 @@ base class TEnv{
                         TPrimValue::single(TNum(), litVal, boundName.pos),
                       ),
                     );
-                    field = TField::create{
-                      pos => boundName.pos,
-                      name => litVal,
-                      isOptional => resolveOptional(srcMod.isOptional),
-                      isReadonly => resolveReadonly(srcMod.isReadonly),
-                      type => valTy,
-                      access => FAPublic(),
-                    };
-                    fieldsMap![field.name] = field
+                    key = FieldNameString(litVal);
+                    fieldsMap![key] = static::mergeMappedField(
+                      fieldsMap.maybeGet(key),
+                      boundName.pos,
+                      litVal,
+                      resolveOptional(srcMod.isOptional),
+                      resolveReadonly(srcMod.isReadonly),
+                      valTy,
+                    )
                   };
                   for (uniqueId in symbolLiterals) {
                     srcMod = homomorphicMods
@@ -6023,7 +5974,16 @@ base class TEnv{
               type => normalizedType,
               access => FAPublic(),
             };
-            symbolFields![field.name] = field
+            this.recordOwnField(
+              tcenvb,
+              ownSymFields,
+              ownSymMethods,
+              field,
+              false,
+            );
+            if (!symbolFields.containsKey(field.name)) {
+              symbolFields![field.name] = field
+            }
           | FKName(name, _) ->
             field = TField::create{
               pos => name.pos,
@@ -6033,8 +5993,21 @@ base class TEnv{
               type => normalizedType,
               access => FAPublic(),
             };
-            fieldsMap![field.name] = field;
-            _ = objMethodGroups.maybeRemove(field.name)
+            if (
+              simpleFieldName is FNNormal _ &&
+              ownFields.containsKey(field.name) &&
+              !ownMethods.contains(field.name)
+            ) {
+              tcenvb.error(
+                Array[(name.pos, `Duplicate identifier '${name.value}'.`)],
+                TSCode(2300),
+              )
+            } else {
+              this.recordOwnField(tcenvb, ownFields, ownMethods, field, false)
+            };
+            if (!fieldsMap.containsKey(field.name)) {
+              fieldsMap![field.name] = field
+            }
           }
         | FNColon(indexName, indexType) ->
           keyType = this.normalize(tcenvb, indexType);
@@ -6126,7 +6099,19 @@ base class TEnv{
               access => FAPublic(),
               mayBeOmittedByCopy => true,
             };
-            symbolFields![field.name] = field
+            this.recordOwnField(
+              tcenvb,
+              ownSymFields,
+              ownSymMethods,
+              field,
+              true,
+            );
+            if (
+              !symbolFields.containsKey(field.name) ||
+              ownSymMethods.contains(field.name)
+            ) {
+              symbolFields![field.name] = field
+            }
           | FKName(name, _) ->
             field = TField::create{
               pos => name.pos,
@@ -6137,16 +6122,19 @@ base class TEnv{
               access => FAPublic(),
               mayBeOmittedByCopy => true,
             };
-            fieldsMap![field.name] = field;
-            entry = objMethodGroups.maybeGet(field.name);
-            (firstField, funs) = entry match {
-            | Some(e) -> e
-            | None() -> (field, Array[])
-            };
-            objMethodGroups![field.name] = (
-              firstField,
-              funs.concat(tFuns.allFuns().map(tf -> (name.pos, tf))),
-            )
+            this.recordOwnField(tcenvb, ownFields, ownMethods, field, true);
+            if (ownMethods.contains(field.name)) {
+              fieldsMap![field.name] = field;
+              entry = objMethodGroups.maybeGet(field.name);
+              (firstField, funs) = entry match {
+              | Some(e) -> e
+              | None() -> (field, Array[])
+              };
+              objMethodGroups![field.name] = (
+                firstField,
+                funs.concat(tFuns.allFuns().map(tf -> (name.pos, tf))),
+              )
+            }
           }
         }
       }

@@ -70,3 +70,35 @@ export function testAlreadyConcrete(m: TConcreteMap, f: TFn): number {
   void _v;
   return f(1);
 }
+
+// Value-position references to unannotated top-level `let`/`var` bindings in
+// conformance / `allowToplevelLetVar` mode must materialize scratch `TVar`s
+// from `toplevelVarInitType` and report SKJS2091 when a genuinely unbound
+// scratch `TVar` remains (#76).
+export function testValuePositionEmptyArrPushNum(): void {
+  // @skjs-expect-error Cannot infer a concrete type for 'emptyArr'; add an explicit type annotation
+  // @skjs-expect-error Cannot access a property on type 'never'
+  emptyArr.push(1);
+}
+
+export function testValuePositionEmptyArrReadStr(): string | undefined {
+  // @skjs-expect-error Cannot infer a concrete type for 'emptyArr'; add an explicit type annotation
+  // @skjs-expect-error Cannot access a property on type 'never'
+  return emptyArr[0];
+}
+
+export function testValuePositionEmptyArrRef(): void {
+  // @skjs-expect-error Cannot infer a concrete type for 'emptyArr'; add an explicit type annotation
+  const _a = emptyArr;
+  void _a;
+}
+
+export function testValuePositionConcreteValueRefs(): number {
+  const _el: number | undefined = numArr[0];
+  const _a: number = obj.a;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  const _bad: string = obj.a;
+  void _el;
+  void _bad;
+  return _a;
+}

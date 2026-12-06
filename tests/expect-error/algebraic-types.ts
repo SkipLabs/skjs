@@ -23,7 +23,7 @@ function optionalKind(): { kind?: "a" } {
   return { kind: "a" };
 }
 
+// @skjs-expect-error Duplicate identifier 'kind'.
 function duplicateFieldKind(): { kind: "a"; kind: "b" } {
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return { kind: "a" };
 }
