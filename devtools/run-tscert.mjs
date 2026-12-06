@@ -130,6 +130,37 @@ export function diffBaseline(results, baseline) {
   return { newCandidates, baselined, stale };
 }
 
+export function normalizeReason(detail) {
+  const firstLine = (detail || "").split(/\r?\n/)[0].trim().replace(/\s+/g, " ");
+  if (!firstLine) return "(no detail)";
+  return firstLine
+    .replace(/(?:\/[^\s():]+)+\.tsx?/g, "<file>")
+    .replace(/\(line \d+, col \d+\)/g, "(line <n>, col <n>)")
+    .replace(/\[\d+,\d+\)/g, "[<span])")
+    .replace(/\|/g, "\\|")
+    .slice(0, 140);
+}
+
+export function summarizeTopReasons(results, limit = 10) {
+  const grouped = new Map();
+  for (const r of results) {
+    if (r.classification !== "unsupported" && r.classification !== "inconclusive") {
+      continue;
+    }
+    const reason = normalizeReason(r.detail);
+    const key = `${r.classification}\0${reason}`;
+    const prev = grouped.get(key);
+    if (prev) {
+      prev.count += 1;
+    } else {
+      grouped.set(key, { classification: r.classification, reason, count: 1 });
+    }
+  }
+  return [...grouped.values()]
+    .sort((a, b) => b.count - a.count || a.reason.localeCompare(b.reason))
+    .slice(0, limit);
+}
+
 export function renderMarkdownReport(report) {
   const { counts, skipped, diff, targets } = report;
   const lines = [
@@ -173,6 +204,17 @@ export function renderMarkdownReport(report) {
       lines.push(
         `- \`${s.file}\`: baseline expected \`${s.expected.skjs} / ${s.expected.tscert}\`, observed \`${actualDesc}\``,
       );
+    }
+    lines.push("");
+  }
+
+  const topReasons = summarizeTopReasons(report.results);
+  if (topReasons.length > 0) {
+    lines.push("### Top Unsupported / Inconclusive Reasons", "");
+    lines.push("| Count | Classification | Reason |");
+    lines.push("| ---: | --- | --- |");
+    for (const item of topReasons) {
+      lines.push(`| ${item.count} | \`${item.classification}\` | ${item.reason} |`);
     }
     lines.push("");
   }
@@ -415,17 +457,54 @@ function runSelftest() {
   assert.equal(diff.stale.length, 1);
   assert.equal(diff.stale[0].file, "c.ts");
 
+  // Reason normalization & top-reason grouping
+  assert.equal(
+    normalizeReason("gate: TypeScript did not load /home/runner/work/skjs/examples/src/a.ts (line 8, col 3)"),
+    "gate: TypeScript did not load <file> (line <n>, col <n>)",
+  );
+  const topReasons = summarizeTopReasons([
+    {
+      classification: "unsupported",
+      detail: "gate: TypeScript did not load /a/b.ts (line 1, col 2)",
+    },
+    {
+      classification: "unsupported",
+      detail: "gate: TypeScript did not load /a/c.ts (line 9, col 4)",
+    },
+    {
+      classification: "inconclusive",
+      detail: "timeout after 30s",
+    },
+    {
+      classification: "agree-accept",
+      detail: "ignored",
+    },
+  ]);
+  assert.equal(topReasons.length, 2);
+  assert.equal(topReasons[0].count, 2);
+  assert.equal(topReasons[0].classification, "unsupported");
+
   // Markdown rendering
   const md = renderMarkdownReport({
     targets: ["examples/src"],
-    results,
+    results: [
+      ...results,
+      {
+        file: "d.ts",
+        skjs: "accept",
+        tscertStatus: "unsupported",
+        classification: "unsupported",
+        detail: "gate: top-level statement outside the fragment (ExportDeclaration) (line 10, col 1)",
+      },
+    ],
     skipped: [],
-    counts: { "soundness-audit-candidate": 2, "agree-accept": 1 },
+    counts: { "soundness-audit-candidate": 2, "agree-accept": 1, unsupported: 1 },
     diff,
   });
   assert.ok(md.includes("TScert Advisory Audit Summary"));
   assert.ok(md.includes("`b.ts`"));
   assert.ok(md.includes("Stale Baseline Entries"));
+  assert.ok(md.includes("Top Unsupported / Inconclusive Reasons"));
 
   console.log("devtools/run-tscert.mjs: selftest passed");
 }
