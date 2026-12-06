@@ -324,7 +324,7 @@ extension class TypeChecker {
     // narrow to the tested primitive; other object branches are dropped.
     // On the false side, object branches are kept (we cannot subtract a single
     // primitive from `{}` or a structural shape).
-    narrowPrim = (matchesPrim: SType -> Bool, prim: TPrim) -> {
+    narrowPrim = (matchesPrim: SType -> Bool, prim: TPrimBoxable) -> {
       filterMap = x ->
         if (matchesPrim(x)) {
           if (target) Some(x) else None()
@@ -346,27 +346,13 @@ extension class TypeChecker {
     };
     typeStr match {
     | "symbol" ->
-      narrowPrim(
-        x -> x is TPrimValue(TSymbol(), _, _),
-        TPrimValue::symbol(typePos),
-      )
+      narrowPrim(x -> x is TPrimSymbol _, TPrimSymbol::full(typePos))
     | "string" ->
       narrowPrim(x -> x is TPrimString(_, _), TPrimString::full(typePos))
-    | "number" ->
-      narrowPrim(
-        x -> x is TPrimValue(TNum(), _, _),
-        TPrimValue::number(typePos),
-      )
+    | "number" -> narrowPrim(x -> x is TPrimNum _, TPrimNum::full(typePos))
     | "bigint" ->
-      narrowPrim(
-        x -> x is TPrimValue(TBigInt(), _, _),
-        TPrimValue::bigint(typePos),
-      )
-    | "boolean" ->
-      narrowPrim(
-        x -> x is TPrimValue(TBool(), _, _),
-        TPrimValue::boolean(typePos),
-      )
+      narrowPrim(x -> x is TPrimBigInt _, TPrimBigInt::full(typePos))
+    | "boolean" -> narrowPrim(x -> x is TPrimBool _, TPrimBool::full(typePos))
     | "undefined" ->
       filter = x ->
         if (
@@ -469,11 +455,11 @@ extension class TypeChecker {
       this.setLocalFlatMap(tcenv, local, default, filterMap);
       if (!target) {
         excludedOpt = typeStr match {
-        | "symbol" -> Some(TType::single(TPrimValue::symbol(typePos)))
+        | "symbol" -> Some(TType::single(TPrimSymbol::full(typePos)))
         | "string" -> Some(TType::single(TPrimString::full(typePos)))
-        | "number" -> Some(TType::single(TPrimValue::number(typePos)))
-        | "bigint" -> Some(TType::single(TPrimValue::bigint(typePos)))
-        | "boolean" -> Some(TType::single(TPrimValue::boolean(typePos)))
+        | "number" -> Some(TType::single(TPrimNum::full(typePos)))
+        | "bigint" -> Some(TType::single(TPrimBigInt::full(typePos)))
+        | "boolean" -> Some(TType::single(TPrimBool::full(typePos)))
         | "undefined" -> Some(TType::single(TPrimUnit(TUndefined(), typePos)))
         | "function" ->
           Some(
@@ -1224,10 +1210,7 @@ extension class TypeChecker {
       };
       filterMapSType = stype ~>
         stype match {
-        | TPrimUnit _
-        | TPrimValue _
-        | TPrimString _ ->
-          if (target) None() else Some(stype)
+        | TPrim _ -> if (target) None() else Some(stype)
         | tObj @ TObject(_, _, _pos) ->
           singleKey match {
           | None() -> Some(stype)

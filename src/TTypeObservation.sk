@@ -830,7 +830,7 @@ mutable class TypeReadContext private {
     this.concreteTypes(symbolType, Covariant()).flatMap(types ~>
       types.singleElt()
     ) match {
-    | Some(TPrimValue(TSymbol(), Some(literals), _)) ->
+    | Some(TPrimSymbol(Some(literals), _)) ->
       literals.singleElt().map(literal -> literal.val)
     | _ -> None()
     }
@@ -1015,7 +1015,10 @@ mutable class TypeReadContext private {
     }
   }
 
-  private mutable fun primSubtypeObject(prim: TPrim, obj2: TObject): Bool {
+  private mutable fun primSubtypeObject(
+    prim: TPrimBoxable,
+    obj2: TObject,
+  ): Bool {
     if (obj2.admitsPrimitives()) return true;
     obj2.mapOpt(b ->
       if (b.mayBeInhabitedByPrimitive()) Some(b) else None()

@@ -257,7 +257,10 @@ class ArrayLitTyping() {
     | Some(stypes) ->
       stypes.any(stype ->
         stype match {
-        | TPrimValue(_, Some _, _)
+        | TPrimBool(Some _, _)
+        | TPrimSymbol(Some _, _)
+        | TPrimBigInt(Some _, _)
+        | TPrimNum(Some _, _)
         | TPrimString(PDLits _, _)
         | TPrimString(PDMixed _, _) ->
           true
@@ -316,8 +319,8 @@ class ArrayLitTyping() {
   static private fun shouldRefineArrayFromIndexType(idxSType: SType): Bool {
     idxSType match {
     | TPrimString(_, _) -> true
-    | TPrimValue(TSymbol(), _, _) -> true
-    | TPrimValue(TNum(), None(), _) -> true
+    | TPrimSymbol _ -> true
+    | TPrimNum(None(), _) -> true
     | _ -> false
     }
   }

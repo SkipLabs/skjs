@@ -194,7 +194,7 @@ extension class TypeChecker {
         pos,
         siteMsg,
         ty,
-        TType::single(TPrimValue::boolean(pos)),
+        TType::single(TPrimBool::full(pos)),
         ESLintCode("@typescript-eslint/strict-boolean-expressions"),
       )
     // `safe` and `typescript` share the always-truthy-function-ref check
@@ -268,9 +268,9 @@ extension class TypeChecker {
       stypes.all(stype ->
         stype match {
         | TPrimString(_, _) -> true
-        | TPrimValue(TNum(), _, _) -> true
-        | TPrimValue(TBigInt(), _, _) -> true
-        | TPrimValue(TBool(), _, _) -> true
+        | TPrimNum _ -> true
+        | TPrimBigInt _ -> true
+        | TPrimBool _ -> true
         | TPrimUnit(TNull(), _) -> true
         | TPrimUnit(TUndefined(), _) -> true
         | TPrimUnit(TVoid(), _) -> false
@@ -306,7 +306,7 @@ extension class TypeChecker {
     ty.getSTypes(tcenv.subst, this, Covariant()).flatMap(stypes ~>
       stypes.singleElt()
     ) match {
-    | Some(TPrimValue(TNum(), _, _)) -> void
+    | Some(TPrimNum _) -> void
     | _ ->
       tcenv.error(
         Array[(pos, msg), (ty.pos, "This is not of type 'number'")],
@@ -320,13 +320,12 @@ extension class TypeChecker {
     pos: PosRange,
     msg: String,
     ty: TType,
-  ): TPrimNonStringKind {
+  ): TPrimNumericKind {
     ty.getSTypes(tcenv.subst, this, Covariant()).flatMap(stypes ~>
       stypes.singleElt()
     ) match {
-    | Some(TPrimValue(kind @ TNum(), _, _))
-    | Some(TPrimValue(kind @ TBigInt(), _, _)) ->
-      kind
+    | Some(TPrimNum _) -> TNum()
+    | Some(TPrimBigInt _) -> TBigInt()
     | _ ->
       fatalError(
         Array[

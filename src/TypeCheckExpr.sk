@@ -1146,8 +1146,10 @@ extension class TypeChecker {
           boundTy.getSTypes(tcenv.subst, this, Covariant()).flatMap(s ->
             s.singleElt()
           ) match {
-          | Some(TPrimValue(k, Some _, p)) ->
-            TType::single(TPrimValue::full(k, p))
+          | Some(TPrimBool(Some _, p)) -> TType::single(TPrimBool::full(p))
+          | Some(TPrimSymbol(Some _, p)) -> TType::single(TPrimSymbol::full(p))
+          | Some(TPrimBigInt(Some _, p)) -> TType::single(TPrimBigInt::full(p))
+          | Some(TPrimNum(Some _, p)) -> TType::single(TPrimNum::full(p))
           | Some(TPrimString(PDLits _, p)) ->
             TType::single(TPrimString::full(p))
           | _ -> type
@@ -2628,12 +2630,12 @@ extension class TypeChecker {
   ): TType {
     idxSTypes = idxType.getSTypes(tcenv.subst, this, Covariant()) match {
     | Some(stypes) ->
-      res = mutable Vector<TPrim>[];
+      res = mutable Vector<TPrimBoxable>[];
       for (ty in stypes.values()) {
         ty match {
         | p @ TPrimString(_, _)
-        | p @ TPrimValue(TNum(), _, _)
-        | p @ TPrimValue(TSymbol(), _, _) ->
+        | p @ TPrimNum _
+        | p @ TPrimSymbol _ ->
           res.push(p)
         | _ ->
           fatalError(
@@ -2703,8 +2705,7 @@ extension class TypeChecker {
       for (stype in baseStypes.values()) {
         stype match {
         | TObject _
-        | TPrimValue _
-        | TPrimString _ ->
+        | TPrimBoxable _ ->
           !optionalChainingIsAlwaysUndefined = false
         | TPrimUnit(TUndefined(), undefPos)
         | TPrimUnit(
@@ -2787,7 +2788,7 @@ extension class TypeChecker {
     _objType: TType,
     idxType: TType,
     idxPos: PosRange,
-    idxSType: TPrim,
+    idxSType: TPrimBoxable,
     baseStypes: STypes,
     isOptionalChaining: Bool,
     isLValue: Bool,
@@ -2843,8 +2844,7 @@ extension class TypeChecker {
             | None() -> true
             };
           oob = idxSType match {
-          | TPrimValue(TNum(), Some(lits), _) ->
-            lits.values().any(lit -> isOob(lit.val))
+          | TPrimNum(Some(lits), _) -> lits.values().any(lit -> isOob(lit.val))
           | TPrimString(PDLits(lits), _) ->
             lits.values().any(lit ->
               isJSNumberKeyName(lit.val) && isOob(lit.val)
@@ -2858,7 +2858,7 @@ extension class TypeChecker {
             )
           }
         });
-        if (idxSType is TPrimValue(TSymbol(), _, _)) {
+        if (idxSType is TPrimSymbol _) {
           // Symbols mirror the string/number path below: a specific unique
           // symbol is a literal key (it names exactly one declared symbol
           // field, else falls back to the symbol index), while a general
@@ -3105,8 +3105,7 @@ extension class TypeChecker {
             }
           }
         }
-      | prim @ TPrimValue _
-      | prim @ TPrimString _ ->
+      | prim @ TPrimBoxable _ ->
         obj = this.newObject(tcenv.subst, prim.asClassName(), Array[]);
         stypes.push(obj)
 
@@ -3314,8 +3313,7 @@ extension class TypeChecker {
         | TPrimUnit(TVoid(), _) -> return None()
         | TPrimUnit(TUndefined(), _) -> tags.insert("undefined")
         | TPrimUnit(TNull(), _) -> tags.insert("object")
-        | TPrimString(_, _) -> tags.insert("string")
-        | TPrimValue(kind, _, _) -> tags.insert(kind.toString())
+        | p @ TPrimBoxable _ -> tags.insert(p.asPrimValueKind().toString())
         | obj @ TObject _ ->
           for (branch in obj.getBranches()) {
             branch.call match {
@@ -3740,7 +3738,7 @@ extension class TypeChecker {
   private fun hasImpreciseNumberLiteral(stypes: STypes): Bool {
     stypes.any(sty ->
       sty match {
-      | TPrimValue(TNum(), Some(lits), _) ->
+      | TPrimNum(Some(lits), _) ->
         lits.values().any(lit -> !isExactJSNumberName(lit.val))
       | _ -> false
       }
@@ -3758,15 +3756,22 @@ extension class TypeChecker {
       | (TPrimUnit(TNull(), _), TPrimUnit(TNull(), _))
       | (TPrimUnit(TUndefined(), _), TPrimUnit(TUndefined(), _)) ->
         true
-      | (
-        TPrimValue(kind1, Some(lits1), _),
-        TPrimValue(kind2, Some(lits2), _),
-      ) ->
-        kind1 == kind2 &&
-          ((lits1.singleElt(), lits2.singleElt()) match {
-          | (Some(lit1), Some(lit2)) -> lit1.val == lit2.val
-          | _ -> false
-          })
+      | (TPrimBool(Some(b1), _), TPrimBool(Some(b2), _)) -> b1 == b2
+      | (TPrimSymbol(Some(lits1), _), TPrimSymbol(Some(lits2), _)) ->
+        (lits1.singleElt(), lits2.singleElt()) match {
+        | (Some(lit1), Some(lit2)) -> lit1.val == lit2.val
+        | _ -> false
+        }
+      | (TPrimBigInt(Some(lits1), _), TPrimBigInt(Some(lits2), _)) ->
+        (lits1.singleElt(), lits2.singleElt()) match {
+        | (Some(lit1), Some(lit2)) -> lit1.val == lit2.val
+        | _ -> false
+        }
+      | (TPrimNum(Some(lits1), _), TPrimNum(Some(lits2), _)) ->
+        (lits1.singleElt(), lits2.singleElt()) match {
+        | (Some(lit1), Some(lit2)) -> lit1.val == lit2.val
+        | _ -> false
+        }
       | (TPrimString(PDLits(lits1), _), TPrimString(PDLits(lits2), _)) ->
         (lits1.singleElt(), lits2.singleElt()) match {
         | (Some(lit1), Some(lit2)) -> lit1.val == lit2.val
@@ -3945,8 +3950,8 @@ extension class TypeChecker {
 
     pos = e.pos;
     e.value match {
-    | Number(_) -> TType::single(TPrimValue::number(pos))
-    | BigInt(_) -> TType::single(TPrimValue::bigint(pos))
+    | Number(_) -> TType::single(TPrimNum::full(pos))
+    | BigInt(_) -> TType::single(TPrimBigInt::full(pos))
     | EString(_) -> TType::single(TPrimString::full(pos))
     | TemplateLiteral(_parts, exprs) ->
       // Type check all embedded expressions - allow primitive types that can be converted to strings
@@ -3959,7 +3964,7 @@ extension class TypeChecker {
 
     | Var(Name(_, "true"))
     | Var(Name(_, "false")) ->
-      TType::single(TPrimValue::boolean(pos))
+      TType::single(TPrimBool::full(pos))
     | Var(Name(_, "null")) -> TType::single(TPrimUnit(TNull(), pos))
     | Var(Name(_, "undefined")) -> TType::single(TPrimUnit(TUndefined(), pos))
     // An unbound `this` — a function that declares `this: void` / `this: undefined`
@@ -4251,7 +4256,10 @@ extension class TypeChecker {
               | TPrimUnit(TVoid(), _)
               | TPrimString(_, _) ->
                 !invalid = true
-              | TPrimValue _
+              | TPrimBool _
+              | TPrimSymbol _
+              | TPrimBigInt _
+              | TPrimNum _
               | TPrimUnit _ ->
                 !sawNoopPrimitive = true
               }
@@ -4946,7 +4954,7 @@ extension class TypeChecker {
           ty,
           "Operand of '!' must be of type 'boolean'",
         );
-        TType::single(TPrimValue::boolean(pos))
+        TType::single(TPrimBool::full(pos))
       | nuop @ NumericUnaryOperator() ->
         invalid = false;
         plusOnBigInt = false;
@@ -4959,9 +4967,8 @@ extension class TypeChecker {
             Some(
               stypes.mapSTypes(stype ->
                 stype match {
-                | TPrimValue(k @ TNum(), _, primPos) ->
-                  TPrimValue(k, None(), primPos)
-                | TPrimValue(k @ TBigInt(), _, primPos) ->
+                | TPrimNum(_, primPos) -> TPrimNum::full(primPos)
+                | TPrimBigInt(_, primPos) ->
                   // Unary '+' performs ToNumber, which throws on a bigint at
                   // runtime; '-' and '~' stay valid on bigints. Widened even
                   // in the error case: the headline below prints the widened
@@ -4969,17 +4976,13 @@ extension class TypeChecker {
                   if (nuop is UOPlus()) {
                     !plusOnBigInt = true;
                   };
-                  TPrimValue(k, None(), primPos)
-                | TPrimValue(k, Some _, primPos) ->
+                  TPrimBigInt::full(primPos)
+                | p @ TPrimBoxable _ ->
                   // Invalid for the operator, but still widened so the
                   // TS2736 headline below names base types like tsc
                   // ('a' | bigint reads 'bigint | string').
                   !invalid = true;
-                  TPrimValue(k, None(), primPos)
-                | TPrimString(PDLits _, primPos)
-                | TPrimString(PDMixed _, primPos) ->
-                  !invalid = true;
-                  TPrimString::full(primPos)
+                  p.widenToFull()
                 | _ ->
                   !invalid = true;
                   stype
@@ -5110,7 +5113,7 @@ extension class TypeChecker {
         ty2 = this.nonVoidExpr(pos, tcenv, e2, true);
         this.checkNaNComparison(tcenv, pos, e1, e2);
         this.checkComparisonOverlap(tcenv, pos, op_, e1, e2, ty1, ty2);
-        TType::single(TPrimValue::boolean(pos))
+        TType::single(TPrimBool::full(pos))
 
       | BOSloppyComparison() ->
         // `==` / `!=` (reported as an `eqeqeq` warning at parse time). Loose
@@ -5124,7 +5127,7 @@ extension class TypeChecker {
         _ = this.nonVoidExpr(pos, tcenv, e2, true);
         this.checkNaNComparison(tcenv, pos, e1, e2);
         this.checkSelfCompare(tcenv, pos, e1, e2);
-        TType::single(TPrimValue::boolean(pos))
+        TType::single(TPrimBool::full(pos))
 
       | op_ @ LazyLogicalOperator() ->
         (opStr, continuationTarget) = op_ match {
@@ -5195,8 +5198,7 @@ extension class TypeChecker {
           ty.getSTypes(tcenv.subst, this, Covariant()).flatMap(stypes ~>
             stypes.singleElt()
           ) match {
-          | Some(TPrimValue(k, _, _)) -> Some(k)
-          | Some(TPrimString(_, _)) -> Some(TString())
+          | Some(p @ TPrimBoxable _) -> Some(p.asPrimValueKind())
           | _ ->
             tcenv.error(
               Array[
@@ -5227,7 +5229,7 @@ extension class TypeChecker {
           )
         | _ -> void
         };
-        TType::single(TPrimValue::boolean(pos))
+        TType::single(TPrimBool::full(pos))
 
       | BOOpAssignment(assOp) ->
         assOp match {
@@ -5345,7 +5347,7 @@ extension class TypeChecker {
         this.stableAliasExprType(tcenv, e2, rhsTy),
       );
       this.checkInstanceofRedundancy(tcenv, pos, e1, lhsTy, e2);
-      TType::single(TPrimValue::boolean(pos))
+      TType::single(TPrimBool::full(pos))
     | In(e1, e2) ->
       t1 = this.expr(tcenv, e1, true);
       (fieldsOpt, symFieldsOpt) = this.inLhsFieldsFromType(
@@ -5372,9 +5374,7 @@ extension class TypeChecker {
         canBeFalse = false;
         for (stype2 in stypes2) {
           stype2 match {
-          | TPrimUnit _
-          | TPrimValue _
-          | TPrimString _ ->
+          | TPrim _ ->
             tcenv.error(
               Array[
                 (
@@ -5522,7 +5522,7 @@ extension class TypeChecker {
           )
         }
       };
-      TType::single(TPrimValue::boolean(pos))
+      TType::single(TPrimBool::full(pos))
     | TypeOf(subExpr) ->
       _ = this.nonVoidExpr(pos, tcenv, subExpr, true);
       TType::single(TPrimString::full(pos))
@@ -5536,7 +5536,7 @@ extension class TypeChecker {
       | POIncr() ->
         tcenv.markForInImpure(pos);
         this.checkLValue(tcenv, subExpr);
-        num = TType::single(TPrimValue::number(pos));
+        num = TType::single(TPrimNum::full(pos));
         ty = this.expr(tcenv, subExpr, true);
         this.checkSubType(
           tcenv,
@@ -6265,8 +6265,7 @@ extension class TypeChecker {
         stype match {
         | TPrimUnit(TVoid(), _) -> return (true, true)
         | TPrimUnit _
-        | TPrimValue _
-        | TPrimString _ ->
+        | TPrimBoxable _ ->
           !canBeFalse = true
         | obj @ TObject _ ->
           for (fields in obj.getBranches()) {
@@ -6641,38 +6640,18 @@ extension class TypeChecker {
     | Unop(UOExclamationMark(), subE) ->
       this.asConstExpr(tcenv, subE).map(ty ->
         ty.getSingleConstant() match {
-        | Some(TPrimValue(TBool(), lits, _)) ->
-          lits.flatMap(v -> v.singleElt()) match {
-          | Some(lit) ->
-            // Negating a boolean literal is redundant, not wrong: `!true` is a
-            // valid, sound way to write `false`. So this is a warning (a
-            // simplification hint), not a build-breaking error.
-            tcenv.warning(
-              Array[
-                (pos, "This constant expression could have been simplified"),
-                (subE.pos, `This has type '${lit.val}'`),
-              ],
-              SKJSCode(2060),
-            );
-            res = lit.val match {
-            | "true" -> "false"
-            | "false" -> "true"
-            | _ ->
-              internal_error(
-                `asConstExpr on Unop(UOExclamationMark) encountered a non-true non-false boolean: ${
-                  lit.val
-                }`,
-              )
-            };
-            TType::single(TPrimValue::single(TBool(), res, pos))
-          | None() ->
-            internal_error(
-              `asConstExpr returned a non-literal boolean: ${this.ppType(
-                tcenv,
-                ty,
-              )}`,
-            )
-          }
+        | Some(TPrimBool(Some(b), _)) ->
+          // Negating a boolean literal is redundant, not wrong: `!true` is a
+          // valid, sound way to write `false`. So this is a warning (a
+          // simplification hint), not a build-breaking error.
+          tcenv.warning(
+            Array[
+              (pos, "This constant expression could have been simplified"),
+              (subE.pos, `This has type '${b}'`),
+            ],
+            SKJSCode(2060),
+          );
+          TType::single(TPrimBool::single(!b, pos))
         | _ ->
           fatalError(
             Array[
@@ -6686,7 +6665,7 @@ extension class TypeChecker {
     | Unop(UOTild(), subE) ->
       this.asConstExpr(tcenv, subE).flatMap(ty ->
         ty.getSingleConstant() match {
-        | Some(TPrimValue(k @ TNum(), valuesOpt, _)) ->
+        | Some(TPrimNum(valuesOpt, _)) ->
           valuesOpt.flatMap(v -> v.singleElt()) match {
           | None() ->
             internal_error(
@@ -6694,19 +6673,17 @@ extension class TypeChecker {
             )
           | Some(lit) ->
             bitwiseNotJSNumberLiteral(lit.val).map(res ->
-              TType::single(TPrimValue::single(k, res, pos))
+              TType::single(TPrimNum::single(res, pos))
             )
           }
-        | Some(TPrimValue(k @ TBigInt(), valuesOpt, _)) ->
+        | Some(TPrimBigInt(valuesOpt, _)) ->
           valuesOpt.flatMap(v -> v.singleElt()) match {
           | None() ->
             internal_error(
               "asConstExpr should return literals with a single value",
             )
           | Some(lit) ->
-            bitwiseNotJSBigIntLiteral(lit.val).map(res ->
-              TType::single(TPrimValue::single(k, res, pos))
-            )
+            Some(TType::single(TPrimBigInt::single(lit.val.bitwiseNot(), pos)))
           }
         | _ -> None()
         }
@@ -6714,27 +6691,10 @@ extension class TypeChecker {
     | Unop(nuop @ ArithmeticUnaryOperator(), subE) ->
       this.asConstExpr(tcenv, subE).flatMap(ty ->
         ty.getSingleConstant() match {
-        | Some(TPrimValue(k @ TNum(), valuesOpt, _))
-        | Some(TPrimValue(k @ TBigInt(), valuesOpt, _)) ->
+        | Some(TPrimNum(valuesOpt, _)) ->
           Some(
             nuop match {
-            | UOPlus() ->
-              // Unary '+' performs ToNumber, which throws on a bigint at
-              // runtime; tsc rejects it with TS2736 in every context,
-              // including const assertions. The guard is load-bearing: the
-              // enclosing OR-pattern also binds k to TNum, and '+' on a
-              // number literal stays accepted.
-              if (k is TBigInt()) {
-                fatalError(
-                  Array[
-                    (pos, "Operator '+' cannot be applied to type 'bigint'"),
-                    (subE.pos, `This has type ${this.ppType(tcenv, ty)}`),
-                  ],
-                  TSCode(2736),
-                )
-              } else {
-                ty
-              }
+            | UOPlus() -> ty
             | UOMinus() ->
               valuesOpt.flatMap(v -> v.singleElt()) match {
               | None() ->
@@ -6744,7 +6704,38 @@ extension class TypeChecker {
               | Some(lit) ->
                 negated = NumLit(lit.val, lit.userVal).negated();
                 TType::single(
-                  TPrimValue::single(k, negated.val, pos, negated.userVal),
+                  TPrimNum::single(negated.val, pos, negated.userVal),
+                )
+              }
+            },
+          )
+        | Some(TPrimBigInt(valuesOpt, _)) ->
+          Some(
+            nuop match {
+            | UOPlus() ->
+              // Unary '+' performs ToNumber, which throws on a bigint at
+              // runtime; tsc rejects it with TS2736 in every context,
+              // including const assertions.
+              fatalError(
+                Array[
+                  (pos, "Operator '+' cannot be applied to type 'bigint'"),
+                  (subE.pos, `This has type ${this.ppType(tcenv, ty)}`),
+                ],
+                TSCode(2736),
+              )
+            | UOMinus() ->
+              valuesOpt.flatMap(v -> v.singleElt()) match {
+              | None() ->
+                internal_error(
+                  "asConstExpr should return literals with a single value",
+                )
+              | Some(lit) ->
+                negatedUserVal = NumLit(
+                  lit.val.toString(),
+                  lit.userVal,
+                ).negated().userVal;
+                TType::single(
+                  TPrimBigInt::single(lit.val.negated(), pos, negatedUserVal),
                 )
               }
             },
@@ -7115,14 +7106,24 @@ extension class TypeChecker {
                 }
               } else {
                 indexBranch match {
-                | TPrimValue(kind, None(), _) ->
+                | TPrimSymbol(None(), _) ->
                   add(
                     fields
-                      .nonSyntheticIndexForKeyKind(kind)
+                      .nonSyntheticIndexForKeyKind(TSymbol())
                       .map(field -> field.get)
                       .default(TType::top(pos)),
                   );
-                  for (field in fields.namedFieldsForKeyKind(kind)) {
+                  for (field in fields.namedFieldsForKeyKind(TSymbol())) {
+                    add(field.get)
+                  }
+                | TPrimNum(None(), _) ->
+                  add(
+                    fields
+                      .nonSyntheticIndexForKeyKind(TNum())
+                      .map(field -> field.get)
+                      .default(TType::top(pos)),
+                  );
+                  for (field in fields.namedFieldsForKeyKind(TNum())) {
                     add(field.get)
                   }
                 | TPrimString(PDFull(), _) ->
@@ -7190,7 +7191,10 @@ extension class TypeChecker {
           TType::single(
             kind match {
             | TString() -> TPrimString::full(field.pos)
-            | k @ TPrimNonStringKind _ -> TPrimValue::full(k, field.pos)
+            | TBool() -> TPrimBool::full(field.pos)
+            | TSymbol() -> TPrimSymbol::full(field.pos)
+            | TBigInt() -> TPrimBigInt::full(field.pos)
+            | TNum() -> TPrimNum::full(field.pos)
             },
           ),
         );
@@ -7675,10 +7679,21 @@ extension class TypeChecker {
       ty1.getSTypes(tcenv.subst, this, Covariant()).flatMap(stypes ~>
         stypes.singleElt()
       ) match {
-      | Some(TPrimValue(k @ TNum(), _, primPos))
-      | Some(TPrimValue(k @ TBigInt(), _, primPos)) ->
+      | Some(TPrimNum(_, primPos)) ->
         ty2 = this.expr(tcenv, e2, true);
-        res = TType::single(TPrimValue::full(k, primPos));
+        res = TType::single(TPrimNum::full(primPos));
+        this.checkSubType(
+          tcenv,
+          e2.pos,
+          "Right operand of '+' is not assignable to the left operand's type",
+          ty2,
+          res,
+          TSCode(2365),
+        );
+        res
+      | Some(TPrimBigInt(_, primPos)) ->
+        ty2 = this.expr(tcenv, e2, true);
+        res = TType::single(TPrimBigInt::full(primPos));
         this.checkSubType(
           tcenv,
           e2.pos,
@@ -7745,7 +7760,12 @@ extension class TypeChecker {
           TSCode(2365),
         )
       };
-      TType::single(TPrimValue::full(kind1, pos))
+      TType::single(
+        kind1 match {
+        | TNum() -> TPrimNum::full(pos)
+        | TBigInt() -> TPrimBigInt::full(pos)
+        },
+      )
     }
   }
 
@@ -7770,9 +7790,7 @@ extension class TypeChecker {
               stypesOpt.map(stypes ->
                 stypes.mapSTypes(stype ->
                   stype match {
-                  | TPrimValue(k, Some _, primPos) ->
-                    TPrimValue::full(k, primPos)
-                  | TPrimString(_, primPos) -> TPrimString::full(primPos)
+                  | p @ TPrimBoxable _ -> p.widenToFull()
                   | _ -> stype
                   }
                 )
@@ -8329,7 +8347,7 @@ extension class TypeChecker {
       symLitsOpt: ??PrimLiterals = None();
       for (stype1 in stypes1) {
         stype1 match {
-        | TPrimValue(TNum(), lits, _) ->
+        | TPrimNum(lits, _) ->
           !fieldLitsOpt = fieldLitsOpt match {
           | Some(None()) -> Some(None())
           | None() -> Some(lits)
@@ -8344,7 +8362,7 @@ extension class TypeChecker {
           | Some(Some(_)) if (lits.isNone()) -> Some(None())
           | Some(Some(existing)) -> Some(lits.map(more -> existing.union(more)))
           }
-        | TPrimValue(TSymbol(), symLits, _) ->
+        | TPrimSymbol(symLits, _) ->
           !symLitsOpt = symLitsOpt match {
           | Some(None()) -> Some(None())
           | None() -> Some(symLits)
@@ -9742,28 +9760,27 @@ extension base class TEnv {
   fun directLiteralSType(e: Expr): ?SType {
     pos = e.pos;
     e.value match {
-    | Number(n) -> Some(TPrimValue::single(TNum(), n.val, pos, n.userVal))
-    | BigInt(n) -> Some(TPrimValue::single(TBigInt(), n.val, pos, n.userVal))
+    | Number(n) -> Some(TPrimNum::single(n.val, pos, n.userVal))
+    | BigInt(n) -> Some(TPrimBigInt::singleNormalized(n.val, pos, n.userVal))
     | EString(n) -> Some(TPrimString::single(n, pos))
-    | Var(Name(_, "true")) -> Some(TPrimValue::single(TBool(), "true", pos))
-    | Var(Name(_, "false")) -> Some(TPrimValue::single(TBool(), "false", pos))
+    | Var(Name(_, "true")) -> Some(TPrimBool::single(true, pos))
+    | Var(Name(_, "false")) -> Some(TPrimBool::single(false, pos))
     | Unop(nuop @ ArithmeticUnaryOperator(), subE) ->
       // '+' only preserves number literals here: unary '+' on a bigint is a
       // runtime TypeError (TS2736 in tsc), so only '-' preserves bigint
       // literals.
-      kindValue = (nuop, subE.value) match {
-      | (_, Number(n)) -> Some((TNum(), n))
-      | (UOMinus(), BigInt(n)) -> Some((TBigInt(), n))
-      | _ -> None()
-      };
-      kindValue.map(kn -> {
-        (kind, n) = kn;
+      (nuop, subE.value) match {
+      | (_, Number(n)) ->
         lit = nuop match {
         | UOPlus() -> n
         | UOMinus() -> n.negated()
         };
-        TPrimValue::single(kind, lit.val, pos, lit.userVal)
-      })
+        Some(TPrimNum::single(lit.val, pos, lit.userVal))
+      | (UOMinus(), BigInt(n)) ->
+        lit = n.negated();
+        Some(TPrimBigInt::singleNormalized(lit.val, pos, lit.userVal))
+      | _ -> None()
+      }
     | _ -> None()
     }
   }

@@ -84,10 +84,7 @@ mutable base class ApplyType(
 
   overridable deferred mutable fun stype(env: this::Env, stype: SType): SType {
     stype match {
-    | x @ TPrimUnit _
-    | x @ TPrimValue _
-    | x @ TPrimString _ ->
-      x
+    | x @ TPrim _ -> x
     | obj @ TObject _ -> this.object(env, obj)
     }
   }
@@ -392,9 +389,7 @@ mutable class MaterializeScratchType(
               stypesOpt.map(stypes ->
                 stypes.mapSTypes(stype ->
                   stype match {
-                  | TPrimValue(k, Some _, primPos) ->
-                    TPrimValue::full(k, primPos)
-                  | TPrimString(_, primPos) -> TPrimString::full(primPos)
+                  | p @ TPrimBoxable _ -> p.widenToFull()
                   | _ -> stype
                   }
                 )

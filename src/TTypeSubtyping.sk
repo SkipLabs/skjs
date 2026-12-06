@@ -187,10 +187,10 @@ base class STErrorOnSType(
 }
 
 base class STErrorOnTPrimValue(
-  prim1: TPrim,
-  prim2: TPrim,
+  prim1: TPrimBoxable,
+  prim2: TPrimBoxable,
   suggestReadonly: ?PosRange = None(),
-) extends STErrorOnSTypeBase<TPrim> {
+) extends STErrorOnSTypeBase<TPrimBoxable> {
   children =
   | STPrimValueFullSpecific()
   | STPrimMissingValue(elt: PrimLiteral)
@@ -1932,7 +1932,7 @@ extension class STypes {
     stypes1: STypes,
     stypes2: STypes,
     objectSub: (TObject, TObject) -> STResult<TObject>,
-    primSubObject: (TPrim, TObject) -> Bool,
+    primSubObject: (TPrimBoxable, TObject) -> Bool,
   ): STResult<STypes> {
     stypes1.stypes.leq(stypes2.stypes, (sty1, sty2O) ->
       sty2O match {
@@ -1944,8 +1944,17 @@ extension class STypes {
         (sty1, sty2) match {
         | (TPrimUnit _, TPrimUnit _) -> STOk()
 
-        | (prim1 @ TPrimValue _, prim2 @ TPrimValue _) ->
-          TPrimValue::isSub(prim1, prim2)
+        | (prim1 @ TPrimBool _, prim2 @ TPrimBool _) ->
+          TPrimBool::isSub(prim1, prim2)
+
+        | (prim1 @ TPrimSymbol _, prim2 @ TPrimSymbol _) ->
+          TPrimSymbol::isSub(prim1, prim2)
+
+        | (prim1 @ TPrimBigInt _, prim2 @ TPrimBigInt _) ->
+          TPrimBigInt::isSub(prim1, prim2)
+
+        | (prim1 @ TPrimNum _, prim2 @ TPrimNum _) ->
+          TPrimNum::isSub(prim1, prim2)
 
         | (prim1 @ TPrimString _, prim2 @ TPrimString _) ->
           TPrimString::isSub(prim1, prim2)
@@ -1968,14 +1977,7 @@ extension class STypes {
         matched = sty1 match {
         | TPrimUnit(TUndefined(), _) ->
           stypes2.any(st -> st is TPrimUnit(TVoid(), _))
-        | prim @ TPrimValue _ ->
-          stypes2.any(st ->
-            st match {
-            | obj2 @ TObject _ -> primSubObject(prim, obj2)
-            | _ -> false
-            }
-          )
-        | prim @ TPrimString _ ->
+        | prim @ TPrimBoxable _ ->
           stypes2.any(st ->
             st match {
             | obj2 @ TObject _ -> primSubObject(prim, obj2)
@@ -2668,7 +2670,7 @@ extension class TType {
   private static fun isSubPrimObject(
     subst: mutable Subst,
     tenv: TEnv,
-    prim: TPrim,
+    prim: TPrimBoxable,
     obj2: TObject,
   ): Bool {
     if (obj2.admitsPrimitives()) return true;
@@ -3113,12 +3115,52 @@ extension class TType {
   }
 }
 
-extension class TPrimValue {
-  static fun isSub(prim1: TPrimValue, prim2: TPrimValue): STResult<TPrim> {
-    invariant(
-      prim1.tag() == prim2.tag(),
-      "TPrimValue::isSub expects to be called with identical tags",
-    );
+extension class TPrimBool {
+  static fun isSub(prim1: TPrimBool, prim2: TPrimBool): STResult<TPrim> {
+    (prim1.val, prim2.val) match {
+    | (_, None()) -> STOk()
+    | (None(), Some _) -> STPrimValueFullSpecific(prim1, prim2)
+    | (Some(b1), Some(b2)) if (b1 == b2) -> STOk()
+    | (Some(b1), Some _) ->
+      STPrimMissingValue(PrimLiteral(prim1.pos, b1.toString()), prim1, prim2)
+    }
+  }
+}
+
+extension class TPrimSymbol {
+  static fun isSub(prim1: TPrimSymbol, prim2: TPrimSymbol): STResult<TPrim> {
+    (prim1.literals, prim2.literals) match {
+    | (_, None()) -> STOk()
+    | (None(), Some _) -> STPrimValueFullSpecific(prim1, prim2)
+    | (Some(lits1), Some(lits2)) ->
+      for (elt in lits1.values()) {
+        if (!lits2.contains(elt.val)) {
+          return STPrimMissingValue(elt, prim1, prim2)
+        }
+      };
+      STOk()
+    }
+  }
+}
+
+extension class TPrimBigInt {
+  static fun isSub(prim1: TPrimBigInt, prim2: TPrimBigInt): STResult<TPrim> {
+    (prim1.literals, prim2.literals) match {
+    | (_, None()) -> STOk()
+    | (None(), Some _) -> STPrimValueFullSpecific(prim1, prim2)
+    | (Some(lits1), Some(lits2)) ->
+      for (elt in lits1.values()) {
+        if (!lits2.contains(elt.val)) {
+          return STPrimMissingValue(elt.asPrimLiteral(), prim1, prim2)
+        }
+      };
+      STOk()
+    }
+  }
+}
+
+extension class TPrimNum {
+  static fun isSub(prim1: TPrimNum, prim2: TPrimNum): STResult<TPrim> {
     (prim1.literals, prim2.literals) match {
     | (_, None()) -> STOk()
     | (None(), Some _) -> STPrimValueFullSpecific(prim1, prim2)

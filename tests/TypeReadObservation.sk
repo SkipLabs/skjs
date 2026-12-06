@@ -88,7 +88,7 @@ fun observationSubst(): mutable SKJS.Subst {
 }
 
 fun observationNumber(): SKJS.TType {
-  SKJS.TType::single(SKJS.TPrimValue::number(SKJS.PosRange::none))
+  SKJS.TType::single(SKJS.TPrimNum::full(SKJS.PosRange::none))
 }
 
 fun observationString(): SKJS.TType {

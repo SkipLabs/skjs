@@ -565,12 +565,10 @@ extension class STypes {
   private static fun primObjCross(
     x: SType,
     other: InternalKeyedArrayMap<STypeTag, SType>,
-    primInhabitsObj: (TPrim, TObject) -> Bool,
+    primInhabitsObj: (TPrimBoxable, TObject) -> Bool,
   ): ?SType {
     (x, other.maybeGet(TagObject())) match {
-    | (p @ TPrimValue _, Some(obj @ TObject _)) ->
-      if (primInhabitsObj(p, obj)) Some(x) else None()
-    | (p @ TPrimString _, Some(obj @ TObject _)) ->
+    | (p @ TPrimBoxable _, Some(obj @ TObject _)) ->
       if (primInhabitsObj(p, obj)) Some(x) else None()
     | _ -> None()
     }
@@ -582,7 +580,7 @@ extension class STypes {
     stypes1: STypes,
     stypes2: STypes,
     meetFields: (TFields, TFields) -> ?TFields,
-    primInhabitsObj: (TPrim, TObject) -> Bool,
+    primInhabitsObj: (TPrimBoxable, TObject) -> Bool,
   ): ?STypes {
     stypes1.stypes.mergeOption(stypes2.stypes, ior ->
       ior match {
@@ -596,8 +594,15 @@ extension class STypes {
             (sty1, sty2) match {
             | (TPrimUnit _, TPrimUnit _) -> Some(sty1)
 
-            | (p1 @ TPrimValue _, p2 @ TPrimValue _) ->
-              TPrimValue::inter(p1, p2)
+            | (p1 @ TPrimBool _, p2 @ TPrimBool _) -> TPrimBool::inter(p1, p2)
+
+            | (p1 @ TPrimSymbol _, p2 @ TPrimSymbol _) ->
+              TPrimSymbol::inter(p1, p2)
+
+            | (p1 @ TPrimBigInt _, p2 @ TPrimBigInt _) ->
+              TPrimBigInt::inter(p1, p2)
+
+            | (p1 @ TPrimNum _, p2 @ TPrimNum _) -> TPrimNum::inter(p1, p2)
 
             | (p1 @ TPrimString _, p2 @ TPrimString _) ->
               TPrimString::inter(p1, p2)
@@ -653,7 +658,7 @@ extension class Clause {
     clause1: Clause,
     clause2: Clause,
     meetFields: (TFields, TFields) -> ?TFields,
-    primInhabitsObj: (TPrim, TObject) -> Bool,
+    primInhabitsObj: (TPrimBoxable, TObject) -> Bool,
   ): ?Clause {
     vars = clause1.vars.union(clause2.vars);
     brands = clause1.brands.union(clause2.brands);
@@ -675,7 +680,7 @@ extension class Clauses {
     clauses1: Clauses,
     clauses2: Clauses,
     meetFields: (TFields, TFields) -> ?TFields,
-    primInhabitsObj: (TPrim, TObject) -> Bool,
+    primInhabitsObj: (TPrimBoxable, TObject) -> Bool,
   ): Clauses {
     result = SortedMap[];
     for (clause1 in clauses1) {
@@ -700,12 +705,8 @@ extension class Clauses {
   }
 }
 
-extension class TPrimValue {
-  static fun inter(t1: TPrimValue, t2: TPrimValue): ?TPrimValue {
-    if (t1.kind != t2.kind) {
-      // Different kinds (e.g. number and string) have no common values
-      return None()
-    };
+extension class TPrimNum {
+  static fun inter(t1: TPrimNum, t2: TPrimNum): ?TPrimNum {
     (t1.literals, t2.literals) match {
     | (_, None()) -> Some(t1)
     | (None(), Some _) -> Some(t2)
@@ -713,10 +714,9 @@ extension class TPrimValue {
       // Two number literal names can denote one double (beyond-precision
       // spellings, issue #781), so number literals meet by value: an empty
       // name intersection is not proof of disjointness.
-      (t1.kind match {
-      | TNum() -> lits1.interMayEqual(lits2, jsNumberLiteralsMayCollide)
-      | _ -> lits1.inter(lits2)
-      }).map(lits -> TPrimValue(t1.kind, Some(lits), t1.pos))
+      lits1.interMayEqual(lits2, jsNumberLiteralsMayCollide).map(lits ->
+        TPrimNum(Some(lits), t1.pos)
+      )
     }
   }
 }
@@ -745,8 +745,14 @@ extension base class SType {
     | (TPrimUnit _, _)
     | (_, TPrimUnit _) ->
       false
-    | (prim1 @ TPrimValue _, prim2 @ TPrimValue _) ->
-      TPrimValue::inter(prim1, prim2).isSome()
+    | (prim1 @ TPrimBool _, prim2 @ TPrimBool _) ->
+      TPrimBool::inter(prim1, prim2).isSome()
+    | (prim1 @ TPrimSymbol _, prim2 @ TPrimSymbol _) ->
+      TPrimSymbol::inter(prim1, prim2).isSome()
+    | (prim1 @ TPrimBigInt _, prim2 @ TPrimBigInt _) ->
+      TPrimBigInt::inter(prim1, prim2).isSome()
+    | (prim1 @ TPrimNum _, prim2 @ TPrimNum _) ->
+      TPrimNum::inter(prim1, prim2).isSome()
     | (prim1 @ TPrimString _, prim2 @ TPrimString _) ->
       // A pattern on either side always overlaps (its language is infinite and
       // the other side is a string type, which can name pattern-matching
@@ -756,14 +762,11 @@ extension base class SType {
       } else {
         TPrimString::inter(prim1, prim2).isSome()
       }
-    | (TPrimString _, TPrimValue _)
-    | (TPrimValue _, TPrimString _) ->
+    | (TPrimBoxable _, TPrimBoxable _) ->
       // Different kinds have no common values.
       false
-    | (prim @ TPrimValue _, obj @ TObject _)
-    | (obj @ TObject _, prim @ TPrimValue _)
-    | (prim @ TPrimString _, obj @ TObject _)
-    | (obj @ TObject _, prim @ TPrimString _) ->
+    | (prim @ TPrimBoxable _, obj @ TObject _)
+    | (obj @ TObject _, prim @ TPrimBoxable _) ->
       // A primitive overlaps `{}` directly, and overlaps a structural object
       // shape only through its boxed class (a value of type `Number` can be a
       // primitive number, whereas `object` and non-primitive object literals
@@ -1032,6 +1035,39 @@ extension class TFields {
     | (None(), Some(index)) ->
       Some(index)
     | (Some(index1), Some(index2)) -> Some(meetIndex(index1, index2))
+    }
+  }
+}
+
+extension class TPrimBool {
+  static fun inter(t1: TPrimBool, t2: TPrimBool): ?TPrimBool {
+    (t1.val, t2.val) match {
+    | (None(), _) -> Some(t2)
+    | (_, None()) -> Some(t1)
+    | (Some(b1), Some(b2)) if (b1 == b2) -> Some(t1)
+    | (Some _, Some _) -> None()
+    }
+  }
+}
+
+extension class TPrimSymbol {
+  static fun inter(t1: TPrimSymbol, t2: TPrimSymbol): ?TPrimSymbol {
+    (t1.literals, t2.literals) match {
+    | (None(), _) -> Some(t2)
+    | (_, None()) -> Some(t1)
+    | (Some(lits1), Some(lits2)) ->
+      lits1.inter(lits2).map(lits -> TPrimSymbol(Some(lits), t1.pos))
+    }
+  }
+}
+
+extension class TPrimBigInt {
+  static fun inter(t1: TPrimBigInt, t2: TPrimBigInt): ?TPrimBigInt {
+    (t1.literals, t2.literals) match {
+    | (None(), _) -> Some(t2)
+    | (_, None()) -> Some(t1)
+    | (Some(lits1), Some(lits2)) ->
+      lits1.inter(lits2).map(lits -> TPrimBigInt(Some(lits), t1.pos))
     }
   }
 }
