@@ -734,7 +734,7 @@ extension class TypeChecker {
       // body on top of the normal `try`/`catch` exit state.
       if (finallyMayFallthrough) {
         finallyScopeOpt.each(finallyScope ->
-          scopeCopy.applyFinallyFallthrough(finallyScope)
+          tcenv.scope.applyFinallyFallthrough(finallyScope)
         )
       };
       // What escapes to an enclosing try is what an exception can leave THIS
