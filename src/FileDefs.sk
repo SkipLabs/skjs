@@ -891,7 +891,6 @@ mutable class FileDefsState private {
       | ExportAs _
       | ExportDefault _
       | ExportEq _
-      | ImportExpr _
       | ExportImport _ ->
         this.fileErrors.push(
           NamingError(

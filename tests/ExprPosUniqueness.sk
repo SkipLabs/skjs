@@ -281,8 +281,7 @@ mutable class ExprPosCollector{
     | SKJS.ExportNames _
     | SKJS.ExportNamesFrom _
     | SKJS.ExportAs _
-    | SKJS.Import _
-    | SKJS.ImportExpr _ ->
+    | SKJS.Import _ ->
       void
     }
   }

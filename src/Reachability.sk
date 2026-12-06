@@ -287,7 +287,6 @@ private fun checkDef(
   | Module _
   | Namespace _
   | Enum _
-  | ImportExpr _
   | TypeDef _
   | ExportNames _
   | ExportNamesFrom _
