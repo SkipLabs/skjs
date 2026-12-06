@@ -382,3 +382,34 @@ function aliasedMethodSwapWithShapeMethod(other: MethodShape): MethodShape {
   raw.m = other.m;
   return o;
 }
+
+// --- Follow-up edge cases: intersections of method-syntax shapes ---
+// When two method-syntax shapes are intersected, their shared method field is
+// stored as an unexpanded `TInter`. `hasTopLevelShapeMethod()` must recurse
+// through `TInter` so carrier-checked subtyping and the `growTVars` guard both
+// apply to intersected shapes.
+
+type InterMethodShape = MethodShape & { m(): number };
+
+function classIntoIntersectedShape(): InterMethodShape {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return carrier;
+}
+
+function inlineLiteralSatisfiedThisIntoIntersectedShape(): InterMethodShape {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return { x: 42, m: readX };
+}
+
+function inlineLiteralUnsatisfiedThisIntoIntersectedShape(): InterMethodShape {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return { m: readX };
+}
+
+function aliasedMethodSwapIntoIntersectedShape(): InterMethodShape {
+  const raw = { x: 42, m: readX };
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  const o: InterMethodShape = raw;
+  raw.m = readY;
+  return o;
+}
