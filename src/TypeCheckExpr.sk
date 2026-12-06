@@ -4975,22 +4975,12 @@ extension class TypeChecker {
                     !plusOnBigInt = true;
                   };
                   TPrimValue(k, None(), primPos)
-                | TPrimValue(k, Some _, primPos) ->
+                | p @ TPrimBoxable _ ->
                   // Invalid for the operator, but still widened so the
                   // TS2736 headline below names base types like tsc
                   // ('a' | bigint reads 'bigint | string').
                   !invalid = true;
-                  TPrimValue(k, None(), primPos)
-                | TPrimBool(Some _, primPos) ->
-                  !invalid = true;
-                  TPrimBool::full(primPos)
-                | TPrimSymbol(Some _, primPos) ->
-                  !invalid = true;
-                  TPrimSymbol::full(primPos)
-                | TPrimString(PDLits _, primPos)
-                | TPrimString(PDMixed _, primPos) ->
-                  !invalid = true;
-                  TPrimString::full(primPos)
+                  p.widenToFull()
                 | _ ->
                   !invalid = true;
                   stype
@@ -7770,11 +7760,7 @@ extension class TypeChecker {
               stypesOpt.map(stypes ->
                 stypes.mapSTypes(stype ->
                   stype match {
-                  | TPrimBool(Some _, primPos) -> TPrimBool::full(primPos)
-                  | TPrimSymbol(Some _, primPos) -> TPrimSymbol::full(primPos)
-                  | TPrimValue(k, Some _, primPos) ->
-                    TPrimValue::full(k, primPos)
-                  | TPrimString(_, primPos) -> TPrimString::full(primPos)
+                  | p @ TPrimBoxable _ -> p.widenToFull()
                   | _ -> stype
                   }
                 )

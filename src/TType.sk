@@ -3190,6 +3190,9 @@ base class TPrimBoxable extends TPrim {
   // key kinds.
   fun asPrimValueKind(): TPrimValueKind;
 
+  // Widen any literal/pattern primitive to its full primitive type.
+  fun widenToFull(): TPrimBoxable;
+
   // The literal set of this primitive (None = the full primitive or a
   // pattern-only string).
   overridable fun primLiterals(): ?PrimLiterals {
@@ -3238,6 +3241,10 @@ class TPrimBool(val: ?Bool) extends SType {
   fun asPrimValueKind(): TPrimValueKind {
     TBool()
   }
+
+  fun widenToFull(): TPrimBoxable {
+    TPrimBool::full(this.pos)
+  }
 }
 
 // The symbol primitive: either the full `symbol` (`literals == None()`) or a
@@ -3257,6 +3264,10 @@ class TPrimSymbol(literals: ?PrimLiterals) extends SType {
 
   fun asPrimValueKind(): TPrimValueKind {
     TSymbol()
+  }
+
+  fun widenToFull(): TPrimBoxable {
+    TPrimSymbol::full(this.pos)
   }
 
   fun primLiterals(): ?PrimLiterals {
@@ -3309,6 +3320,10 @@ class TPrimValue(
     this.kind
   }
 
+  fun widenToFull(): TPrimBoxable {
+    TPrimValue::full(this.kind, this.pos)
+  }
+
   fun primLiterals(): ?PrimLiterals {
     this.literals
   }
@@ -3344,6 +3359,10 @@ class TPrimString(dom: PrimDomain) extends SType {
 
   fun asPrimValueKind(): TPrimValueKind {
     TString()
+  }
+
+  fun widenToFull(): TPrimBoxable {
+    TPrimString::full(this.pos)
   }
 
   fun primLiterals(): ?PrimLiterals {

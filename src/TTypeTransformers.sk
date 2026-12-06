@@ -389,9 +389,7 @@ mutable class MaterializeScratchType(
               stypesOpt.map(stypes ->
                 stypes.mapSTypes(stype ->
                   stype match {
-                  | TPrimValue(k, Some _, primPos) ->
-                    TPrimValue::full(k, primPos)
-                  | TPrimString(_, primPos) -> TPrimString::full(primPos)
+                  | p @ TPrimBoxable _ -> p.widenToFull()
                   | _ -> stype
                   }
                 )
