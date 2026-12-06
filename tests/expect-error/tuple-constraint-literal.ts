@@ -352,14 +352,13 @@ function contravariantConstrainedTVarRejectsMismatch(): void {
 // guards (intersections, abstract constraints, open constraint variables).
 declare function litArr<K extends (2 | 3)[]>(x: K): K;
 function arrayConstraintLiteralElements(): void {
-  // @skjs-expect-error Argument is not assignable to the parameter's type
   let r = litArr([2, 3]);
 }
 
 declare function roLitArr<K extends readonly (2 | 3)[]>(x: K): K;
 function readonlyArrayConstraintLiteralElements(): void {
-  // @skjs-expect-error Argument is not assignable to the parameter's type
   let r = roLitArr([2, 3]);
+  let narrow: readonly 2[] = roLitArr([2]);
 }
 
 declare function pairArr<K extends [0, 1][]>(x: K): K;
@@ -382,12 +381,10 @@ function mixedTupleOrPairArrayConstraint(): void {
 declare function tupOrLitArr<K extends [0, 1] | (2 | 3)[]>(x: K): K;
 function mixedTupleOrLitArraySameArity(): void {
   let okTup = tupOrLitArr([0, 1]);
-  // @skjs-expect-error Argument is not assignable to the parameter's type
   let r = tupOrLitArr([2, 3]);
 }
 
 function mixedTupleOrLitArrayDifferentArity(): void {
-  // @skjs-expect-error Argument is not assignable to the parameter's type
   let r = tupOrLitArr([2, 3, 2]);
 }
 
