@@ -349,12 +349,10 @@ extension class TypeChecker {
       narrowPrim(x -> x is TPrimSymbol _, TPrimSymbol::full(typePos))
     | "string" ->
       narrowPrim(x -> x is TPrimString(_, _), TPrimString::full(typePos))
-    | "number" ->
-      narrowPrim(x -> x is TPrimNum _, TPrimNum::full(typePos))
+    | "number" -> narrowPrim(x -> x is TPrimNum _, TPrimNum::full(typePos))
     | "bigint" ->
       narrowPrim(x -> x is TPrimBigInt _, TPrimBigInt::full(typePos))
-    | "boolean" ->
-      narrowPrim(x -> x is TPrimBool _, TPrimBool::full(typePos))
+    | "boolean" -> narrowPrim(x -> x is TPrimBool _, TPrimBool::full(typePos))
     | "undefined" ->
       filter = x ->
         if (
