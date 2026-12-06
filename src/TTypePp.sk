@@ -307,6 +307,10 @@ fun arrayShorthand(fields: TFields): ?(TType, Bool) {
 
 mutable class TypePp{
   compact: Bool,
+  // Keeps layout on a single line (skipping `branch()` multi-line wrapping)
+  // without compact mode's space-stripping, so display sort keys preserve
+  // whitespace inside string literals and property names verbatim.
+  noWrap: Bool = false,
   // Where emitted type-parameter names are reported, when rendering a
   // diagnostic. None on every other path, which makes the whole mechanism
   // inert outside error rendering.
@@ -386,7 +390,7 @@ mutable class TypePp{
     f1: (mutable this, Int, Margin) ~> void,
     f2: (mutable this, Int, Margin, Margin) -> void,
   ): void {
-    if (this.compact || level > 0) {
+    if (this.compact || this.noWrap || level > 0) {
       f1(this, level, margin);
       return void
     };
@@ -1277,31 +1281,42 @@ mutable class TypePp{
     );
   }
 
+  // Computes a deterministic single-line display sort key without compact
+  // mode's space-stripping (which would collapse `" "` with `""` or
+  // `{ a : T; }` with `{ a: T; }`). Passing `names => this.names` lets the
+  // second diagnostic pass order disambiguated type parameters (`T#1`, `T#2`)
+  // by their assigned ordinals too (recording the same names twice is
+  // deduplicated by `PpNames::assignOrdinals`).
+  private mutable fun renderSortKey(
+    margin: Margin,
+    f: (mutable TypePp, Margin) -> void,
+  ): String {
+    probeMargin = Margin{max_depth => margin.max_depth};
+    probe = mutable TypePp{
+      compact => false,
+      noWrap => true,
+      names => this.names,
+      verbose => this.verbose,
+      substValues => this.substValues,
+      applyType => this.applyType,
+      expandingTVars => this.expandingTVars,
+    };
+    probe.render(pp -> f(pp, probeMargin))
+  }
+
   // Renders an unexpanded intersection in a deterministic order independent of
   // `TType::compare` (which compares `XXHash`). `TInter` holds an
   // `ArraySet<TType>` sorted by hash, so iterating it directly flips output
   // order whenever an unrelated edit shifts a member's hash (e.g. a skolem's
-  // Id). Sort by each member's compact display string instead; passing
-  // `names => this.names` lets the second diagnostic pass order disambiguated
-  // type parameters (`T#1 & T#2`) by their assigned ordinals too (recording
-  // the same names twice is deduplicated by `PpNames::assignOrdinals`).
+  // Id). Sort by each member's unwrapped display string instead.
   private mutable fun inter(
     level: Int,
     margin: Margin,
     tys: ArraySet<TType>,
   ): void {
-    probeMargin = Margin{max_depth => margin.max_depth};
     keyed = mutable Vector<(String, TType)>[];
     for (ity in tys) {
-      probe = mutable TypePp{
-        compact => true,
-        names => this.names,
-        verbose => this.verbose,
-        substValues => this.substValues,
-        applyType => this.applyType,
-        expandingTVars => this.expandingTVars,
-      };
-      key = probe.render(pp -> {
+      key = this.renderSortKey(margin, (pp, probeMargin) -> {
         needsParens = pp.compositeNeedsParens(ity);
         if (needsParens) pp.out(0, probeMargin, "(");
         pp.type(0, probeMargin, ity);

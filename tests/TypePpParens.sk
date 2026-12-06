@@ -156,10 +156,10 @@ fun testInterOrderIndependentOfHash(): void {
   );
 }
 
-// TypePp::inter currently computes sort keys with `compact => true`, which
-// strips spaces outside word-character pairs -- including spaces inside string
-// literals and property names. Members that differ only in such spaces collide
-// on their sort key and fall back to XXHash order.
+// TypePp::inter sorts members by their unwrapped non-compact display string,
+// preserving whitespace inside string literals (`" "` vs `""`) and unquoted
+// property names (`"a "` vs `"a"`) so sort keys never collide and fall back
+// to XXHash order.
 @test
 fun testInterOrderWithWhitespaceMembersIndependentOfHash(): void {
   // 1. String literal arguments differing only in a space (`" "` vs `""`).
@@ -180,13 +180,12 @@ fun testInterOrderWithWhitespaceMembersIndependentOfHash(): void {
   };
   (la1, lb1) = litBelow.fromSome();
   (la2, lb2) = litAbove.fromSome();
-  // FIXME: compact sort keys collide on `Box<"",Cell#T>`, so output flips with XXHash.
   SKTest.expectEq(
     "Box<\" \", Cell#T> & Box<\"\", Cell#T>",
     renderTypeWithDepth(SKJS.TType::unexpandedInter(la1, lb1), 3),
   );
   SKTest.expectEq(
-    "Box<\"\", Cell#T> & Box<\" \", Cell#T>",
+    "Box<\" \", Cell#T> & Box<\"\", Cell#T>",
     renderTypeWithDepth(SKJS.TType::unexpandedInter(la2, lb2), 3),
   );
 
@@ -208,13 +207,12 @@ fun testInterOrderWithWhitespaceMembersIndependentOfHash(): void {
   };
   (pa1, pb1) = propBelow.fromSome();
   (pa2, pb2) = propAbove.fromSome();
-  // FIXME: compact sort keys collide on `{a:Cell#T;}`, so output flips with XXHash.
   SKTest.expectEq(
     "{ a : Cell#T; } & { a: Cell#T; }",
     renderTypeWithDepth(SKJS.TType::unexpandedInter(pa1, pb1), 3),
   );
   SKTest.expectEq(
-    "{ a: Cell#T; } & { a : Cell#T; }",
+    "{ a : Cell#T; } & { a: Cell#T; }",
     renderTypeWithDepth(SKJS.TType::unexpandedInter(pa2, pb2), 3),
   );
 }
