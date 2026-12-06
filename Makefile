@@ -76,6 +76,7 @@ check-sh:
 	bin/ci_classify_changes.sh --selftest
 	devtools/tscert.sh --selftest
 	node devtools/run-tscert.mjs --selftest
+	scripts/check-generated-examples.sh --selftest
 
 # Docker targets: run skargo commands inside the Skip Docker image.
 # Override DOCKER_IMAGE or SKIP_DIR if needed:
@@ -85,7 +86,11 @@ check-sh:
 DOCKER_IMAGE?=skiplabs/skip:latest
 SKIP_DIR?=$(CURDIR)/../skip
 
-DOCKER_ENV_FLAGS=$(if $(UPDATE_EXPECT),-e UPDATE_EXPECT=$(UPDATE_EXPECT))
+DOCKER_ENV_FLAGS= \
+	$(if $(UPDATE_EXPECT),-e UPDATE_EXPECT=$(UPDATE_EXPECT)) \
+	$(if $(SKJS),-e SKJS=$(SKJS)) \
+	$(if $(SKJS_PERF_BUDGET_MS),-e SKJS_PERF_BUDGET_MS=$(SKJS_PERF_BUDGET_MS)) \
+	$(if $(SKJS_PERF_MODULES),-e SKJS_PERF_MODULES=$(SKJS_PERF_MODULES))
 
 ifdef DEVCONTAINER
   DOCKER_RUN =
