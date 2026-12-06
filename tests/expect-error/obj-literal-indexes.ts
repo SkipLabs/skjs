@@ -846,8 +846,8 @@ function testResidualIndexDroppingNamedFieldStillRejected(): void {
 // ============================================================================
 // Tracked local-object synthetic-index escape holes (through-function,
 // through-loop named optional, unannotated alias, and non-bindType / non-Var
-// second-use paths). Pinned here as currently accepted before stripping
-// synthetic indexes on escaped/repeated reads of tracked locals.
+// second-use paths). Synthetic object-literal indexes are stripped on
+// escaped/repeated reads of tracked locals, closing all of these witnesses.
 // ============================================================================
 
 class LoopHiddenBox<T> {
@@ -889,6 +889,8 @@ function readStrIndexMap(m: { [k: string]: string }): string {
 function testThroughFunctionGenericClosureBind(): string {
   const t = {};
   const view = <U>(): { [k: string]: U } => {
+    // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+    // @skjs-expect-error-line2 But this object is declared outside the function
     const f: { [k: string]: U } = t;
     return f;
   };
@@ -901,6 +903,7 @@ function testThroughFunctionGenericClosureBind(): string {
 
 function testThroughFunctionGenericClosureReturn(): string {
   const t = {};
+  // @skjs-expect-error Type of the callback's returned value is not assignable to the expected return type
   const view = <U>(): { [k: string]: U } => t;
   const a = view<number>();
   const b = view<string>();
@@ -911,6 +914,7 @@ function testThroughFunctionGenericClosureReturn(): string {
 
 function testThroughFunctionGenericClosureNamedOpt(): string {
   const t = {};
+  // @skjs-expect-error Type of the callback's returned value is not assignable to the expected return type
   const view = <U>(): { a?: U } => t;
   const a = view<number>();
   const b = view<string>();
@@ -925,6 +929,7 @@ function testThroughLoopHiddenWitnessNamedOpt(boxes: Array<unknown>): void {
   const t = {};
   for (const b of boxes) {
     if (b instanceof LoopHiddenBox) {
+      // @skjs-expect-error Type of value is not assignable to the variable's type annotation
       const f: { a?: typeof b.v } = t;
       if (f.a !== undefined) {
         b.read(f.a);
@@ -939,17 +944,19 @@ function testThroughLoopHiddenWitnessNamedOptCall(boxes: Array<unknown>): void {
   const t = {};
   for (const b of boxes) {
     if (b instanceof LoopHiddenBox) {
+      // @skjs-expect-error Argument is not assignable to the parameter's type
       useLoopHiddenBox(b, t);
     }
   }
 }
 
-// Unannotated alias (`const u = t`) before or after another view bypasses the
-// `localObjects`-keyed second-view gate.
+// Unannotated alias (`const u = t`) before or after another view must not
+// bypass the `localObjects`-keyed second-view gate.
 function testUnannotatedAliasAfterView(): string {
   const t = {};
   const f: { a?: number } = t;
   const u = t;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const g: { [k: string]: string } = u;
   f.a = 42;
   const s = g["a"];
@@ -959,17 +966,20 @@ function testUnannotatedAliasAfterView(): string {
 function testUnannotatedAliasBeforeViews(): string {
   const t = {};
   const u = t;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const f: { a?: number } = u;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const g: { [k: string]: string } = u;
   f.a = 42;
   const s = g["a"];
   return s !== undefined ? s.toUpperCase() : "";
 }
 
-// Non-bindType / non-Var second-use paths bypassing the second-view gate.
+// Non-bindType / non-Var second-use paths must not bypass the second-view gate.
 function testSecondViewViaCallMutWide(): string {
   const t = {};
   const f: { [k: string]: number } = t;
+  // @skjs-expect-error Argument is not assignable to the parameter's type
   mutateWideIndexMap(t);
   const n = f["x"];
   return n !== undefined ? n.toFixed() : "";
@@ -978,12 +988,14 @@ function testSecondViewViaCallMutWide(): string {
 function testSecondViewViaTwoCalls(): string {
   const t = {};
   writeOptNum(t);
+  // @skjs-expect-error Argument is not assignable to the parameter's type
   return readStrIndexMap(t);
 }
 
 function testSecondViewViaCallNamedOptWide(): string {
   const t = {};
   const f: { a?: number } = t;
+  // @skjs-expect-error Argument is not assignable to the parameter's type
   writeWideOptNumOrStr(t);
   const n = f.a;
   return n !== undefined ? n.toFixed() : "";
@@ -992,6 +1004,7 @@ function testSecondViewViaCallNamedOptWide(): string {
 function testUnrecordedCallThenAnnotOptional(): string {
   const t = {};
   writeOptNum(t);
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const g: { a?: string } = t;
   const s = g.a;
   return s !== undefined ? s.toUpperCase() : "";
@@ -1001,6 +1014,7 @@ function testSecondViewViaReturn(): { [k: string]: string } {
   const t = {};
   const f: { a?: number } = t;
   f.a = 42;
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return t;
 }
 
@@ -1008,6 +1022,7 @@ function testSecondViewViaAssignment(): string {
   const t = {};
   const f: { a?: number } = t;
   const box: { m: { [k: string]: string } } = { m: {} };
+  // @skjs-expect-error Type is not assignable to the assignment target's type
   box.m = t;
   f.a = 42;
   const s = box.m["a"];
@@ -1017,6 +1032,7 @@ function testSecondViewViaAssignment(): string {
 function testSecondViewViaTernary(c: boolean): string {
   const t = {};
   const f: { a?: number } = t;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const g: { [k: string]: string } = c ? t : {};
   f.a = 42;
   const s = g["a"];
@@ -1026,6 +1042,7 @@ function testSecondViewViaTernary(c: boolean): string {
 function testSecondViewViaEmbeddedObject(): string {
   const t = {};
   const f: { a?: number } = t;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const o: { m: { [k: string]: string } } = { m: t };
   f.a = 42;
   const s = o.m["a"];
@@ -1036,6 +1053,7 @@ function testSecondViewViaTrackedContainerProp(): string {
   const t = {};
   const o = { a: t };
   const f: { a?: number } = o.a;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const g: { [k: string]: string } = o.a;
   f.a = 42;
   const s = g["a"];
@@ -1044,6 +1062,7 @@ function testSecondViewViaTrackedContainerProp(): string {
 
 function testSecondViewViaTuple(): string {
   const t = {};
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const pair: [{ a?: number }, { [k: string]: string }] = [t, t];
   pair[0].a = 42;
   const s = pair[1]["a"];
@@ -1053,6 +1072,7 @@ function testSecondViewViaTuple(): string {
 function testSecondViewViaAsCast(): string {
   const t = {};
   const f: { a?: number } = t;
+  // @skjs-expect-error This 'as' cast is unsound: the source type is not assignable to the target type
   const g = t as { [k: string]: string };
   f.a = 42;
   const s = g["a"];
@@ -1062,6 +1082,7 @@ function testSecondViewViaAsCast(): string {
 function testSecondViewViaSatisfies(): void {
   const t = {};
   const f: { a?: number } = t;
+  // @skjs-expect-error Type does not satisfy the expected type
   const g = t satisfies { [k: string]: string };
 }
 
