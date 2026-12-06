@@ -569,20 +569,33 @@ function testClosedMutableFieldIntoMutableIndex(
 function testClosedOfAsConstDisplay(): void {
   const lit = { a: 1 } as const;
   const x: Closed<typeof lit> = { a: 1 };
-  // Pre-fix: `typeof lit` has unexpandedType = None(), so closedObjectFrom
-  // stamps `Closed<inner>` over the already-closed object, double-wrapping it.
+  __SKJS_show_expanded(x, "Closed<{ readonly a: 1; }>");
   // @skjs-expect-error Type of value is not assignable to the variable's type annotation
-  // @skjs-expect-error-line2 Type 'Closed<Closed<{ readonly a: 1; }>>'
+  // @skjs-expect-error-line2 Type 'Closed<{ readonly a: 1; }>'
+  // @skjs-expect-error-line3 is not assignable to type 'number'
+  const n: number = x;
+}
+
+type ManualClosedAlias = {
+  readonly a: 1;
+  readonly [k: string]: never;
+  readonly [s: symbol]: never;
+};
+
+function testClosedOfManualClosedAliasDisplay(
+  x: Closed<ManualClosedAlias>,
+): void {
+  // Closing a named alias over an already-closed object preserves `Closed<Alias>`.
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  // @skjs-expect-error-line2 Type 'Closed<ManualClosedAlias>'
   // @skjs-expect-error-line3 is not assignable to type 'number'
   const n: number = x;
 }
 
 function testClosedOfClosedUnionDisplay(): void {
   const x: Closed<Closed<{ a: number }> | Closed<{ b: string }>> = { a: 1 };
-  // Pre-fix: union of already-closed branches has unexpandedType = None(), so
-  // closedObjectFrom double-wraps the display.
   // @skjs-expect-error Type of value is not assignable to the variable's type annotation
-  // @skjs-expect-error-line2 Type 'Closed<Closed<{ a: ...; }> | Closed<{ b: ...; }>>'
+  // @skjs-expect-error-line2 Type 'Closed<{ a: number; }> | Closed<{ b: string; }>'
   // @skjs-expect-error-line3 is not assignable to type 'number'
   const n: number = x;
 }

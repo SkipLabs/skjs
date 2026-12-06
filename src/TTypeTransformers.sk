@@ -398,8 +398,20 @@ mutable class MaterializeScratchType(
       }
     | TSInst(name, targs) -> Success(TSInst(name, this.targs(env, targs)))
     | tInter @ TInter _ -> tInter.map(x -> this.type(env, x))
-    | TClosed(pos, inner) -> Success(TClosed(pos, this.type(env, inner)))
-    | TAwaited(pos, inner) -> Success(TAwaited(pos, this.type(env, inner)))
+    | TClosed(pos, inner) ->
+      mapped = this.type(env, inner);
+      unwrapped = mapped.getSingleClosed() match {
+      | Some(TClosed(_, innerInner)) -> innerInner
+      | None() -> mapped
+      };
+      Success(TClosed(pos, unwrapped))
+    | TAwaited(pos, inner) ->
+      mapped = this.type(env, inner);
+      unwrapped = mapped.getSingleAwaited() match {
+      | Some(TAwaited(_, innerInner)) -> innerInner
+      | None() -> mapped
+      };
+      Success(TAwaited(pos, unwrapped))
     | TWritablePatch(pos, inner) ->
       Success(TWritablePatch(pos, this.type(env, inner)))
     | TAssignMerge(pos, target, sources) ->
