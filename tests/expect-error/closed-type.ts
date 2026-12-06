@@ -802,3 +802,66 @@ function testClosedOpenUnionDestructuringMissingKey(
   // @skjs-expect-error-line3 This key is provably absent: its covering index signature is never
   const { b } = x;
 }
+
+// ============================================================================
+// Closed / never-index source into mutable targets (SkipLabs/skjs#803):
+// Pinning current behavior for Closed<T> / never-valued source indexes into
+// mutable index signatures and mutable optional fields.
+// ============================================================================
+
+function testNeverIndexSourceIntoMutableIndex(x: {
+  a: number;
+  readonly [k: string]: never;
+}): void {
+  // Currently prints raw `Type 'number' is not assignable to type 'never'`.
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  // @skjs-expect-error-line2 Type 'number'
+  // @skjs-expect-error-line3 is not assignable to type 'never'
+  // @skjs-expect-error-line4 This would not be an error if this field were readonly
+  const m: { [k: string]: number } = x;
+}
+
+function testClosedIntoMutableNumberIndex(
+  x: Closed<{ readonly a: number }>,
+): void {
+  // Currently prints raw `Type 'number' is not assignable to type 'never'`.
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  // @skjs-expect-error-line2 Type 'number'
+  // @skjs-expect-error-line3 is not assignable to type 'never'
+  // @skjs-expect-error-line4 This would not be an error if this field were readonly
+  const m: { [k: number]: number } = x;
+}
+
+function testClosedIntoMutableOptionalField(
+  x: Closed<{ readonly a: number }>,
+): void {
+  // Currently prints raw `Type 'number' is not assignable to type 'never'` without naming `b`.
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  // @skjs-expect-error-line2 Type 'number'
+  // @skjs-expect-error-line3 is not assignable to type 'never'
+  // @skjs-expect-error-line4 This would not be an error if this field were readonly
+  const o: { readonly a: number; b?: number } = x;
+}
+
+function testClosedIntoMutableOptionalSymbolField(
+  x: Closed<{ readonly a: number }>,
+): void {
+  // Currently prints raw `Type 'number' is not assignable to type 'never'` without naming `[typeof sym]`.
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  // @skjs-expect-error-line2 Type 'number'
+  // @skjs-expect-error-line3 is not assignable to type 'never'
+  // @skjs-expect-error-line4 This would not be an error if this field were readonly
+  const o: { readonly a: number; [sym]?: number } = x;
+}
+
+function testNeverIndexSourceIntoMutableOptionalField(x: {
+  readonly a: number;
+  readonly [k: string]: never;
+}): void {
+  // Currently prints raw `Type 'number' is not assignable to type 'never'` without naming `b`.
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  // @skjs-expect-error-line2 Type 'number'
+  // @skjs-expect-error-line3 is not assignable to type 'never'
+  // @skjs-expect-error-line4 This would not be an error if this field were readonly
+  const o: { readonly a: number; b?: number } = x;
+}

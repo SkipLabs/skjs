@@ -430,6 +430,101 @@ fun testClosedExcessAndNeverIndexSubtypingDetail(): void {
   );
 }
 
+@test
+fun testClosedSourceIntoMutableTargetsSubtypingDetail(): void {
+  // Closed<T> into mutable string index signature: currently prints raw
+  // `Type 'number' is not assignable to type 'never'` at default detail.
+  closedIntoMutableIndex =
+    "function f(x: Closed<{ a: number }>): { [k: string]: number } {\n" +
+    "  return x;\n" +
+    "}\n";
+  SKTest.expectEq(
+    renderSingleSubtypingErrorAt(
+      closedIntoMutableIndex,
+      SKJS.STErrorDetail::default,
+    ),
+    Array[
+      "Type 'number'",
+      "is not assignable to type 'never'",
+      "This would not be an error if this field were readonly",
+    ],
+    "default detail for Closed<T> into mutable index",
+  );
+
+  // Never-valued source index into mutable index signature.
+  neverIntoMutableIndex =
+    "function f(x: { a: number; readonly [k: string]: never }): { [k: string]: number } {\n" +
+    "  return x;\n" +
+    "}\n";
+  SKTest.expectEq(
+    renderSingleSubtypingErrorAt(
+      neverIntoMutableIndex,
+      SKJS.STErrorDetail::default,
+    ),
+    Array[
+      "Type 'number'",
+      "is not assignable to type 'never'",
+      "This would not be an error if this field were readonly",
+    ],
+    "default detail for never-index source into mutable index",
+  );
+
+  // Closed<T> into mutable optional string field.
+  closedIntoMutableOptField =
+    "function f(x: Closed<{ readonly a: number }>): { readonly a: number; b?: number } {\n" +
+    "  return x;\n" +
+    "}\n";
+  SKTest.expectEq(
+    renderSingleSubtypingErrorAt(
+      closedIntoMutableOptField,
+      SKJS.STErrorDetail::default,
+    ),
+    Array[
+      "Type 'number'",
+      "is not assignable to type 'never'",
+      "This would not be an error if this field were readonly",
+    ],
+    "default detail for Closed<T> into mutable optional field",
+  );
+
+  // Closed<T> into mutable optional unique-symbol field.
+  closedIntoMutableOptSym =
+    "declare const sym: unique symbol;\n" +
+    "function f(x: Closed<{ readonly a: number }>): { readonly a: number; [sym]?: number } {\n" +
+    "  return x;\n" +
+    "}\n";
+  SKTest.expectEq(
+    renderSingleSubtypingErrorAt(
+      closedIntoMutableOptSym,
+      SKJS.STErrorDetail::default,
+    ),
+    Array[
+      "Type 'number'",
+      "is not assignable to type 'never'",
+      "This would not be an error if this field were readonly",
+    ],
+    "default detail for Closed<T> into mutable optional symbol field",
+  );
+
+  // Never-valued source index into mutable optional field.
+  neverIntoMutableOptField =
+    "function f(x: { readonly a: number; readonly [k: string]: never }): { readonly a: number; b?: number } {\n" +
+    "  return x;\n" +
+    "}\n";
+  SKTest.expectEq(
+    renderSingleSubtypingErrorAt(
+      neverIntoMutableOptField,
+      SKJS.STErrorDetail::default,
+    ),
+    Array[
+      "Type 'number'",
+      "is not assignable to type 'never'",
+      "This would not be an error if this field were readonly",
+    ],
+    "default detail for never-index source into mutable optional field",
+  );
+}
+
 fun singleErrorMessages(source: String): Array<String> {
   virtualPath = "/virtual/error-detail-test.ts";
   fs = SKJS.OverlayFs{
