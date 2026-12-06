@@ -431,3 +431,84 @@ type BadInferAs = {
   // @skjs-expect-error The 'infer' keyword is not yet supported by SKJS
   [K in "a" as K extends infer U ? U : never]: number;
 };
+
+// 19. Nested abstract type parameters in mapped-type `as` conditionals
+//     are detected as abstract and rejected with SKJS9020 outside alias
+//     validation rather than silently evaluating to the false branch (SkipLabs/skjs#76).
+function nestedAbstractObjAs<T>(x: {
+  // @skjs-expect-error Conditional types with abstract operands in a mapped type 'as' clause are not yet supported by SKJS
+  [K in "a" as { readonly v: T } extends { readonly v: string }
+    ? K
+    : never]: number;
+}): void {
+  void x;
+}
+
+function nestedAbstractArrAs<T>(x: {
+  // @skjs-expect-error Conditional types with abstract operands in a mapped type 'as' clause are not yet supported by SKJS
+  [K in "a" as T[] extends string[] ? never : K]: number;
+}): void {
+  void x;
+}
+
+function nestedAbstractFnAs<T>(x: {
+  // @skjs-expect-error Conditional types with abstract operands in a mapped type 'as' clause are not yet supported by SKJS
+  [K in "a" as ((v: T) => void) extends (v: string) => void
+    ? K
+    : never]: number;
+}): void {
+  void x;
+}
+
+// Generic function type `<U>(x: U) => U` has only a *bound* type parameter `U`
+// (not a free outer abstract `TParam`), so it MUST remain concrete.
+type KeepIfGenericId<F> = {
+  [K in "a" as F extends <U>(x: U) => U ? K : never]: number;
+};
+function boundTParamIsConcrete(x: KeepIfGenericId<<V>(x: V) => V>): number {
+  return x.a;
+}
+
+// Generic type alias with nested abstract `T` defers during alias validation
+// and evaluates concretely at instantiation sites.
+type AliasNestedAbstract<T> = {
+  [K in "a" as { readonly v: T } extends { readonly v: string }
+    ? K
+    : never]: number;
+};
+function aliasNestedAbstractInst(
+  ok: AliasNestedAbstract<string>,
+  empty: AliasNestedAbstract<number>,
+): number {
+  __SKJS_show_expanded(empty, "{}");
+  return ok.a;
+}
+
+// 20. Naked type parameter distribution in mapped-type `as` conditionals
+//     distributes over all concrete union members (including non-PropertyKey
+//     unions and `boolean` = `true | false`), while non-naked `[U]` stays
+//     non-distributive (SkipLabs/skjs#76).
+type KeepIfStr<U> = { [K in "a" as U extends string ? K : never]: number };
+type KeepIfTrue<U> = { [K in "a" as U extends true ? K : never]: number };
+type MapBool<U> = { [K in "x" as U extends true ? "yes" : "no"]: number };
+type KeepIfHasA<U> = {
+  [K in "a" as U extends { readonly a: number } ? K : never]: number;
+};
+// Tuple-wrapped `[U] extends [string]` is non-naked and must NOT distribute.
+type NonDistKeepIfStr<U> = {
+  [K in "a" as [U] extends [string] ? K : never]: number;
+};
+
+function testNonPropertyKeyDist(
+  sNull: KeepIfStr<"x" | null>,
+  bTrue: KeepIfTrue<boolean>,
+  bMap: MapBool<boolean>,
+  objU: KeepIfHasA<{ readonly a: number } | { readonly b: string }>,
+  nonDist: NonDistKeepIfStr<"x" | null>,
+): void {
+  __SKJS_show_expanded(sNull, "{ a: number; }");
+  __SKJS_show_expanded(bTrue, "{ a: number; }");
+  __SKJS_show_expanded(bMap, "{ no: number; yes: number; }");
+  __SKJS_show_expanded(objU, "{ a: number; }");
+  __SKJS_show_expanded(nonDist, "{}");
+}
