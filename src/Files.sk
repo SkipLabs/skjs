@@ -124,6 +124,11 @@ class Files(
       return Failure("No source files!");
     };
     !importStubs = importStubs.map(dir -> Path.resolve(dir));
+    for (dir in importStubs) {
+      if (!fs.isDirectory(dir)) {
+        return Failure(`Import stubs directory does not exist: ${dir}`)
+      }
+    };
     builtinsRel = "@types/skjs/index.d.ts";
     foundBuiltins: ?(Int, String) = None();
     for (i => dir in importStubs) {

@@ -1066,7 +1066,7 @@ fun testFilesCreateMissingImportStubsDir(): void {
   );
   context = SKStore.Context::mcreate{};
 
-  // Pre-fix: a non-existent second --import-stubs directory is not validated.
+  // Every --import-stubs entry must be an existing directory.
   SKJS.Files::create(
     context,
     fs,
@@ -1074,11 +1074,13 @@ fun testFilesCreateMissingImportStubsDir(): void {
     Array["/proj/src/app.ts"],
     Array["/skjs-stubs", "/does-not-exist"],
   ) match {
-  | Success(_) -> void
   | Failure(msg) ->
-    SKTest.fail(
-      `pre-fix: expected missing stub dir to be unvalidated, got: ${msg}`,
+    SKTest.expectTrue(
+      msg.contains("Import stubs directory does not exist: /does-not-exist"),
+      `expected missing import stubs dir error, got: ${msg}`,
     )
+  | Success(_) ->
+    SKTest.fail("expected Failure for non-existent --import-stubs directory")
   };
 }
 
