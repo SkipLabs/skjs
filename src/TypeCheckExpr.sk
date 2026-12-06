@@ -5682,6 +5682,7 @@ extension class TypeChecker {
         // just as for the right operand of && or ||.
         fallbackScope = tcenv.mcreateSubScope{isLoop => false};
         (ty2, stable2) = tcenv.withScope(fallbackScope, () -> {
+          this.evalNullish(tcenv, e1);
           t2 = this.expr(tcenv, e2, mostPrecise);
           (t2, this.stableAliasExprType(tcenv, e2, t2))
         });
@@ -8506,7 +8507,11 @@ extension class TypeChecker {
     setter = this.compoundSetter(tcenv, target);
     branch = tcenv.mcreateSubScope{isLoop => false};
     (rhsType, stableRhs) = tcenv.withScope(branch, () -> {
-      if (!nullish) this.evalCond(tcenv, target, continuationTarget);
+      if (nullish) {
+        this.evalNullish(tcenv, target)
+      } else {
+        this.evalCond(tcenv, target, continuationTarget)
+      };
       rType = this.expr(tcenv, rhs, true);
       sRhs = this.stableAliasExprType(tcenv, rhs, rType);
       if (!nullish && this.truthiness is TBoolean()) {

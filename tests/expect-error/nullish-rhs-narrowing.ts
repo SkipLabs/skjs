@@ -1,7 +1,7 @@
-// Pinning tests for RHS narrowing on nullish coalescing (`??`) and nullish
-// coalescing assignment (`??=`). On the fallback path, the LHS is known to be
-// nullish (`null | undefined`), while calls and alias writes in the RHS must
-// still invalidate mutable/field refinements soundly.
+// Tests for RHS narrowing on nullish coalescing (`??`) and nullish coalescing
+// assignment (`??=`). On the fallback path, the LHS is narrowed to its nullish
+// part (`null | undefined`), while calls and alias writes in the RHS still
+// invalidate mutable/field refinements soundly.
 
 function takesNull(x: null): string {
   return "null";
@@ -25,38 +25,31 @@ function runNullAfterWrite(_sideEffect: string, x: null): string {
 
 // 1. Local variable narrowing on `??` fallback path.
 function localStringOrNull(x: string | null): string {
-  // @skjs-expect-error Argument is not assignable to the parameter's type
   return x ?? takesNull(x);
 }
 
 function localStringOrUndef(x: string | undefined): string {
-  // @skjs-expect-error Argument is not assignable to the parameter's type
   return x ?? takesUndef(x);
 }
 
 function localStringOrNullOrUndef(x: string | null | undefined): string {
-  // @skjs-expect-error Argument is not assignable to the parameter's type
   return x ?? takesNullish(x);
 }
 
 function localNullOrUndefSplit(x: string | null | undefined): string {
-  // @skjs-expect-error Argument is not assignable to the parameter's type
   return x ?? (x === null ? "null" : takesUndef(x));
 }
 
 function localUnknown(x: unknown): unknown {
-  // @skjs-expect-error Argument is not assignable to the parameter's type
   return x ?? takesNullish(x);
 }
 
 // 2. Direct property narrowing on `??` fallback path.
 function fieldStringOrNull(o: { v: string | null }): string {
-  // @skjs-expect-error Argument is not assignable to the parameter's type
   return o.v ?? takesNull(o.v);
 }
 
 function fieldOptional(o: { v?: string }): string {
-  // @skjs-expect-error Argument is not assignable to the parameter's type
   return o.v ?? takesUndef(o.v);
 }
 
@@ -69,18 +62,15 @@ function useB(u: { kind: "b"; v: null; bVal: number }): string {
 }
 
 function fieldDiscriminatedUnion(u: TaggedNullish): string {
-  // @skjs-expect-error Argument is not assignable to the parameter's type
   return u.v ?? useB(u);
 }
 
 // 3. Nullish coalescing assignment (`??=`) RHS narrowing.
 function assignLocalNullish(x: string | null): string {
-  // @skjs-expect-error Argument is not assignable to the parameter's type
   return (x ??= takesNull(x));
 }
 
 function assignFieldNullish(o: { v: string | null }): string {
-  // @skjs-expect-error Argument is not assignable to the parameter's type
   return (o.v ??= takesNull(o.v));
 }
 
