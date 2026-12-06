@@ -4117,8 +4117,8 @@ base class TEnv{
           };
           !this.typeofValues = this.typeofValues.set(varName.value);
           return this.unannotatedVarType(tcenvb, kind, varName, declName, init)
-        | FDVar(VDKConst(), declName, None(), None(), true) ->
-          return TType::ambientConstantPlaceholder(varName.pos, declName)
+        | FDVar(kind, declName, None(), None(), true) ->
+          return TType::ambientBindingPlaceholder(varName.pos, kind, declName)
         | FDVar _ -> !sawValueDef = true
         // EnumMemberDef is only synthesized in type position, never returned
         // by a value-position (typeOnly=false) lookup.

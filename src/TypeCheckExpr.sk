@@ -4034,18 +4034,18 @@ extension class TypeChecker {
               };
               break type match {
               | None() ->
-                if (isAmbient && kind is VDKConst() && value is None()) {
-                  TType::ambientConstantPlaceholder(pos, name)
+                if (isAmbient && value is None()) {
+                  TType::ambientBindingPlaceholder(pos, kind, name)
                 } else if (this.allowToplevelLetVar && !(kind is VDKConst _)) {
                   // `allowToplevelLetVar`: a top-level let/var reference reads
                   // at its (widened) initializer's type.
                   value match {
                   | Some(init) -> this.toplevelVarInitType(tcenv, local, init)
-                  | None() -> this.newTVar(tcenv, pos, FromUntypedVar(pos))
+                  | None() -> TType::bottom(pos)
                   }
                 } else {
                   value match {
-                  | None() -> this.newTVar(tcenv, pos, FromUntypedVar(pos))
+                  | None() -> TType::bottom(pos)
                   | Some(init) ->
                     ((init.value match {
                     | AsConst(sub) -> this.maybeAsConstType(tcenv, sub)
@@ -7396,7 +7396,7 @@ extension class TypeChecker {
   ): void {
     for (def in this.defMap.getAll(tcenv, n, false, false)) {
       def match {
-      | FDVar(kind, _, type, value, _) ->
+      | FDVar(kind, declName, type, value, isAmbient) ->
         target = type match {
         | Some(t) ->
           (this with {suppressTypeWarnings => true}).normalize(
@@ -7408,6 +7408,8 @@ extension class TypeChecker {
         | None() ->
           value match {
           | Some(e) -> this.toplevelVarInitType(tcenv, n, e)
+          | None() if (isAmbient) ->
+            TType::ambientBindingPlaceholder(n.pos, kind, declName)
           | None() -> TType::top(n.pos)
           }
         };
