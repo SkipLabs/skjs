@@ -1,6 +1,7 @@
 // Regression tests for cross-module declaration-identity guards in TEnv:
 //   - subtypingHeadDepth (TypeDefinitionIdentity pairs vs mention strings)
 //   - instantiatingTParams (TypeDefinitionIdentity vs bare alias name)
+//   - typeofValues / typeofVisited (declaration `(FPath, String)` vs bare name)
 module SKJSTests;
 
 private fun checkVirtualProject(
@@ -181,6 +182,75 @@ fun testInstantiatingTParamsCrossModuleDefaultCycle(): void {
       "Type instantiation is excessively deep and possibly infinite",
     ),
     `unexpected diagnostic:\n${mainErrors[0]}`,
+  )
+}
+
+@test
+fun testTypeofValuesAcyclicCrossModuleSameName(): void {
+  // Acyclic cross-module `typeof` chain visiting two distinct `const val`
+  // declarations: main.ts's `val` -> b.ts's `helper` -> a.ts's `val`.
+  // `tsc --strict` accepts this with zero errors.
+  sources = Array[
+    ("a.ts", "export const val: number = 1;\n"),
+    (
+      "b.ts",
+      "import { val } from \"./a.js\";\n" +
+        "export const helper: typeof val = val;\n",
+    ),
+    (
+      "main.ts",
+      "import { helper } from \"./b.js\";\n" +
+        "export const val: typeof helper = helper;\n" +
+        "export const check: typeof val = 1;\n",
+    ),
+  ];
+  errors = checkVirtualProject(sources);
+  mainErrors = errors["main.ts"];
+  // Pre-fix pin: typeofValues keys on bare mention string "val", so resolving
+  // `check: typeof val` falsely reports TS2502 when reaching a.ts's `val`.
+  SKTest.expectTrue(
+    mainErrors.any(e ->
+      e.contains(
+        "'val' is referenced directly or indirectly in its own type annotation",
+      )
+    ),
+    `expected pre-fix TS2502 error in main.ts, got:\n${mainErrors.join("\n")}`,
+  )
+}
+
+@test
+fun testCircularTypeDefThroughCrossModuleSameNameTypeof(): void {
+  // True circular type alias through two distinct same-named `const v`
+  // declarations across modules: main.R = typeof main.v -> b.b -> a.v: R.
+  // `tsc --strict` reports TS2456 ("Type alias 'R' circularly references itself").
+  sources = Array[
+    (
+      "a.ts",
+      "import type { R } from \"./main.js\";\n" +
+        "export declare const v: R;\n",
+    ),
+    (
+      "b.ts",
+      "import { v } from \"./a.js\";\n" + "export declare const b: typeof v;\n",
+    ),
+    (
+      "main.ts",
+      "import { b } from \"./b.js\";\n" +
+        "declare const v: typeof b;\n" +
+        "export type R = typeof v;\n",
+    ),
+  ];
+  errors = checkVirtualProject(sources);
+  mainErrors = errors["main.ts"];
+  // Pre-fix pin: requiresTypeDef's typeofVisited keys on bare "v", so it stops
+  // before reaching a.ts's `v: R` and misses TS2456 on `R`.
+  SKTest.expectFalse(
+    mainErrors.any(e ->
+      e.contains("Type alias 'R' circularly references itself")
+    ),
+    `expected pre-fix check to miss TS2456 on R, got:\n${mainErrors.join(
+      "\n",
+    )}`,
   )
 }
 
