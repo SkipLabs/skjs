@@ -31,6 +31,7 @@ function forContinueIncrThrowsFallsThroughFunction(): number {
         continue;
       }
     } finally {
+      // @skjs-expect-warning Unsafe usage of 'break' in 'finally' block
       break;
     }
   }
@@ -44,6 +45,7 @@ function forContinueIncrThrowsInIfBranch(x: string | number): string {
           continue;
         }
       } finally {
+        // @skjs-expect-warning Unsafe usage of 'break' in 'finally' block
         break;
       }
     }
@@ -65,6 +67,7 @@ async function awaitThrowsInIfBranch(
           await p;
         }
       } finally {
+        // @skjs-expect-warning Unsafe usage of 'break' in 'finally' block
         break;
       }
     }
@@ -85,6 +88,7 @@ function spreadThrowsInIfBranch(
           const _a = [...iter];
         }
       } finally {
+        // @skjs-expect-warning Unsafe usage of 'break' in 'finally' block
         break;
       }
     }
