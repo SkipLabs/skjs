@@ -11,8 +11,40 @@ fun renderType(ty: SKJS.TType): String {
   SKJS.rawPrettyPrint(false, pp -> pp.type(0, SKJS.Margin{}, ty))
 }
 
+fun renderTypeWithDepth(ty: SKJS.TType, max_depth: Int): String {
+  SKJS.rawPrettyPrint(false, pp -> pp.type(0, SKJS.Margin{max_depth}, ty))
+}
+
 fun namedInst(name: String): SKJS.TType {
   SKJS.TType::inst(SKJS.Name(SKJS.PosRange::none, name), SKJS.TArgs(Array[]))
+}
+
+fun genericInst(name: String, targs: Array<SKJS.TType>): SKJS.TType {
+  SKJS.TType::inst(SKJS.Name(SKJS.PosRange::none, name), SKJS.TArgs(targs))
+}
+
+fun stringLiteral(val: String): SKJS.TType {
+  pos = SKJS.PosRange::none;
+  lits = SKJS.PrimLiterals::ofSet(SortedSet[val], pos).fromSome();
+  SKJS.TType::single(SKJS.TPrimString(SKJS.PDLits(lits), pos))
+}
+
+fun singleFieldObject(fieldName: String, fieldTy: SKJS.TType): SKJS.TType {
+  pos = SKJS.PosRange::none;
+  fields = SKJS.TFields::create{
+    fields => mutable Map[
+      SKJS.FieldNameString(fieldName) => SKJS.TField{
+        name => SKJS.FieldNameString(fieldName),
+        isOptional => false,
+        get => fieldTy,
+        set => fieldTy,
+        access => SKJS.FAPublic(),
+        mayBeOmittedByCopy => false,
+        pos,
+      },
+    ],
+  };
+  SKJS.TType::single(SKJS.TObject::createSingleBranch(fields, None(), pos))
 }
 
 fun numberLiteralUnion(): SKJS.TType {
@@ -121,6 +153,69 @@ fun testInterOrderIndependentOfHash(): void {
   SKTest.expectEq(
     "Cell#T & number",
     renderType(SKJS.TType::unexpandedInter(tpAbove, num)),
+  );
+}
+
+// TypePp::inter currently computes sort keys with `compact => true`, which
+// strips spaces outside word-character pairs -- including spaces inside string
+// literals and property names. Members that differ only in such spaces collide
+// on their sort key and fall back to XXHash order.
+@test
+fun testInterOrderWithWhitespaceMembersIndependentOfHash(): void {
+  // 1. String literal arguments differing only in a space (`" "` vs `""`).
+  litBelow: ?(SKJS.TType, SKJS.TType) = None();
+  litAbove: ?(SKJS.TType, SKJS.TType) = None();
+  i = 0;
+  while (litBelow.isNone() || litAbove.isNone()) {
+    tp = tparamType("Cell#T", `ws-lit:${i}`);
+    a = genericInst("Box", Array[stringLiteral(" "), tp]);
+    b = genericInst("Box", Array[stringLiteral(""), tp]);
+    if (litBelow.isNone() && a < b) !litBelow = Some((a, b));
+    if (litAbove.isNone() && a > b) !litAbove = Some((a, b));
+    !i = i + 1;
+    invariant(
+      i < 100000,
+      "failed to find hashes straddling Box<\" \"> vs Box<\"\">",
+    )
+  };
+  (la1, lb1) = litBelow.fromSome();
+  (la2, lb2) = litAbove.fromSome();
+  // FIXME: compact sort keys collide on `Box<"",Cell#T>`, so output flips with XXHash.
+  SKTest.expectEq(
+    "Box<\" \", Cell#T> & Box<\"\", Cell#T>",
+    renderTypeWithDepth(SKJS.TType::unexpandedInter(la1, lb1), 3),
+  );
+  SKTest.expectEq(
+    "Box<\"\", Cell#T> & Box<\" \", Cell#T>",
+    renderTypeWithDepth(SKJS.TType::unexpandedInter(la2, lb2), 3),
+  );
+
+  // 2. Unquoted property names differing only in a trailing space (`"a "` vs `"a"`).
+  propBelow: ?(SKJS.TType, SKJS.TType) = None();
+  propAbove: ?(SKJS.TType, SKJS.TType) = None();
+  !i = 0;
+  while (propBelow.isNone() || propAbove.isNone()) {
+    tp = tparamType("Cell#T", `ws-prop:${i}`);
+    a = singleFieldObject("a ", tp);
+    b = singleFieldObject("a", tp);
+    if (propBelow.isNone() && a < b) !propBelow = Some((a, b));
+    if (propAbove.isNone() && a > b) !propAbove = Some((a, b));
+    !i = i + 1;
+    invariant(
+      i < 100000,
+      "failed to find hashes straddling { a : ... } vs { a: ... }",
+    )
+  };
+  (pa1, pb1) = propBelow.fromSome();
+  (pa2, pb2) = propAbove.fromSome();
+  // FIXME: compact sort keys collide on `{a:Cell#T;}`, so output flips with XXHash.
+  SKTest.expectEq(
+    "{ a : Cell#T; } & { a: Cell#T; }",
+    renderTypeWithDepth(SKJS.TType::unexpandedInter(pa1, pb1), 3),
+  );
+  SKTest.expectEq(
+    "{ a: Cell#T; } & { a : Cell#T; }",
+    renderTypeWithDepth(SKJS.TType::unexpandedInter(pa2, pb2), 3),
   );
 }
 
