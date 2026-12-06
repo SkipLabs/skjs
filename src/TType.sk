@@ -6530,14 +6530,17 @@ class Clauses private (
     })
   }
 
-  // Intersect an object-only `Clauses` (objects, interfaces, classes, arrays,
-  // tuples, or `T extends object`) with an uninhabited unique-symbol brand
-  // marker `brandObj` (issue #1259). Returns `None()` when `brandObj` is not
-  // a valid object-brand marker, when `this` itself is a standalone object-
-  // brand marker (so `BrandA & BrandB` merges into one combined marker), when
-  // `this` is empty or contains non-object stypes, or when any branch of
-  // `this` already declares one of the brand symbols or a non-synthetic
-  // symbol index signature.
+  // Intersect a concrete `Clauses` (objects, interfaces, classes, arrays,
+  // tuples, `T extends object`, or unions thereof with nullish units or
+  // boxable primitives) with an uninhabited unique-symbol brand marker
+  // `brandObj` (issue #1259). Nullish/void units drop cleanly out of the
+  // intersection; boxable primitives attach the brand unless `brandObj` is
+  // non-primitive. Returns `None()` when `brandObj` is not a valid object-brand
+  // marker, when `this` itself is a standalone object-brand marker (so
+  // `BrandA & BrandB` merges into one combined marker), when `this` is empty
+  // or contains an unconstrained clause (`unknown` / unconstrained `T`), or
+  // when any object branch of `this` already declares one of the brand symbols
+  // or a non-synthetic symbol index signature.
   fun intersectObjectWithBrand(
     brandObj: TObject,
     expand: TType -> Clauses,
@@ -6575,20 +6578,31 @@ class Clauses private (
                 }
               }
             }
-          | _ -> return None()
+          | TPrimUnit _
+          | TPrimBoxable _ ->
+            void
           }
         }
       }
     };
+    brandAllowPrims = !brandObj.getBranches()[0].isNonPrimitive;
     acc = Clauses::empty();
     for (clause in this.clauses) {
+      kept = clause.stypes.fromSome().filterSTypes(stype ->
+        stype match {
+        | TObject _ -> true
+        | TPrimBoxable _ -> brandAllowPrims
+        | TPrimUnit _ -> false
+        }
+      );
+      if (kept.isEmpty()) continue;
       Clause::interBrands(
         clause.brands,
         brands,
         meetType,
         collapseContradiction,
       ).each(mergedBrands ->
-        Clause::create(clause.vars, clause.stypes, mergedBrands).each(c ->
+        Clause::create(clause.vars, Some(kept), mergedBrands).each(c ->
           !acc = Clauses::union(acc, Clauses::singleClause(c))
         )
       )

@@ -12,28 +12,24 @@ type ObjBrand = { readonly [sym]: never };
 type BrandedObj = { readonly a: number } & ObjBrand;
 type BrandedStr = string & ObjBrand;
 
-// 1. `({ readonly a: number } | null) & ObjBrand` must equal `BrandedObj`.
-// Currently `intersectObjectWithBrand` bails on `null`, producing a structural
-// `[typeof sym]: never` field instead of a phantom brand.
+// 1. `({ readonly a: number } | null) & ObjBrand` equals `BrandedObj`.
 function brandedObjToNullableInter(
   x: BrandedObj,
 ): ({ readonly a: number } | null) & ObjBrand {
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return x;
 }
 
 function nullableInterToBrandedObj(
   x: ({ readonly a: number } | null) & ObjBrand,
 ): BrandedObj {
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return x;
 }
 
-// Soundness: phantom brand property must NOT be readable (currently leaks `never`,
-// which is unsoundly assignable to `{ boom: () => void }`).
+// Soundness: phantom brand property must NOT be readable.
 function readPhantomBrandOnNullableInter(
   x: ({ readonly a: number } | null) & ObjBrand,
 ): { boom: () => void } {
+  // @skjs-expect-error This symbol property does not exist on the object
   return x[sym];
 }
 
@@ -42,7 +38,6 @@ function readPhantomBrandOnNullableInter(
 function brandedObjToUndefInter(
   x: BrandedObj,
 ): ({ readonly a: number } | undefined) & ObjBrand {
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return x;
 }
 
@@ -51,7 +46,6 @@ function brandedObjToUndefInter(
 function genericNullableObjBrand<T extends { readonly a: number }>(
   x: T & ObjBrand,
 ): (T | null) & ObjBrand {
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return x;
 }
 
@@ -64,7 +58,6 @@ function mixedPrimObjNullInterObjBrand(
   if (Math.random() > 0.5) {
     return s;
   }
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return o;
 }
 
