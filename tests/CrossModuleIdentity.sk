@@ -1,5 +1,6 @@
 // Regression tests for cross-module declaration-identity guards in TEnv:
 //   - subtypingHeadDepth (TypeDefinitionIdentity pairs vs mention strings)
+//   - instantiatingTParams (TypeDefinitionIdentity vs bare alias name)
 module SKJSTests;
 
 private fun checkVirtualProject(
@@ -110,6 +111,43 @@ fun testSubtypingHeadDepthGrowingCycleThroughReexportAliases(): void {
     1,
     mainErrors.size(),
     `expected 1 TS2589 error in main.ts, got ${mainErrors.size()}`,
+  );
+  SKTest.expectTrue(
+    mainErrors[0].contains(
+      "Type instantiation is excessively deep and possibly infinite",
+    ),
+    `unexpected diagnostic:\n${mainErrors[0]}`,
+  )
+}
+
+@test
+fun testInstantiatingTParamsCrossModuleSameNameDefault(): void {
+  // Two distinct modules each export `type Box<T = ...>`, with b.ts's default
+  // referencing a.ts's `Box`. No cycle exists; `tsc --strict` accepts this.
+  sources = Array[
+    ("a.ts", "export type Box<T = number> = { a: T };\n"),
+    (
+      "b.ts",
+      "import type { Box as BoxA } from \"./a.js\";\n" +
+        "export type Box<T = BoxA> = { b: T };\n",
+    ),
+    (
+      "main.ts",
+      "import type { Box } from \"./b.js\";\n" +
+        "export function f(x: Box): number {\n" +
+        "  return x.b.a;\n" +
+        "}\n",
+    ),
+  ];
+  errors = checkVirtualProject(sources);
+  mainErrors = errors["main.ts"];
+  // Pre-fix pin: instantiatingTParams keys on bare `td.name.value` ("Box"),
+  // so instantiating b.ts's under-applied `Box` falsely trips TS2589 when
+  // filling its default `BoxA` (a.ts's `Box`).
+  SKTest.expectEq(
+    1,
+    mainErrors.size(),
+    `expected 1 pre-fix TS2589 error, got ${mainErrors.size()}`,
   );
   SKTest.expectTrue(
     mainErrors[0].contains(
