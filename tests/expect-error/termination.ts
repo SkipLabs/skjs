@@ -173,9 +173,7 @@ function bareBlockConditionalWriteKeepsPreState(cond: boolean): string {
 
 // `for..of` invokes `[Symbol.iterator]` and `.next()`, which can throw at
 // runtime even when `iterable` is a plain variable and the body does not throw.
-// Pre-fix: `ForInOf` does not mark `ForOf` as `mayThrow`, so an enclosing
-// `while (true)` + `try/finally { break; }` is unsoundly treated as
-// non-falling-through.
+// @skjs-expect-error Not all code paths return a value, and the return type does not include 'undefined'
 function forOfThrowsFallsThroughFunction(iter: Iterable<number>): number {
   // @skjs-expect-warning Invalid loop: its body allows only one iteration
   while (true) {
@@ -209,12 +207,12 @@ function forOfThrowsInIfBranch(
       }
     }
   }
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return x;
 }
 
 // Optional property access (`o?.a`) invokes getters when `o` is non-nullish,
 // which can throw at runtime.
-// Pre-fix: `Dot(OptionalDot(), ...)` returned `mayThrow = false`.
 function optionalDotThrowsInIfBranch(
   x: string | number,
   o: { readonly a: number } | undefined,
@@ -232,12 +230,12 @@ function optionalDotThrowsInIfBranch(
       }
     }
   }
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return x;
 }
 
 // Object spread (`{ ...o }`) reads own enumerable properties via getters,
 // which can throw at runtime.
-// Pre-fix: `FDSpread` returned `mayThrow = false`.
 function objectSpreadThrowsInIfBranch(
   x: string | number,
   o: { readonly a: number },
@@ -255,5 +253,6 @@ function objectSpreadThrowsInIfBranch(
       }
     }
   }
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return x;
 }
