@@ -324,7 +324,7 @@ extension class TypeChecker {
     // narrow to the tested primitive; other object branches are dropped.
     // On the false side, object branches are kept (we cannot subtract a single
     // primitive from `{}` or a structural shape).
-    narrowPrim = (matchesPrim: SType -> Bool, prim: TPrim) -> {
+    narrowPrim = (matchesPrim: SType -> Bool, prim: TPrimBoxable) -> {
       filterMap = x ->
         if (matchesPrim(x)) {
           if (target) Some(x) else None()

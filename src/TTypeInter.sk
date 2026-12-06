@@ -565,7 +565,7 @@ extension class STypes {
   private static fun primObjCross(
     x: SType,
     other: InternalKeyedArrayMap<STypeTag, SType>,
-    primInhabitsObj: (TPrim, TObject) -> Bool,
+    primInhabitsObj: (TPrimBoxable, TObject) -> Bool,
   ): ?SType {
     (x, other.maybeGet(TagObject())) match {
     | (p @ TPrimBoxable _, Some(obj @ TObject _)) ->
@@ -580,7 +580,7 @@ extension class STypes {
     stypes1: STypes,
     stypes2: STypes,
     meetFields: (TFields, TFields) -> ?TFields,
-    primInhabitsObj: (TPrim, TObject) -> Bool,
+    primInhabitsObj: (TPrimBoxable, TObject) -> Bool,
   ): ?STypes {
     stypes1.stypes.mergeOption(stypes2.stypes, ior ->
       ior match {
@@ -658,7 +658,7 @@ extension class Clause {
     clause1: Clause,
     clause2: Clause,
     meetFields: (TFields, TFields) -> ?TFields,
-    primInhabitsObj: (TPrim, TObject) -> Bool,
+    primInhabitsObj: (TPrimBoxable, TObject) -> Bool,
   ): ?Clause {
     vars = clause1.vars.union(clause2.vars);
     brands = clause1.brands.union(clause2.brands);
@@ -680,7 +680,7 @@ extension class Clauses {
     clauses1: Clauses,
     clauses2: Clauses,
     meetFields: (TFields, TFields) -> ?TFields,
-    primInhabitsObj: (TPrim, TObject) -> Bool,
+    primInhabitsObj: (TPrimBoxable, TObject) -> Bool,
   ): Clauses {
     result = SortedMap[];
     for (clause1 in clauses1) {

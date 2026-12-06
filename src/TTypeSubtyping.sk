@@ -1932,7 +1932,7 @@ extension class STypes {
     stypes1: STypes,
     stypes2: STypes,
     objectSub: (TObject, TObject) -> STResult<TObject>,
-    primSubObject: (TPrim, TObject) -> Bool,
+    primSubObject: (TPrimBoxable, TObject) -> Bool,
   ): STResult<STypes> {
     stypes1.stypes.leq(stypes2.stypes, (sty1, sty2O) ->
       sty2O match {
@@ -2670,7 +2670,7 @@ extension class TType {
   private static fun isSubPrimObject(
     subst: mutable Subst,
     tenv: TEnv,
-    prim: TPrim,
+    prim: TPrimBoxable,
     obj2: TObject,
   ): Bool {
     if (obj2.admitsPrimitives()) return true;
