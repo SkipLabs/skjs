@@ -114,22 +114,18 @@ declare function takeRoNumLitsOrNull(x: ReadonlyNumLits | null): void;
 declare function takePairsOrTuple(x: Pairs | [2, 3]): void;
 
 function aliasedArrayUnionArg(): void {
-  // @skjs-expect-error Argument is not assignable to the parameter's type
   takeNumLitsOrNull([0, 1]);
 }
 
 function aliasedArrayUnionAliasArg(): void {
-  // @skjs-expect-error Argument is not assignable to the parameter's type
   takeNumLitsOrNullAlias([0, 1]);
 }
 
 function aliasedReadonlyArrayUnionArg(): void {
-  // @skjs-expect-error Argument is not assignable to the parameter's type
   takeRoNumLitsOrNull([0, 1]);
 }
 
 function aliasedPairsOrTupleArg(): void {
-  // @skjs-expect-error Argument is not assignable to the parameter's type
   takePairsOrTuple([[0, 1]]);
 }
 

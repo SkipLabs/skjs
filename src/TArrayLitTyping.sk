@@ -179,18 +179,32 @@ class ArrayLitTyping() {
     arrLit.selector.commit(subst, tenv, committedTy);
   }
 
-  // Extracts element types from Array<U> or ReadonlyArray<U> instances in ty (handles unions).
+  // Extracts element types from Array<U> or ReadonlyArray<U> instances in ty
+  // (handles unions and type aliases to Array/ReadonlyArray).
   // If ty = Array<U1> | ... | Array<Un>, returns [U1, ..., Un].
   // ReadonlyArray<U> is treated the same way so that array literals can commit
   // to Array<U> when the expected type is ReadonlyArray<U>.
-  static private fun arrayInstArgs(ty: TType): Array<TType> {
+  static private fun arrayInstArgs(
+    subst: mutable Subst,
+    tenv: TEnv,
+    ty: TType,
+  ): Array<TType> {
     result = mutable Vector[];
-    for (inst in ty.insts) {
+    todo = Vector::mcreateFromItems(ty.insts);
+    seen = mutable Set<TInst>[];
+    while (!todo.isEmpty()) {
+      inst = todo.pop();
+      if (!seen.maybeInsert(inst)) continue;
       inst match {
       | TSInst(Name(_, "Array"), TArgs(targs)) if (targs.size() == 1) ->
         result.push(targs[0])
       | TSInst(Name(_, "ReadonlyArray"), TArgs(targs)) if (targs.size() == 1) ->
         result.push(targs[0])
+      | TSInst(name, targs) ->
+        if (tenv.isTypeAliasDef(subst, name)) {
+          expanded = tenv.expandNamed(subst, name, targs);
+          todo.extend(expanded.insts)
+        }
       | _ -> void
       }
     };
@@ -686,7 +700,7 @@ class ArrayLitTyping() {
       // join of tuple alternatives, or Array<union(U1, U2)>, is only an
       // over-approximation of the target union and cannot justify acceptance.
       candidateError: ?STResult<TType> = None();
-      for (expectedEltType in ArrayLitTyping::arrayInstArgs(u2)) {
+      for (expectedEltType in ArrayLitTyping::arrayInstArgs(subst, tenv, u2)) {
         savedSubst = subst.save();
         litEltType = ArrayLitTyping::arrayLitEltTypeForTarget(
           subst,
