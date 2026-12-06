@@ -29,3 +29,18 @@ export function testKeptMixedLitPatsMissing(): KeptMixedLitPats {
 export function testKeptPurePatsKey(): keyof KeptPurePats {
   return "ok";
 }
+
+// 2. When `extAst` references the distributed naked type parameter `K`,
+// `TEnv::normalizeConcreteConditional` currently tests each distributed atom
+// against the pre-distribution `extTy` evaluated on the whole union `"a" | "b"`
+// instead of re-normalizing `extAst` with `K = atom`, producing `{ a: number; b: number }`
+// instead of `{}` (`keyof` = `never`).
+type SelfExt<K extends string> = {
+  [P in "x" as K extends (K extends "a" ? "b" : "a") ? K : never]: number;
+};
+type EmptyFromSelfExt = SelfExt<"a" | "b">;
+
+export function testSelfExtKey(): keyof EmptyFromSelfExt {
+  // Currently accepted because `EmptyFromSelfExt` wrongly evaluates to `{ a: number; b: number }`.
+  return "a";
+}
