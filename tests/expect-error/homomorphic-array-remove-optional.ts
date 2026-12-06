@@ -1,23 +1,24 @@
 ///////////////////////////////////////////////////////////////////////////////
-// Pinning tests for `-?` on homomorphic array mapped types:
-//   1. Unconstrained abstract element type `E` in `MyRequired<E[]>` is a
-//      soundness hole (even in `tsc --strict --exactOptionalPropertyTypes`):
-//      `removeConstantFromExpanded` leaves `Clause(vars={E}, stypes=None)`
-//      unchanged as `E`, while concrete instantiations like
-//      `E = number | undefined` strip `undefined` to `number[]`, letting
-//      generic code push or return `undefined` into a `number[]`.
-//   2. Eagerly expanding `mappedElem` via `context.expand` destroys `TSInst`
-//      identity for tuples/arrays/classes, so `Mutable<Step1[number]>` on
-//      `Step1 = MyRequired<(readonly [number, string] | undefined)[]>` degrades
-//      into a raw structural object instead of `[number, string]`.
+// Tests for `-?` on homomorphic array mapped types:
+//   1. Unconstrained abstract element type `E` in `MyRequired<E[]>` is rejected
+//      outside generic type-definition validation (closing the soundness hole
+//      where `tsc --strict` lets `undefined` be pushed/returned into `number[]`).
+//   2. Alias-only expansion preserves `TSInst` identity for tuples/arrays/
+//      classes across `-?`, so `Mutable<Step1[number]>` on
+//      `Step1 = MyRequired<(readonly [number, string] | undefined)[]>` stays
+//      `[number, string]`.
 ///////////////////////////////////////////////////////////////////////////////
 
 type MyRequired<T> = { [P in keyof T]-?: T[P] };
 type Mutable<T> = { -readonly [P in keyof T]: T[P] };
 
-// 1a. Soundness hole: unconstrained `E` lets `undefined` be pushed into `number[]`.
-//     Currently unsoundly accepted with no errors.
-function pushUnconstrained<E>(x: E, xs: MyRequired<E[]>): void {
+// 1a. Unconstrained `E` in `MyRequired<E[]>` is rejected instead of allowing
+//     `undefined` to be pushed into `number[]` at concrete instantiations.
+function pushUnconstrained<E>(
+  x: E,
+  // @skjs-expect-error Removing 'undefined' via '-?' on an array with an unconstrained abstract element type is not yet supported by SKJS; constrain the type parameter or use a concrete element type
+  xs: MyRequired<E[]>,
+): void {
   xs.push(x);
 }
 
@@ -26,9 +27,11 @@ function callPushUnconstrained(): void {
   pushUnconstrained<number | undefined>(undefined, nums);
 }
 
-// 1b. Soundness hole: unconstrained `E` lets `[undefined]` be returned as `number[]`.
-//     Currently unsoundly accepted with no errors.
-function makeUnconstrained<E>(x: E): MyRequired<E[]> {
+// 1b. Unconstrained `E` in return type `MyRequired<E[]>` is also rejected.
+function makeUnconstrained<E>(
+  x: E,
+  // @skjs-expect-error Removing 'undefined' via '-?' on an array with an unconstrained abstract element type is not yet supported by SKJS; constrain the type parameter or use a concrete element type
+): MyRequired<E[]> {
   return [x];
 }
 
@@ -77,13 +80,11 @@ function unknownReqArr(): MyRequired<unknown[]> {
 }
 
 // 5. Tuple `TSInst` preservation across `-?` on `(readonly [number, string] | undefined)[]`:
-//    Currently `context.expand` flattens `readonly [number, string]` into a raw
-//    structural object, so `Mutable<Step1[number]>` fails to preserve `[number, string]`.
+//    `Mutable<Step1[number]>` preserves `[number, string]`.
 type Step1 = MyRequired<(readonly [number, string] | undefined)[]>;
 type Step2 = Mutable<Step1[number]>;
 
 function tuplePreservedAcrossRequired(x: Step2): [number, string] {
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return x;
 }
 
@@ -94,7 +95,6 @@ type AliasStep1 = MyRequired<MaybePair[]>;
 type AliasStep2 = Mutable<AliasStep1[number]>;
 
 function aliasedTuplePreserved(x: AliasStep2): [number, string] {
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return x;
 }
 

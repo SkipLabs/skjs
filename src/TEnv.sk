@@ -7980,18 +7980,42 @@ base class TEnv{
                 TType::single(TPrimUnit(TUndefined(), pos)),
               )
             | Some(FNRemove _) ->
-              TType::removeConstantFromExpanded(
-                pos,
-                this.materializeReadContext<TType>(
-                  tcenvb,
+              expandedElem = this.materializeReadContext<TType>(
+                tcenvb,
+                errPos,
+                context -> context.expandForUndefinedRemoval(mappedElem),
+                (scratch, readEnv) ->
+                  mappedElem.expandForUndefinedRemoval(scratch, readEnv)
+                ,
+              );
+              // An unconstrained abstract type parameter (`vars` non-empty and
+              // `stypes` is `None()`) can be instantiated to a type containing
+              // `undefined` (e.g. `number | undefined`), so leaving it unchanged
+              // as `E` while concrete instantiations strip `undefined` is unsound.
+              if (
+                expandedElem.clauses.any(c ->
+                  !c.vars.isEmpty() && c.stypes is None()
+                )
+              ) {
+                if (!this.inTypeDefValidation) {
+                  tcenvb.error(
+                    Array[
+                      (
+                        errPos,
+                        "Removing 'undefined' via '-?' on an array with an unconstrained abstract element type is not yet supported by SKJS; constrain the type parameter or use a concrete element type",
+                      ),
+                    ],
+                    SKJSCode(9034),
+                  )
+                };
+                mappedElem
+              } else {
+                TType::removeConstantFromExpanded(
                   pos,
-                  context -> context.expand(mappedElem, Some(Covariant())),
-                  (scratch, readEnv) ->
-                    mappedElem.expand(scratch, readEnv, Some(Covariant()))
-                  ,
-                ),
-                TPrimUnit(TUndefined(), pos),
-              )
+                  expandedElem,
+                  TPrimUnit(TUndefined(), pos),
+                )
+              }
             | None() -> mappedElem
             };
             results.push(
