@@ -1953,8 +1953,8 @@ extension class STypes {
         | (prim1 @ TPrimBigInt _, prim2 @ TPrimBigInt _) ->
           TPrimBigInt::isSub(prim1, prim2)
 
-        | (prim1 @ TPrimValue _, prim2 @ TPrimValue _) ->
-          TPrimValue::isSub(prim1, prim2)
+        | (prim1 @ TPrimNum _, prim2 @ TPrimNum _) ->
+          TPrimNum::isSub(prim1, prim2)
 
         | (prim1 @ TPrimString _, prim2 @ TPrimString _) ->
           TPrimString::isSub(prim1, prim2)
@@ -1977,14 +1977,7 @@ extension class STypes {
         matched = sty1 match {
         | TPrimUnit(TUndefined(), _) ->
           stypes2.any(st -> st is TPrimUnit(TVoid(), _))
-        | prim @ TPrimValue _ ->
-          stypes2.any(st ->
-            st match {
-            | obj2 @ TObject _ -> primSubObject(prim, obj2)
-            | _ -> false
-            }
-          )
-        | prim @ TPrimString _ ->
+        | prim @ TPrimBoxable _ ->
           stypes2.any(st ->
             st match {
             | obj2 @ TObject _ -> primSubObject(prim, obj2)
@@ -3166,12 +3159,8 @@ extension class TPrimBigInt {
   }
 }
 
-extension class TPrimValue {
-  static fun isSub(prim1: TPrimValue, prim2: TPrimValue): STResult<TPrim> {
-    invariant(
-      prim1.tag() == prim2.tag(),
-      "TPrimValue::isSub expects to be called with identical tags",
-    );
+extension class TPrimNum {
+  static fun isSub(prim1: TPrimNum, prim2: TPrimNum): STResult<TPrim> {
     (prim1.literals, prim2.literals) match {
     | (_, None()) -> STOk()
     | (None(), Some _) -> STPrimValueFullSpecific(prim1, prim2)

@@ -207,7 +207,7 @@ extension class STypes {
         | (p1 @ TPrimBool _, p2 @ TPrimBool _) -> TPrimBool::union(p1, p2)
         | (p1 @ TPrimSymbol _, p2 @ TPrimSymbol _) -> TPrimSymbol::union(p1, p2)
         | (p1 @ TPrimBigInt _, p2 @ TPrimBigInt _) -> TPrimBigInt::union(p1, p2)
-        | (p1 @ TPrimValue _, p2 @ TPrimValue _) -> TPrimValue::union(p1, p2)
+        | (p1 @ TPrimNum _, p2 @ TPrimNum _) -> TPrimNum::union(p1, p2)
         | (p1 @ TPrimString _, p2 @ TPrimString _) -> TPrimString::union(p1, p2)
 
         | (obj1 @ TObject _, obj2 @ TObject _) -> TObject::union(obj1, obj2)
@@ -294,18 +294,12 @@ extension class TPrimBigInt {
   }
 }
 
-extension class TPrimValue {
-  static fun union(t1: TPrimValue, t2: TPrimValue): TPrimValue {
-    if (t1.kind != t2.kind) {
-      invariant_violation(
-        "Union must be called on primitive value types of same kind",
-      )
-    };
+extension class TPrimNum {
+  static fun union(t1: TPrimNum, t2: TPrimNum): TPrimNum {
     (t1.literals, t2.literals) match {
     | (None(), _) -> t1
     | (Some _, None()) -> t2
-    | (Some(lits1), Some(lits2)) ->
-      TPrimValue(t1.kind, Some(lits1.union(lits2)), t1.pos)
+    | (Some(lits1), Some(lits2)) -> TPrimNum(Some(lits1.union(lits2)), t1.pos)
     }
   }
 }

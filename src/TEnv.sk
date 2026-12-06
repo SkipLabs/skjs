@@ -3081,15 +3081,14 @@ base class TEnv{
     | TATemplate(strings, types) ->
       this.normalizeTemplate(tcenvb, pos, strings, types)
     | TAStringLiteral(x) -> TType::single(TPrimString::single(x, pos))
-    | TANumLiteral(x) ->
-      TType::single(TPrimValue::single(TNum(), x.val, pos, x.userVal))
+    | TANumLiteral(x) -> TType::single(TPrimNum::single(x.val, pos, x.userVal))
     | TATypeOf(expr) -> this.typeOfExpr(tcenvb, expr)
     | TAPrim(kind) ->
       TType::single(
         kind match {
         | TPKNull() -> TPrimUnit(TNull(), pos)
         | TPKBool() -> TPrimBool::full(pos)
-        | TPKNum() -> TPrimValue::number(pos)
+        | TPKNum() -> TPrimNum::full(pos)
         | TPKString() -> TPrimString::full(pos)
         | TPKBigInt() -> TPrimBigInt::full(pos)
         | TPKSymbol() -> TPrimSymbol::full(pos)
@@ -3703,7 +3702,7 @@ base class TEnv{
               // A string literal's value is already cooked, so it is used verbatim.
               for (lit in lits.values()) values.push(lit.val)
             | TPrimBool(Some(b), _) -> values.push(b.toString())
-            | TPrimValue(TNum(), Some(lits), _) ->
+            | TPrimNum(Some(lits), _) ->
               for (lit in lits.values()) {
                 // A number literal's name is the ECMAScript String() form of
                 // its double whenever it is exact: the normalizer names every
@@ -3737,7 +3736,7 @@ base class TEnv{
               for (pat in pats.values()) {
                 patsVec.push(pat)
               }
-            | TPrimValue(TNum(), None(), _) -> !primMask = primMask.or(1)
+            | TPrimNum(None(), _) -> !primMask = primMask.or(1)
             | TPrimBigInt(None(), _) -> !primMask = primMask.or(2)
             | TPrimUnit(TNull(), _) -> values.push("null")
             | TPrimUnit(TUndefined(), _) -> values.push("undefined")
@@ -4378,7 +4377,7 @@ base class TEnv{
           for (stype in stypes) {
             stype match {
             | TPrimString(PDFull(), _) -> !hasString = true
-            | TPrimValue(TNum(), None(), _) -> !hasNumber = true
+            | TPrimNum(None(), _) -> !hasNumber = true
             | TPrimSymbol(None(), _) -> !hasSymbol = true
             | _ -> !ok = false
             }
@@ -4761,11 +4760,11 @@ base class TEnv{
           for (stype in stypes) {
             stype match {
             | TPrimString(PDFull(), _) -> !hasString = true
-            | TPrimValue(TNum(), None(), _) -> !hasNumber = true
+            | TPrimNum(None(), _) -> !hasNumber = true
             | TPrimSymbol(None(), _) -> !hasSymbol = true
             | TPrimString(PDLits(lits), _) ->
               for (lit in lits.values()) stringLiterals.push(lit.val)
-            | TPrimValue(TNum(), Some(lits), _) ->
+            | TPrimNum(Some(lits), _) ->
               for (lit in lits.values()) numberLiterals.push(lit.val)
             | TPrimSymbol(Some(lits), _) ->
               for (lit in lits.values()) symbolLiterals.push(lit.val)
@@ -5151,10 +5150,17 @@ base class TEnv{
               for (lit in lits.values()) {
                 emitSType(TPrimSymbol::single(lit.val, p), clause.brands)
               }
-            | TPrimValue(kind, Some(lits), p) ->
+            | TPrimBigInt(Some(lits), p) ->
               for (lit in lits.values()) {
                 emitSType(
-                  TPrimValue::single(kind, lit.val, p, lit.userVal),
+                  TPrimBigInt::single(lit.val, p, lit.userVal),
+                  clause.brands,
+                )
+              }
+            | TPrimNum(Some(lits), p) ->
+              for (lit in lits.values()) {
+                emitSType(
+                  TPrimNum::single(lit.val, p, lit.userVal),
                   clause.brands,
                 )
               }
@@ -5322,7 +5328,7 @@ base class TEnv{
     if (shape.hasNumber) {
       sourceKeys.push(
         (
-          TType::single(TPrimValue::number(boundName.pos)),
+          TType::single(TPrimNum::full(boundName.pos)),
           homMods.numberIndexReadonly || homMods.stringIndexReadonly,
           false,
         ),
@@ -5355,7 +5361,7 @@ base class TEnv{
         .default(HomomorphicMemberModifiers(false, false));
       sourceKeys.push(
         (
-          TType::single(TPrimValue::single(TNum(), n, boundName.pos)),
+          TType::single(TPrimNum::single(n, boundName.pos)),
           mod.isReadonly,
           mod.isOptional,
         ),
@@ -5833,7 +5839,7 @@ base class TEnv{
                     valTy = this.canonicalizeNeverIndexValue(
                       tcenvb,
                       evalValueForKey(
-                        TType::single(TPrimValue::number(boundName.pos)),
+                        TType::single(TPrimNum::full(boundName.pos)),
                       ),
                     );
                     indexes.push(
@@ -5910,9 +5916,7 @@ base class TEnv{
                       .map(m -> m.namedModifiers(litVal))
                       .default(HomomorphicMemberModifiers(false, false));
                     valTy = evalValueForKey(
-                      TType::single(
-                        TPrimValue::single(TNum(), litVal, boundName.pos),
-                      ),
+                      TType::single(TPrimNum::single(litVal, boundName.pos)),
                     );
                     key = FieldNameString(litVal);
                     fieldsMap![key] = static::mergeMappedField(
@@ -6980,7 +6984,7 @@ base class TEnv{
       | None() -> return None()
       };
       len = expandType(lenField.get).getSingleConstant() match {
-      | Some(TPrimValue(TNum(), Some(lits), _)) ->
+      | Some(TPrimNum(Some(lits), _)) ->
         lits.singleElt() match {
         | Some(PrimLiteral(_, v, _)) -> v.toIntOption()
         | None() -> None()
@@ -7031,7 +7035,7 @@ base class TEnv{
         | TPrimUnit(TVoid(), _)
         | TPrimString(_, _) ->
           return fallbackObj()
-        | TPrimValue _
+        | TPrimBoxable _
         | TPrimUnit _ ->
           !sawNoopPrimitive = true
         }
@@ -7404,7 +7408,7 @@ base class TEnv{
         pos,
         Array[
           TType::single(TPrimString::full(pos)),
-          TType::single(TPrimValue::number(pos)),
+          TType::single(TPrimNum::full(pos)),
           TType::single(TPrimSymbol::full(pos)),
         ],
       )
@@ -7418,10 +7422,10 @@ base class TEnv{
       )
     };
     if (memberAllNumbers) {
-      resultTys.push(TType::single(TPrimValue::number(pos)))
+      resultTys.push(TType::single(TPrimNum::full(pos)))
     } else {
       PrimLiterals::ofSet(memberNumbers, pos).each(nbrLits ->
-        resultTys.push(TType::single(TPrimValue(TNum(), Some(nbrLits), pos)))
+        resultTys.push(TType::single(TPrimNum(Some(nbrLits), pos)))
       )
     };
     if (memberAllSymbols) {
@@ -7488,8 +7492,7 @@ base class TEnv{
                   )
                 }
               }
-            | TPrimValue _
-            | TPrimString _
+            | TPrimBoxable _
             | TPrimUnit _ ->
               if (clause.brands.isEmpty()) {
                 branches.push(HomomorphicPassthrough(TType::single(stype)))
@@ -7718,7 +7721,7 @@ base class TEnv{
             branchEnv = this;
             !branchEnv.bindings[targetName.value] = branchTy;
             !branchEnv.bindings[boundName.value] = TType::single(
-              TPrimValue::number(boundName.pos),
+              TPrimNum::full(boundName.pos),
             );
             mappedElem = branchEnv.normalize(tcenvb, fieldTy);
             !mappedElem = op match {
@@ -7872,10 +7875,10 @@ base class TEnv{
       for (stype in clause.stypes.fromSome()) {
         stype match {
         | TPrimString(PDFull(), _) -> !hasString = true
-        | TPrimValue(TNum(), None(), _) -> !hasNumber = true
+        | TPrimNum(None(), _) -> !hasNumber = true
         | TPrimSymbol(None(), _) -> !hasSymbol = true
         | TPrimString(PDLits(lits), _)
-        | TPrimValue(TNum(), Some(lits), _) ->
+        | TPrimNum(Some(lits), _) ->
           for (lit in lits.values()) litKeys.push(lit.val)
         | TPrimSymbol(Some(lits), _) ->
           for (lit in lits.values()) symKeys.push(lit.val)

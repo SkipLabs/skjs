@@ -18,7 +18,7 @@ fun namedInst(name: String): SKJS.TType {
 fun numberLiteralUnion(): SKJS.TType {
   pos = SKJS.PosRange::none;
   lits = SKJS.PrimLiterals::ofSet(SortedSet["1", "2"], pos).fromSome();
-  SKJS.TType::single(SKJS.TPrimValue(SKJS.TNum(), Some(lits), pos))
+  SKJS.TType::single(SKJS.TPrimNum(Some(lits), pos))
 }
 
 @test
@@ -82,7 +82,7 @@ fun tparamType(name: String, idSuffix: String): SKJS.TType {
 }
 
 fun numberType(): SKJS.TType {
-  SKJS.TType::single(SKJS.TPrimValue(SKJS.TNum(), None(), SKJS.PosRange::none))
+  SKJS.TType::single(SKJS.TPrimNum(None(), SKJS.PosRange::none))
 }
 
 // TInter stores members in an ArraySet<TType> ordered by TType::compare

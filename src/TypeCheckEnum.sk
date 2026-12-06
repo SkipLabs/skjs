@@ -91,15 +91,14 @@ private fun enumFloorDiv(a: Int, b: Int): Int {
 // The single canonical value string of a known numeric member, if any.
 private fun enumNumLiteralVal(v: EnumMemberValue): ?String {
   v match {
-  | EMVLiteral(TPrimValue(TNum(), Some(lits), _)) ->
-    lits.singleElt().map(lit -> lit.val)
+  | EMVLiteral(TPrimNum(Some(lits), _)) -> lits.singleElt().map(lit -> lit.val)
   | _ -> None()
   }
 }
 
 private fun enumFoldOfMemberValue(v: EnumMemberValue): EnumFold {
   v match {
-  | EMVLiteral(TPrimValue(TNum(), Some(lits), _)) ->
+  | EMVLiteral(TPrimNum(Some(lits), _)) ->
     lits.singleElt() match {
     | Some(lit) ->
       jsNumberLiteralDouble(lit.val) match {
@@ -258,7 +257,7 @@ extension base class TEnv {
       | None() if (ambientOpaque) -> EMVNumber(ENRAmbient())
       | None() ->
         prev match {
-        | None() -> EMVLiteral(TPrimValue::single(TNum(), "0", name.pos))
+        | None() -> EMVLiteral(TPrimNum::single("0", name.pos))
         | Some(prevValue) -> static::enumAutoIncrement(prevValue, name.pos)
         }
       };
@@ -285,11 +284,10 @@ extension base class TEnv {
     // through enumFold.
     e.value match {
     | Number(n) if (jsNumberLiteralDouble(n.val).isSome()) ->
-      EMVLiteral(TPrimValue::single(TNum(), n.val, e.pos, n.userVal))
+      EMVLiteral(TPrimNum::single(n.val, e.pos, n.userVal))
     | _ ->
       this.enumFold(tcenvb, en, byName, visiting, e) match {
-      | EFNum(f) ->
-        EMVLiteral(TPrimValue::single(TNum(), jsNumberToString(f), e.pos))
+      | EFNum(f) -> EMVLiteral(TPrimNum::single(jsNumberToString(f), e.pos))
       | EFStr(s) -> EMVLiteral(TPrimString::single(s, e.pos))
       | EFNumUnknown() -> EMVNumber(ENRConstUnknown())
       | EFForwardRef() -> EMVNumber(ENRSelfForwardReference())
@@ -508,7 +506,7 @@ extension base class TEnv {
       | Some(f) ->
         enumFoldNumericBinop(BOAddition(), f, 1.0) match {
         | EFNum(next) ->
-          EMVLiteral(TPrimValue::single(TNum(), jsNumberToString(next), pos))
+          EMVLiteral(TPrimNum::single(jsNumberToString(next), pos))
         | _ -> EMVNumber(ENRImprecise())
         }
       | None() -> EMVNumber(ENRImprecise())
@@ -532,7 +530,7 @@ extension base class TEnv {
   static fun enumMemberPrim(m: EnumMember): TPrim {
     m.value match {
     | EMVLiteral(st) -> st
-    | EMVNumber _ -> TPrimValue::full(TNum(), m.name.pos)
+    | EMVNumber _ -> TPrimNum::full(m.name.pos)
     }
   }
 
@@ -555,7 +553,7 @@ extension base class TEnv {
     strings = SortedSet<String>[];
     for (m in this.enumMembers(tcenvb, en)) {
       static::enumMemberPrim(m) match {
-      | TPrimValue(TNum(), Some(lits), _) ->
+      | TPrimNum(Some(lits), _) ->
         // Union the PrimLiterals directly so member spellings survive.
         !nums = Some(
           nums match {
@@ -563,7 +561,7 @@ extension base class TEnv {
           | None() -> lits
           },
         )
-      | TPrimValue(TNum(), None(), _) -> !numberFull = true
+      | TPrimNum(None(), _) -> !numberFull = true
       | TPrimString(PDLits(lits), _) ->
         for (lit in lits.values()) {
           !strings = strings.set(lit.val)
@@ -573,9 +571,9 @@ extension base class TEnv {
     };
     stypes = mutable Vector<SType>[];
     if (numberFull) {
-      stypes.push(TPrimValue::full(TNum(), pos))
+      stypes.push(TPrimNum::full(pos))
     } else {
-      nums.each(lits -> stypes.push(TPrimValue(TNum(), Some(lits), pos)))
+      nums.each(lits -> stypes.push(TPrimNum(Some(lits), pos)))
     };
     PrimLiterals::ofSet(strings, pos).each(lits ->
       stypes.push(TPrimString(PDLits(lits), pos))
@@ -691,8 +689,7 @@ extension class TypeChecker {
     | Var(name) ->
       keyOpt = this.directLiteralSType(idx).flatMap(stype ->
         stype match {
-        | TPrimValue(TNum(), Some(lits), _) ->
-          lits.singleElt().map(lit -> lit.val)
+        | TPrimNum(Some(lits), _) -> lits.singleElt().map(lit -> lit.val)
         | _ -> None()
         }
       );
@@ -830,7 +827,7 @@ extension class TypeChecker {
                 e.pos,
                 "Computed enum member values must be numbers",
                 ety,
-                TType::single(TPrimValue::full(TNum(), e.pos)),
+                TType::single(TPrimNum::full(e.pos)),
                 TSCode(18033),
               );
               tcenv.validateHiddenEscapes()

@@ -260,7 +260,7 @@ class ArrayLitTyping() {
         | TPrimBool(Some _, _)
         | TPrimSymbol(Some _, _)
         | TPrimBigInt(Some _, _)
-        | TPrimValue(_, Some _, _)
+        | TPrimNum(Some _, _)
         | TPrimString(PDLits _, _)
         | TPrimString(PDMixed _, _) ->
           true
@@ -320,7 +320,7 @@ class ArrayLitTyping() {
     idxSType match {
     | TPrimString(_, _) -> true
     | TPrimSymbol _ -> true
-    | TPrimValue(TNum(), None(), _) -> true
+    | TPrimNum(None(), _) -> true
     | _ -> false
     }
   }

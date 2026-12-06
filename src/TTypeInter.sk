@@ -568,9 +568,7 @@ extension class STypes {
     primInhabitsObj: (TPrim, TObject) -> Bool,
   ): ?SType {
     (x, other.maybeGet(TagObject())) match {
-    | (p @ TPrimValue _, Some(obj @ TObject _)) ->
-      if (primInhabitsObj(p, obj)) Some(x) else None()
-    | (p @ TPrimString _, Some(obj @ TObject _)) ->
+    | (p @ TPrimBoxable _, Some(obj @ TObject _)) ->
       if (primInhabitsObj(p, obj)) Some(x) else None()
     | _ -> None()
     }
@@ -604,8 +602,7 @@ extension class STypes {
             | (p1 @ TPrimBigInt _, p2 @ TPrimBigInt _) ->
               TPrimBigInt::inter(p1, p2)
 
-            | (p1 @ TPrimValue _, p2 @ TPrimValue _) ->
-              TPrimValue::inter(p1, p2)
+            | (p1 @ TPrimNum _, p2 @ TPrimNum _) -> TPrimNum::inter(p1, p2)
 
             | (p1 @ TPrimString _, p2 @ TPrimString _) ->
               TPrimString::inter(p1, p2)
@@ -708,8 +705,8 @@ extension class Clauses {
   }
 }
 
-extension class TPrimValue {
-  static fun inter(t1: TPrimValue, t2: TPrimValue): ?TPrimValue {
+extension class TPrimNum {
+  static fun inter(t1: TPrimNum, t2: TPrimNum): ?TPrimNum {
     (t1.literals, t2.literals) match {
     | (_, None()) -> Some(t1)
     | (None(), Some _) -> Some(t2)
@@ -718,7 +715,7 @@ extension class TPrimValue {
       // spellings, issue #781), so number literals meet by value: an empty
       // name intersection is not proof of disjointness.
       lits1.interMayEqual(lits2, jsNumberLiteralsMayCollide).map(lits ->
-        TPrimValue(t1.kind, Some(lits), t1.pos)
+        TPrimNum(Some(lits), t1.pos)
       )
     }
   }
@@ -754,8 +751,8 @@ extension base class SType {
       TPrimSymbol::inter(prim1, prim2).isSome()
     | (prim1 @ TPrimBigInt _, prim2 @ TPrimBigInt _) ->
       TPrimBigInt::inter(prim1, prim2).isSome()
-    | (prim1 @ TPrimValue _, prim2 @ TPrimValue _) ->
-      TPrimValue::inter(prim1, prim2).isSome()
+    | (prim1 @ TPrimNum _, prim2 @ TPrimNum _) ->
+      TPrimNum::inter(prim1, prim2).isSome()
     | (prim1 @ TPrimString _, prim2 @ TPrimString _) ->
       // A pattern on either side always overlaps (its language is infinite and
       // the other side is a string type, which can name pattern-matching

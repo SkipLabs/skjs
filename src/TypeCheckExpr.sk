@@ -1146,8 +1146,10 @@ extension class TypeChecker {
           boundTy.getSTypes(tcenv.subst, this, Covariant()).flatMap(s ->
             s.singleElt()
           ) match {
-          | Some(TPrimValue(k, Some _, p)) ->
-            TType::single(TPrimValue::full(k, p))
+          | Some(TPrimBool(Some _, p)) -> TType::single(TPrimBool::full(p))
+          | Some(TPrimSymbol(Some _, p)) -> TType::single(TPrimSymbol::full(p))
+          | Some(TPrimBigInt(Some _, p)) -> TType::single(TPrimBigInt::full(p))
+          | Some(TPrimNum(Some _, p)) -> TType::single(TPrimNum::full(p))
           | Some(TPrimString(PDLits _, p)) ->
             TType::single(TPrimString::full(p))
           | _ -> type
@@ -2632,7 +2634,7 @@ extension class TypeChecker {
       for (ty in stypes.values()) {
         ty match {
         | p @ TPrimString(_, _)
-        | p @ TPrimValue(TNum(), _, _)
+        | p @ TPrimNum _
         | p @ TPrimSymbol _ ->
           res.push(p)
         | _ ->
@@ -2842,8 +2844,7 @@ extension class TypeChecker {
             | None() -> true
             };
           oob = idxSType match {
-          | TPrimValue(TNum(), Some(lits), _) ->
-            lits.values().any(lit -> isOob(lit.val))
+          | TPrimNum(Some(lits), _) -> lits.values().any(lit -> isOob(lit.val))
           | TPrimString(PDLits(lits), _) ->
             lits.values().any(lit ->
               isJSNumberKeyName(lit.val) && isOob(lit.val)
@@ -3737,7 +3738,7 @@ extension class TypeChecker {
   private fun hasImpreciseNumberLiteral(stypes: STypes): Bool {
     stypes.any(sty ->
       sty match {
-      | TPrimValue(TNum(), Some(lits), _) ->
+      | TPrimNum(Some(lits), _) ->
         lits.values().any(lit -> !isExactJSNumberName(lit.val))
       | _ -> false
       }
@@ -3766,15 +3767,11 @@ extension class TypeChecker {
         | (Some(lit1), Some(lit2)) -> lit1.val == lit2.val
         | _ -> false
         }
-      | (
-        TPrimValue(kind1, Some(lits1), _),
-        TPrimValue(kind2, Some(lits2), _),
-      ) ->
-        kind1 == kind2 &&
-          ((lits1.singleElt(), lits2.singleElt()) match {
-          | (Some(lit1), Some(lit2)) -> lit1.val == lit2.val
-          | _ -> false
-          })
+      | (TPrimNum(Some(lits1), _), TPrimNum(Some(lits2), _)) ->
+        (lits1.singleElt(), lits2.singleElt()) match {
+        | (Some(lit1), Some(lit2)) -> lit1.val == lit2.val
+        | _ -> false
+        }
       | (TPrimString(PDLits(lits1), _), TPrimString(PDLits(lits2), _)) ->
         (lits1.singleElt(), lits2.singleElt()) match {
         | (Some(lit1), Some(lit2)) -> lit1.val == lit2.val
@@ -3953,7 +3950,7 @@ extension class TypeChecker {
 
     pos = e.pos;
     e.value match {
-    | Number(_) -> TType::single(TPrimValue::number(pos))
+    | Number(_) -> TType::single(TPrimNum::full(pos))
     | BigInt(_) -> TType::single(TPrimBigInt::full(pos))
     | EString(_) -> TType::single(TPrimString::full(pos))
     | TemplateLiteral(_parts, exprs) ->
@@ -4262,7 +4259,7 @@ extension class TypeChecker {
               | TPrimBool _
               | TPrimSymbol _
               | TPrimBigInt _
-              | TPrimValue _
+              | TPrimNum _
               | TPrimUnit _ ->
                 !sawNoopPrimitive = true
               }
@@ -4970,8 +4967,7 @@ extension class TypeChecker {
             Some(
               stypes.mapSTypes(stype ->
                 stype match {
-                | TPrimValue(k @ TNum(), _, primPos) ->
-                  TPrimValue(k, None(), primPos)
+                | TPrimNum(_, primPos) -> TPrimNum::full(primPos)
                 | TPrimBigInt(_, primPos) ->
                   // Unary '+' performs ToNumber, which throws on a bigint at
                   // runtime; '-' and '~' stay valid on bigints. Widened even
@@ -5540,7 +5536,7 @@ extension class TypeChecker {
       | POIncr() ->
         tcenv.markForInImpure(pos);
         this.checkLValue(tcenv, subExpr);
-        num = TType::single(TPrimValue::number(pos));
+        num = TType::single(TPrimNum::full(pos));
         ty = this.expr(tcenv, subExpr, true);
         this.checkSubType(
           tcenv,
@@ -6269,8 +6265,7 @@ extension class TypeChecker {
         stype match {
         | TPrimUnit(TVoid(), _) -> return (true, true)
         | TPrimUnit _
-        | TPrimValue _
-        | TPrimString _ ->
+        | TPrimBoxable _ ->
           !canBeFalse = true
         | obj @ TObject _ ->
           for (fields in obj.getBranches()) {
@@ -6670,7 +6665,7 @@ extension class TypeChecker {
     | Unop(UOTild(), subE) ->
       this.asConstExpr(tcenv, subE).flatMap(ty ->
         ty.getSingleConstant() match {
-        | Some(TPrimValue(k @ TNum(), valuesOpt, _)) ->
+        | Some(TPrimNum(valuesOpt, _)) ->
           valuesOpt.flatMap(v -> v.singleElt()) match {
           | None() ->
             internal_error(
@@ -6678,7 +6673,7 @@ extension class TypeChecker {
             )
           | Some(lit) ->
             bitwiseNotJSNumberLiteral(lit.val).map(res ->
-              TType::single(TPrimValue::single(k, res, pos))
+              TType::single(TPrimNum::single(res, pos))
             )
           }
         | Some(TPrimBigInt(valuesOpt, _)) ->
@@ -6696,7 +6691,7 @@ extension class TypeChecker {
     | Unop(nuop @ ArithmeticUnaryOperator(), subE) ->
       this.asConstExpr(tcenv, subE).flatMap(ty ->
         ty.getSingleConstant() match {
-        | Some(TPrimValue(k @ TNum(), valuesOpt, _)) ->
+        | Some(TPrimNum(valuesOpt, _)) ->
           Some(
             nuop match {
             | UOPlus() -> ty
@@ -6709,7 +6704,7 @@ extension class TypeChecker {
               | Some(lit) ->
                 negated = NumLit(lit.val, lit.userVal).negated();
                 TType::single(
-                  TPrimValue::single(k, negated.val, pos, negated.userVal),
+                  TPrimNum::single(negated.val, pos, negated.userVal),
                 )
               }
             },
@@ -7121,14 +7116,14 @@ extension class TypeChecker {
                   for (field in fields.namedFieldsForKeyKind(TSymbol())) {
                     add(field.get)
                   }
-                | TPrimValue(kind, None(), _) ->
+                | TPrimNum(None(), _) ->
                   add(
                     fields
-                      .nonSyntheticIndexForKeyKind(kind)
+                      .nonSyntheticIndexForKeyKind(TNum())
                       .map(field -> field.get)
                       .default(TType::top(pos)),
                   );
-                  for (field in fields.namedFieldsForKeyKind(kind)) {
+                  for (field in fields.namedFieldsForKeyKind(TNum())) {
                     add(field.get)
                   }
                 | TPrimString(PDFull(), _) ->
@@ -7199,7 +7194,7 @@ extension class TypeChecker {
             | TBool() -> TPrimBool::full(field.pos)
             | TSymbol() -> TPrimSymbol::full(field.pos)
             | TBigInt() -> TPrimBigInt::full(field.pos)
-            | TNum() -> TPrimValue::number(field.pos)
+            | TNum() -> TPrimNum::full(field.pos)
             },
           ),
         );
@@ -7684,9 +7679,9 @@ extension class TypeChecker {
       ty1.getSTypes(tcenv.subst, this, Covariant()).flatMap(stypes ~>
         stypes.singleElt()
       ) match {
-      | Some(TPrimValue(TNum(), _, primPos)) ->
+      | Some(TPrimNum(_, primPos)) ->
         ty2 = this.expr(tcenv, e2, true);
-        res = TType::single(TPrimValue::number(primPos));
+        res = TType::single(TPrimNum::full(primPos));
         this.checkSubType(
           tcenv,
           e2.pos,
@@ -7767,7 +7762,7 @@ extension class TypeChecker {
       };
       TType::single(
         kind1 match {
-        | TNum() -> TPrimValue::number(pos)
+        | TNum() -> TPrimNum::full(pos)
         | TBigInt() -> TPrimBigInt::full(pos)
         },
       )
@@ -8352,7 +8347,7 @@ extension class TypeChecker {
       symLitsOpt: ??PrimLiterals = None();
       for (stype1 in stypes1) {
         stype1 match {
-        | TPrimValue(TNum(), lits, _) ->
+        | TPrimNum(lits, _) ->
           !fieldLitsOpt = fieldLitsOpt match {
           | Some(None()) -> Some(None())
           | None() -> Some(lits)
@@ -9765,7 +9760,7 @@ extension base class TEnv {
   fun directLiteralSType(e: Expr): ?SType {
     pos = e.pos;
     e.value match {
-    | Number(n) -> Some(TPrimValue::single(TNum(), n.val, pos, n.userVal))
+    | Number(n) -> Some(TPrimNum::single(n.val, pos, n.userVal))
     | BigInt(n) -> Some(TPrimBigInt::singleNormalized(n.val, pos, n.userVal))
     | EString(n) -> Some(TPrimString::single(n, pos))
     | Var(Name(_, "true")) -> Some(TPrimBool::single(true, pos))
@@ -9780,7 +9775,7 @@ extension base class TEnv {
         | UOPlus() -> n
         | UOMinus() -> n.negated()
         };
-        Some(TPrimValue::single(TNum(), lit.val, pos, lit.userVal))
+        Some(TPrimNum::single(lit.val, pos, lit.userVal))
       | (UOMinus(), BigInt(n)) ->
         lit = n.negated();
         Some(TPrimBigInt::singleNormalized(lit.val, pos, lit.userVal))

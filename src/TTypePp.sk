@@ -244,7 +244,7 @@ fun tupleShorthand(fields: TFields): ?(Array<TType>, Bool) {
       if (!kTupleProtocolFieldNames.contains(name)) return None();
       if (name == "length") {
         !arity = field.get.getSingleConstant() match {
-        | Some(TPrimValue(TNum(), Some(lits), _)) ->
+        | Some(TPrimNum(Some(lits), _)) ->
           lits.singleElt().flatMap(lit -> lit.val.toIntOption())
         | _ -> None()
         }
@@ -294,7 +294,7 @@ fun arrayShorthand(fields: TFields): ?(TType, Bool) {
             if (c.vars.isEmpty() && c.brands.isEmpty()) c.stypes else None()
           )
           .flatMap(sts -> sts.singleElt()) match {
-        | Some(TPrimValue(TNum(), None(), _)) -> true
+        | Some(TPrimNum(None(), _)) -> true
         | _ -> false
         };
       if (!isFullNumber) return None();
@@ -439,12 +439,12 @@ mutable class TypePp{
         .collect(Array)
         .join(" | ");
       this.out(level, margin, rendered)
-    | TPrimValue(k, None(), _) -> this.out(level, margin, k.toString())
+    | TPrimNum(None(), _) -> this.out(level, margin, TNum().toString())
     | TPrimString(PDFull(), _) -> this.out(level, margin, TString().toString())
-    | TPrimValue(k, Some(arr), _) ->
+    | TPrimNum(Some(arr), _) ->
       rendered = arr
         .values()
-        .map(lit -> TypePp::renderPrimLiteral(k, lit))
+        .map(lit -> TypePp::renderPrimLiteral(TNum(), lit))
         .collect(Array)
         .join(" | ");
       this.out(level, margin, rendered)
@@ -1382,7 +1382,7 @@ mutable class TypePp{
         TypePp::bareSignature(branches[0]).isSome()
       }
     | TPrimSymbol(Some(arr), _)
-    | TPrimValue(_, Some(arr), _)
+    | TPrimNum(Some(arr), _)
     | TPrimString(PDLits(arr), _) ->
       arr.size() > 1
     | TPrimBigInt(Some(arr), _) -> arr.size() > 1
@@ -1391,7 +1391,7 @@ mutable class TypePp{
     | TPrimBool _
     | TPrimSymbol(None(), _)
     | TPrimBigInt(None(), _)
-    | TPrimValue(_, None(), _)
+    | TPrimNum(None(), _)
     | TPrimString(PDFull(), _)
     | TPrimUnit _ ->
       false
