@@ -812,30 +812,33 @@ function testEscapedInferredLiteralLegitimateUses(): void {
 // ============================================================================
 // Residual index + named field identical repeats: in SKJS, index signatures
 // are residual (they cover only keys not named on the same object). Repeating
-// an identical view with both a named field and a residual index must be
-// accepted; pinned here before fixing `isLocalObjectBranchPairCompatible`.
+// an identical view with both a named field and a residual index is sound and
+// accepted, while dropping the named field so the index now covers that key
+// with an incompatible type remains rejected.
 // ============================================================================
 
 function testIdenticalResidualStringIndexRepeat(): void {
   const t = {};
   const f: { a?: number; [k: string]: string } = t;
-  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
-  // @skjs-expect-error-line2 But this object has already been used here
   const g: { a?: number; [k: string]: string } = t;
 }
 
 function testIdenticalResidualNeverIndexRepeat(): void {
   const t = {};
   const f: { a?: number; [k: string]: never; [s: symbol]: never } = t;
-  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
-  // @skjs-expect-error-line2 But this object has already been used here
   const g: { a?: number; [k: string]: never; [s: symbol]: never } = t;
 }
 
 function testIdenticalResidualSymbolIndexRepeat(): void {
   const t = {};
   const f: { [sk]?: number; [s: symbol]: string } = t;
+  const g: { [sk]?: number; [s: symbol]: string } = t;
+}
+
+function testResidualIndexDroppingNamedFieldStillRejected(): void {
+  const t = {};
+  const f: { a?: number; [k: string]: string } = t;
   // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   // @skjs-expect-error-line2 But this object has already been used here
-  const g: { [sk]?: number; [s: symbol]: string } = t;
+  const g: { [k: string]: string } = t;
 }

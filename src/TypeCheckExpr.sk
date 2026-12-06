@@ -2204,6 +2204,10 @@ extension class TypeChecker {
     };
     if (annotBranch.hasNonSyntheticIndex()) {
       for (pf in prevBranch.fields) {
+        // Indexes are residual: if `annotBranch` names `pf.name`, its own
+        // named field covers that key (already checked in the first loop),
+        // not its index signature.
+        if (annotBranch.maybeGet(pf.name.value) is Some _) continue;
         annotBranch.indexForFieldName(pf.name.value) match {
         | Some(aidx) if (!aidx.isSynthetic()) ->
           if (!this.isLocalObjectMemberCompatible(tcenv, pos, pf, aidx)) {
@@ -2215,6 +2219,7 @@ extension class TypeChecker {
       annotBranch.symbolIndex match {
       | Some(aidx) if (!aidx.isSynthetic()) ->
         for (pf in prevBranch.symbolFields) {
+          if (annotBranch.maybeGetSymbol(pf.name.value) is Some _) continue;
           if (!this.isLocalObjectMemberCompatible(tcenv, pos, pf, aidx)) {
             return false
           }
