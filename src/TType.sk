@@ -1161,14 +1161,7 @@ class TType private {
       clause.stypes match {
       | None() -> return false
       | Some(stypes) ->
-        if (
-          !stypes.all(stype ->
-            stype is TPrimUnit _ ||
-              stype is TPrimBool _ ||
-              stype is TPrimValue _ ||
-              stype is TPrimString _
-          )
-        ) {
+        if (!stypes.all(stype -> stype is TPrim _)) {
           return false
         }
       }
@@ -1182,11 +1175,7 @@ class TType private {
     | Some(stypes) ->
       for (stype in stypes) {
         stype match {
-        | TPrimUnit _
-        | TPrimBool _
-        | TPrimValue _
-        | TPrimString _ ->
-          continue
+        | TPrim _ -> continue
         | TObject _ -> return false
         }
       };
@@ -3170,36 +3159,6 @@ base class SType private (
 }
 
 base class TPrim extends SType {
-  // The boxed class name (`Number`, `String`, ...); only value prims have one.
-  overridable fun asClassName(): Name {
-    internal_error("asClassName called on a unit prim")
-  }
-
-  // The TPrimValueKind of a value prim, for rendering literals and index
-  // key kinds. Unit prims have none.
-  overridable fun asPrimValueKind(): TPrimValueKind {
-    internal_error("asPrimValueKind called on a unit prim")
-  }
-
-  // The literal set of a value prim (None = the full primitive or a
-  // pattern-only string).
-  overridable fun primLiterals(): ?PrimLiterals {
-    None()
-  }
-
-  // Whether this value prim is purely a finite literal set (neither the full
-  // primitive nor carrying template literal patterns).
-  overridable fun hasOnlyLits(): Bool {
-    this.primLiterals().isSome()
-  }
-
-  // This prim with its literal part replaced by `literals` (None = no literals),
-  // preserving patterns on a mixed string. Returns None when a literal-only
-  // prim has no remaining literals.
-  overridable fun withRemainingLiterals(_literals: ?PrimLiterals): ?TPrim {
-    internal_error("withRemainingLiterals called on a unit prim")
-  }
-
   fun sameConstant(other: TPrim): Bool {
     (this, other) match {
     | (TPrimUnit(k1, _), TPrimUnit(k2, _)) -> k1 == k2
@@ -3212,10 +3171,43 @@ base class TPrim extends SType {
     }
   }
 }
+
+// Non-unit primitives (every primitive with a boxed wrapper class: boolean,
+// number, string, bigint, symbol — excluding null, undefined, void).
+base class TPrimBoxable extends TPrim {
+  // The boxed class name (`boolean`, `number`, `string`, `bigint`, `symbol`).
+  fun asClassName(): Name;
+
+  // The TPrimValueKind of this primitive, for rendering literals and index
+  // key kinds.
+  fun asPrimValueKind(): TPrimValueKind;
+
+  // The literal set of this primitive (None = the full primitive or a
+  // pattern-only string).
+  overridable fun primLiterals(): ?PrimLiterals {
+    None()
+  }
+
+  // Whether this primitive is purely a finite literal set (neither the full
+  // primitive nor carrying template literal patterns).
+  overridable fun hasOnlyLits(): Bool {
+    this.primLiterals().isSome()
+  }
+
+  // This prim with its literal part replaced by `literals` (None = no literals),
+  // preserving patterns on a mixed string. Returns None when a literal-only
+  // prim has no remaining literals.
+  overridable fun withRemainingLiterals(
+    _literals: ?PrimLiterals,
+  ): ?TPrimBoxable {
+    internal_error("withRemainingLiterals called on a non-key primitive")
+  }
+}
+
 extension class TPrimUnit extends TPrim
-extension class TPrimBool extends TPrim
-extension class TPrimValue extends TPrim
-extension class TPrimString extends TPrim
+extension class TPrimBool extends TPrimBoxable
+extension class TPrimValue extends TPrimBoxable
+extension class TPrimString extends TPrimBoxable
 
 class TPrimUnit(kind: TPrimUnitKind) extends SType
 
@@ -3288,7 +3280,7 @@ class TPrimValue(
     this.literals.isSome()
   }
 
-  fun withRemainingLiterals(literals: ?PrimLiterals): ?TPrim {
+  fun withRemainingLiterals(literals: ?PrimLiterals): ?TPrimBoxable {
     this.literals match {
     | None() -> Some(this)
     | Some _ -> literals.map(l -> this with {literals => Some(l)})
@@ -3345,7 +3337,7 @@ class TPrimString(dom: PrimDomain) extends SType {
     }
   }
 
-  fun withRemainingLiterals(literals: ?PrimLiterals): ?TPrim {
+  fun withRemainingLiterals(literals: ?PrimLiterals): ?TPrimBoxable {
     this.dom match {
     | PDFull() -> Some(this)
     | PDLits _ -> literals.map(l -> TPrimString(PDLits(l), this.pos))
@@ -6006,7 +5998,7 @@ class Clauses private (
   }
 
   // Intersect a primitive-only `Clauses` (every clause has `Some(stypes)`
-  // containing only `TPrimBool` / `TPrimValue` / `TPrimString`) with an object type `obj`.
+  // containing only `TPrimBoxable`) with an object type `obj`.
   // Returns `None()` if `this` is empty or contains any non-primitive stype.
   // Otherwise returns `Some((result, allUnchanged))` where `allUnchanged` is
   // true when every primitive satisfied `isBoxedSub` unchanged.
@@ -6027,10 +6019,7 @@ class Clauses private (
       | Some(stypes) ->
         for (stype in stypes) {
           stype match {
-          | TPrimBool _
-          | TPrimValue _
-          | TPrimString _ ->
-            void
+          | TPrimBoxable _ -> void
           | _ -> return None()
           }
         }
@@ -6038,7 +6027,7 @@ class Clauses private (
     };
     brandEntriesOpt = if (allowBranding) obj.asBrandEntries() else None();
     boxedCache = mutable UnorderedMap<String, Bool>[];
-    checkBoxed = (prim: TPrim) -> {
+    checkBoxed = (prim: TPrimBoxable) -> {
       className = prim.asClassName();
       boxedCache.maybeGet(className.value) match {
       | Some(res) -> res
@@ -6056,9 +6045,7 @@ class Clauses private (
       branded = STypes::empty();
       for (stype in stypes) {
         prim = stype match {
-        | p @ TPrimBool _ -> p
-        | p @ TPrimValue _ -> p
-        | p @ TPrimString _ -> p
+        | p @ TPrimBoxable _ -> p
         | _ -> invariant_violation("checked primitive above")
         };
         if (checkBoxed(prim)) {
@@ -6087,23 +6074,19 @@ class Clauses private (
   }
 
   fun primKind(): ?Name {
-    cand: ?TPrim = None();
+    cand: ?TPrimBoxable = None();
     for (clause in this.clauses) {
       clause.stypes match {
       | None() -> return None()
       | Some(stypes) ->
         for (stype in stypes) {
           (stype, cand) match {
-          | (prim @ TPrimBool _, None()) -> !cand = Some(prim)
-          | (prim @ TPrimValue _, None()) -> !cand = Some(prim)
-          | (prim @ TPrimString _, None()) -> !cand = Some(prim)
-          | (TPrimBool _, Some(TPrimBool _)) -> void
+          | (prim @ TPrimBoxable _, None()) -> !cand = Some(prim)
           | (
-            TPrimValue(kind, _, _),
-            Some(TPrimValue(candKind, _, _)),
-          ) if (kind == candKind) ->
+            prim @ TPrimBoxable _,
+            Some(candPrim),
+          ) if (prim.tag() == candPrim.tag()) ->
             void
-          | (TPrimString(_, _), Some(TPrimString _)) -> void
           | _ -> return None()
           }
         }

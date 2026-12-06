@@ -187,10 +187,10 @@ base class STErrorOnSType(
 }
 
 base class STErrorOnTPrimValue(
-  prim1: TPrim,
-  prim2: TPrim,
+  prim1: TPrimBoxable,
+  prim2: TPrimBoxable,
   suggestReadonly: ?PosRange = None(),
-) extends STErrorOnSTypeBase<TPrim> {
+) extends STErrorOnSTypeBase<TPrimBoxable> {
   children =
   | STPrimValueFullSpecific()
   | STPrimMissingValue(elt: PrimLiteral)

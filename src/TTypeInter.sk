@@ -760,20 +760,11 @@ extension base class SType {
       } else {
         TPrimString::inter(prim1, prim2).isSome()
       }
-    | (TPrimBool _, TPrimValue _)
-    | (TPrimValue _, TPrimBool _)
-    | (TPrimBool _, TPrimString _)
-    | (TPrimString _, TPrimBool _)
-    | (TPrimString _, TPrimValue _)
-    | (TPrimValue _, TPrimString _) ->
+    | (TPrimBoxable _, TPrimBoxable _) ->
       // Different kinds have no common values.
       false
-    | (prim @ TPrimBool _, obj @ TObject _)
-    | (obj @ TObject _, prim @ TPrimBool _)
-    | (prim @ TPrimValue _, obj @ TObject _)
-    | (obj @ TObject _, prim @ TPrimValue _)
-    | (prim @ TPrimString _, obj @ TObject _)
-    | (obj @ TObject _, prim @ TPrimString _) ->
+    | (prim @ TPrimBoxable _, obj @ TObject _)
+    | (obj @ TObject _, prim @ TPrimBoxable _) ->
       // A primitive overlaps `{}` directly, and overlaps a structural object
       // shape only through its boxed class (a value of type `Number` can be a
       // primitive number, whereas `object` and non-primitive object literals

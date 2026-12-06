@@ -2628,7 +2628,7 @@ extension class TypeChecker {
   ): TType {
     idxSTypes = idxType.getSTypes(tcenv.subst, this, Covariant()) match {
     | Some(stypes) ->
-      res = mutable Vector<TPrim>[];
+      res = mutable Vector<TPrimBoxable>[];
       for (ty in stypes.values()) {
         ty match {
         | p @ TPrimString(_, _)
@@ -2703,9 +2703,7 @@ extension class TypeChecker {
       for (stype in baseStypes.values()) {
         stype match {
         | TObject _
-        | TPrimBool _
-        | TPrimValue _
-        | TPrimString _ ->
+        | TPrimBoxable _ ->
           !optionalChainingIsAlwaysUndefined = false
         | TPrimUnit(TUndefined(), undefPos)
         | TPrimUnit(
@@ -2788,7 +2786,7 @@ extension class TypeChecker {
     _objType: TType,
     idxType: TType,
     idxPos: PosRange,
-    idxSType: TPrim,
+    idxSType: TPrimBoxable,
     baseStypes: STypes,
     isOptionalChaining: Bool,
     isLValue: Bool,
@@ -3106,9 +3104,7 @@ extension class TypeChecker {
             }
           }
         }
-      | prim @ TPrimBool _
-      | prim @ TPrimValue _
-      | prim @ TPrimString _ ->
+      | prim @ TPrimBoxable _ ->
         obj = this.newObject(tcenv.subst, prim.asClassName(), Array[]);
         stypes.push(obj)
 
@@ -3316,9 +3312,7 @@ extension class TypeChecker {
         | TPrimUnit(TVoid(), _) -> return None()
         | TPrimUnit(TUndefined(), _) -> tags.insert("undefined")
         | TPrimUnit(TNull(), _) -> tags.insert("object")
-        | TPrimString(_, _) -> tags.insert("string")
-        | TPrimBool _ -> tags.insert("boolean")
-        | TPrimValue(kind, _, _) -> tags.insert(kind.toString())
+        | p @ TPrimBoxable _ -> tags.insert(p.asPrimValueKind().toString())
         | obj @ TObject _ ->
           for (branch in obj.getBranches()) {
             branch.call match {
@@ -5203,9 +5197,7 @@ extension class TypeChecker {
           ty.getSTypes(tcenv.subst, this, Covariant()).flatMap(stypes ~>
             stypes.singleElt()
           ) match {
-          | Some(TPrimValue(k, _, _)) -> Some(k)
-          | Some(TPrimBool _) -> Some(TBool())
-          | Some(TPrimString(_, _)) -> Some(TString())
+          | Some(p @ TPrimBoxable _) -> Some(p.asPrimValueKind())
           | _ ->
             tcenv.error(
               Array[

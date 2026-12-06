@@ -4870,10 +4870,7 @@ base class TEnv{
                 }
               );
             }
-          | prim @ TPrimBool _
-          | prim @ TPrimValue _
-          | prim @ TPrimString _ ->
-            work.push(boxedClass(prim.asClassName()))
+          | prim @ TPrimBoxable _ -> work.push(boxedClass(prim.asClassName()))
           | TPrimUnit _ -> void
           }
         }
@@ -7382,9 +7379,7 @@ base class TEnv{
               symbols,
             );
           }
-        | prim @ TPrimBool _
-        | prim @ TPrimValue _
-        | prim @ TPrimString _ ->
+        | prim @ TPrimBoxable _ ->
           obj = boxedClass(prim.asClassName());
           stypes.push(obj)
         | TPrimUnit _ ->
@@ -8037,9 +8032,7 @@ base class TEnv{
                   }
                 }
               }
-            | prim @ TPrimBool _
-            | prim @ TPrimValue _
-            | prim @ TPrimString _ ->
+            | prim @ TPrimBoxable _ ->
               stypes.push(boxedClass(prim.asClassName()))
             | TPrimUnit _ ->
               fatalError(
@@ -8096,9 +8089,7 @@ base class TEnv{
                   }
                 }
               }
-            | prim @ TPrimBool _
-            | prim @ TPrimValue _
-            | prim @ TPrimString _ ->
+            | prim @ TPrimBoxable _ ->
               stypes.push(boxedClass(prim.asClassName()))
             | TPrimUnit _ ->
               fatalError(
@@ -8197,9 +8188,7 @@ base class TEnv{
               }
             }
           }
-        | prim @ TPrimBool _
-        | prim @ TPrimValue _
-        | prim @ TPrimString _ ->
+        | prim @ TPrimBoxable _ ->
           expanded = boxedClass(prim.asClassName());
           stypes.push(expanded)
         | TPrimUnit _ -> noIndexError()
