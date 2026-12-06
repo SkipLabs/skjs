@@ -599,3 +599,52 @@ function testClosedOfClosedUnionDisplay(): void {
   // @skjs-expect-error-line3 is not assignable to type 'number'
   const n: number = x;
 }
+
+// ============================================================================
+// Follow-up edge cases: multi-level union & intersection wrapper anchoring.
+// ============================================================================
+
+type UnionFreezeWrapper<T> = FreezeWrapper<T> | { a: number };
+// Pre-fix: unwrapTransparentInst unwraps DeepUnionWrapper into UnionFreezeWrapper
+// because expandsToClosed only follows getSingleInst() chains, erasing the
+// caller's use-site position.
+// @skjs-expect-error Closed<T> requires a statically known object type
+type DeepUnionWrapper<T> = UnionFreezeWrapper<T>;
+
+function testDeepUnionWrapperBad1(): void {
+  const x: DeepUnionWrapper<number> = { a: 1 };
+}
+
+function testDeepUnionWrapperBad2(): void {
+  const x: DeepUnionWrapper<number> = { a: 1 };
+}
+
+type LeftInterWrapper<T> = Closed<T> & { a: number };
+// Pre-fix: expandsToClosed stops at TInter and TInter drops useSitePos, so
+// DeepLeftInterWrapper anchors here instead of at the use sites below.
+// @skjs-expect-error Closed<T> requires a statically known object type
+type DeepLeftInterWrapper<T> = LeftInterWrapper<T>;
+
+function testDeepLeftInterWrapperBad1(): void {
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  const x: DeepLeftInterWrapper<number> = { a: 1 };
+}
+
+function testDeepLeftInterWrapperBad2(): void {
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  const x: DeepLeftInterWrapper<number> = { a: 1 };
+}
+
+type RightInterWrapper<T> = { a: number } & FreezeWrapper<T>;
+// @skjs-expect-error Closed<T> requires a statically known object type
+type DeepRightInterWrapper<T> = RightInterWrapper<T>;
+
+function testDeepRightInterWrapperBad1(): void {
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  const x: DeepRightInterWrapper<number> = { a: 1 };
+}
+
+function testDeepRightInterWrapperBad2(): void {
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  const x: DeepRightInterWrapper<number> = { a: 1 };
+}
