@@ -1411,12 +1411,16 @@ mutable class TypePp{
     name = inst.name.value;
     // A missing-annotation placeholder (ambient class field declared
     // without a type annotation) renders as an actionable phrase rather
-    // than the internal synthetic name (#1094).
-    missingAnnotationPlaceholderDescription(name) match {
-    | Some(description) ->
-      this.out(level, margin, description);
+    // than the internal synthetic name (#1094), participating in `#1`/`#2`
+    // disambiguation when same-named fields from distinct modules collide.
+    if (missingAnnotationPlaceholderDescription(name).isSome()) {
+      this.tparamName(
+        level,
+        margin,
+        name,
+        TType::missingAnnotationPlaceholderId(inst.name),
+      );
       return void
-    | None() -> void
     };
     if (
       (name == "Array" || name == "ReadonlyArray") &&

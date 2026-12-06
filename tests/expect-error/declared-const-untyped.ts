@@ -178,3 +178,25 @@ function annotatedAmbient(): number {
   const x: typeof Ann = Ann;
   return x;
 }
+
+// `typeof` on untyped ambient `let` / `var` in type position.
+declare let UntypedLet;
+declare var UntypedVar;
+
+type TypeOfUntypedLet = typeof UntypedLet;
+type TypeOfUntypedVar = typeof UntypedVar;
+
+function rejectConcreteIntoAliasLet(): void {
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  // @skjs-expect-error-line2 Type '1'
+  // @skjs-expect-error-line3 is not assignable to type 'TypeOfUntypedLet'
+  const x: TypeOfUntypedLet = 1;
+  const _x = x;
+}
+
+function rejectAliasVarIntoAliasLet(v: TypeOfUntypedVar): TypeOfUntypedLet {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  // @skjs-expect-error-line2 Type 'TypeOfUntypedVar'
+  // @skjs-expect-error-line3 is not assignable to type 'TypeOfUntypedLet'
+  return v;
+}
