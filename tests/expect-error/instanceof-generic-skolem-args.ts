@@ -361,6 +361,7 @@ function rejectSharedArrayElement(u: unknown, w: unknown): number {
 // skolem, and came back with setters widened to `string | T` / `number | T` --
 // admitting the write that the instance spelling refused.
 function multiBranchInstsWriteBefore(o: Box<string> | Box<number>): void {
+  // @skjs-expect-warning 'o.v' is assigned to itself
   // @skjs-expect-error Type is not assignable to the assignment target's type
   // @skjs-expect-error-line2 Type 'number | string'
   // @skjs-expect-error-line3 is not assignable to type 'number & string'
@@ -370,6 +371,7 @@ function multiBranchInstsWriteBefore(o: Box<string> | Box<number>): void {
 function multiBranchInstsWriteAfter(o: Box<string> | Box<number>): void {
   // @skjs-expect-warning This condition is always true
   if (o instanceof Box) {
+    // @skjs-expect-warning 'o.v' is assigned to itself
     // @skjs-expect-error Type is not assignable to the assignment target's type
     // @skjs-expect-error-line2 Type 'number | string'
     // @skjs-expect-error-line3 is not assignable to type 'number & string'
@@ -378,6 +380,7 @@ function multiBranchInstsWriteAfter(o: Box<string> | Box<number>): void {
 }
 
 function multiBranchInlineWriteBefore(o: { v: string } | { v: number }): void {
+  // @skjs-expect-warning 'o.v' is assigned to itself
   // @skjs-expect-error Type is not assignable to the assignment target's type
   // @skjs-expect-error-line2 Type 'number | string'
   // @skjs-expect-error-line3 is not assignable to type 'number & string'
@@ -386,6 +389,7 @@ function multiBranchInlineWriteBefore(o: { v: string } | { v: number }): void {
 
 function multiBranchInlineWriteAfter(o: { v: string } | { v: number }): void {
   if (o instanceof Box) {
+    // @skjs-expect-warning 'o.v' is assigned to itself
     // @skjs-expect-error Type is not assignable to the assignment target's type
     // @skjs-expect-error-line2 Type 'number | string'
     // @skjs-expect-error-line3 is not assignable to type 'number & string'
