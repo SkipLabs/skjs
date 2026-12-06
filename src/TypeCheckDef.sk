@@ -713,7 +713,11 @@ extension class TypeChecker {
         // are caught directly on `X` instead of waiting for a second hop.
         checker = (varDef.type, bindingName) match {
         | (None(), Some(name)) ->
-          this with {typeofValues => this.typeofValues.set(name)}
+          this with {
+            typeofValues => this.typeofValues.set(
+              (varDef.pat.pos.fileName, name),
+            ),
+          }
         | _ -> this
         };
         // Validate the const declaration

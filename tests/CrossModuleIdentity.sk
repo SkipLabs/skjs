@@ -1,0 +1,353 @@
+// Regression tests for cross-module declaration-identity guards in TEnv:
+//   - subtypingHeadDepth (TypeDefinitionIdentity pairs vs mention strings)
+//   - instantiatingTParams (TypeDefinitionIdentity vs bare alias name)
+//   - typeofValues / typeofVisited (declaration `(FPath, String)` vs bare name)
+//   - processClassSetup visitedClasses (threaded TypeDefinitionIdentity set)
+module SKJSTests;
+
+private fun checkVirtualProject(
+  sources: Array<(String, String)>,
+): Map<String, Array<String>> {
+  virtualEntries = sources.map(kv -> (`/virtual/${kv.i0}`, kv.i1));
+  fs = SKJS.OverlayFs{
+    underlying => SKJS.DiskFs(),
+    overlay => mkMem(virtualEntries),
+  };
+  context = SKStore.Context::mcreate{};
+  files =
+    SKJS.Files::create(
+      context,
+      fs,
+      "/virtual",
+      virtualEntries.map(kv -> kv.i0),
+      Array[Path.resolve("./import-stubs")],
+    ) |> expectFilesSuccess;
+  SKJS.writeConfig(
+    context,
+    SKJS.CheckerConfig{
+      errorHandling => SKJS.EHDefault(),
+      errorDetailConfig => SKJS.ErrorDetailConfig::default(),
+    },
+  );
+  checker = SKJS.Checker::create{context, fs, files}.fromSuccess();
+  checked = checker.checkFiles(context);
+  out = mutable Map<String, Array<String>>[];
+  for ((relPath, _) in sources) {
+    filePath = SKJS.FPath::create(SKJS.RootId::project, relPath);
+    rendered = checked
+      .getArray(context, filePath)
+      .flatMap(f -> f.errors)
+      .map(err -> checker.errorToString(context, err));
+    out.set(relPath, rendered)
+  };
+  out.chill()
+}
+
+@test
+fun testSubtypingHeadDepthDistinctCrossModuleSameAlias(): void {
+  // A finite 14-level chain of distinct generic interfaces across modules,
+  // each importing the next under the same local alias `N`. No declaration is
+  // ever revisited, so tsc --strict accepts `Chain1<1> <: Chain1<number>`.
+  files = mutable Vector<(String, String)>[];
+  for (i in Range(1, 14)) {
+    files.push(
+      (
+        `chain${i}.ts`,
+        `import type { Box as N } from "./chain${i + 1}.js";\n` +
+          "export interface Box<T> {\n" +
+          "  readonly v: N<T>;\n" +
+          "}\n",
+      ),
+    )
+  };
+  files.push(
+    (
+      "chain14.ts",
+      "export interface Box<T> {\n" + "  readonly leaf: T;\n" + "}\n",
+    ),
+  );
+  files.push(
+    (
+      "main.ts",
+      "import type { Box as Chain1 } from \"./chain1.js\";\n" +
+        "export function deepFiniteSameAliasChain(x: Chain1<1>): Chain1<number> {\n" +
+        "  return x;\n" +
+        "}\n",
+    ),
+  );
+  errors = checkVirtualProject(files.toArray());
+  for (relPath => fileErrors in errors) {
+    SKTest.expectEq(
+      0,
+      fileErrors.size(),
+      `expected no errors in ${relPath}, got:\n${fileErrors.join("\n")}`,
+    )
+  }
+}
+
+@test
+fun testSubtypingHeadDepthGrowingCycleThroughReexportAliases(): void {
+  // Growing mutually-recursive aliases still trip TS2589 when referenced
+  // through renamed re-export aliases across modules.
+  sources = Array[
+    (
+      "defs.ts",
+      "export type MutualA<T> = { v: MutualA<MutualB<T>>; w: T };\n" +
+        "export type MutualB<T> = { v: MutualB<MutualA<T>>; w: T };\n",
+    ),
+    (
+      "reexport.ts",
+      "export type { MutualA as AliasA, MutualB as AliasB } from \"./defs.js\";\n",
+    ),
+    (
+      "main.ts",
+      "import type { AliasA, AliasB } from \"./reexport.js\";\n" +
+        "export function useMutual(x: AliasA<string>): AliasB<string> {\n" +
+        "  return x;\n" +
+        "}\n",
+    ),
+  ];
+  errors = checkVirtualProject(sources);
+  mainErrors = errors["main.ts"];
+  SKTest.expectEq(
+    1,
+    mainErrors.size(),
+    `expected 1 TS2589 error in main.ts, got ${mainErrors.size()}`,
+  );
+  SKTest.expectTrue(
+    mainErrors[0].contains(
+      "Type instantiation is excessively deep and possibly infinite",
+    ),
+    `unexpected diagnostic:\n${mainErrors[0]}`,
+  )
+}
+
+@test
+fun testInstantiatingTParamsCrossModuleSameNameDefault(): void {
+  // Two distinct modules each export `type Box<T = ...>`, with b.ts's default
+  // referencing a.ts's `Box`. No cycle exists; `tsc --strict` accepts this.
+  sources = Array[
+    ("a.ts", "export type Box<T = number> = { a: T };\n"),
+    (
+      "b.ts",
+      "import type { Box as BoxA } from \"./a.js\";\n" +
+        "export type Box<T = BoxA> = { b: T };\n",
+    ),
+    (
+      "main.ts",
+      "import type { Box } from \"./b.js\";\n" +
+        "export function f(x: Box): number {\n" +
+        "  return x.b.a;\n" +
+        "}\n",
+    ),
+  ];
+  errors = checkVirtualProject(sources);
+  for (relPath => fileErrors in errors) {
+    SKTest.expectEq(
+      0,
+      fileErrors.size(),
+      `expected no errors in ${relPath}, got:\n${fileErrors.join("\n")}`,
+    )
+  }
+}
+
+@test
+fun testInstantiatingTParamsCrossModuleDefaultCycle(): void {
+  // A true mutual default cycle across modules still reports TS2589.
+  sources = Array[
+    (
+      "a.ts",
+      "import type { B } from \"./b.js\";\n" +
+        "export type A<T = B> = { a: T };\n",
+    ),
+    (
+      "b.ts",
+      "import type { A } from \"./a.js\";\n" +
+        "export type B<T = A> = { b: T };\n",
+    ),
+    (
+      "main.ts",
+      "import type { A } from \"./a.js\";\n" +
+        "export function f(x: A): void {}\n",
+    ),
+  ];
+  errors = checkVirtualProject(sources);
+  mainErrors = errors["main.ts"];
+  SKTest.expectEq(
+    1,
+    mainErrors.size(),
+    `expected 1 TS2589 error in main.ts, got ${mainErrors.size()}`,
+  );
+  SKTest.expectTrue(
+    mainErrors[0].contains(
+      "Type instantiation is excessively deep and possibly infinite",
+    ),
+    `unexpected diagnostic:\n${mainErrors[0]}`,
+  )
+}
+
+@test
+fun testTypeofValuesAcyclicCrossModuleSameName(): void {
+  // Acyclic cross-module `typeof` chain visiting two distinct `const val`
+  // declarations: main.ts's `val` -> b.ts's `helper` -> a.ts's `val`.
+  // `tsc --strict` accepts this with zero errors.
+  sources = Array[
+    ("a.ts", "export const val: number = 1;\n"),
+    (
+      "b.ts",
+      "import { val } from \"./a.js\";\n" +
+        "export const helper: typeof val = val;\n",
+    ),
+    (
+      "main.ts",
+      "import { helper } from \"./b.js\";\n" +
+        "export const val: typeof helper = helper;\n" +
+        "export const check: typeof val = 1;\n",
+    ),
+  ];
+  errors = checkVirtualProject(sources);
+  for (relPath => fileErrors in errors) {
+    SKTest.expectEq(
+      0,
+      fileErrors.size(),
+      `expected no errors in ${relPath}, got:\n${fileErrors.join("\n")}`,
+    )
+  }
+}
+
+@test
+fun testCircularTypeDefThroughCrossModuleSameNameTypeof(): void {
+  // True circular type alias through two distinct same-named `const v`
+  // declarations across modules: main.R = typeof main.v -> b.b -> a.v: R.
+  // `tsc --strict` reports TS2456 ("Type alias 'R' circularly references itself").
+  sources = Array[
+    (
+      "a.ts",
+      "import type { R } from \"./main.js\";\n" +
+        "export declare const v: R;\n",
+    ),
+    (
+      "b.ts",
+      "import { v } from \"./a.js\";\n" + "export declare const b: typeof v;\n",
+    ),
+    (
+      "main.ts",
+      "import { b } from \"./b.js\";\n" +
+        "declare const v: typeof b;\n" +
+        "export type R = typeof v;\n",
+    ),
+  ];
+  errors = checkVirtualProject(sources);
+  mainErrors = errors["main.ts"];
+  SKTest.expectTrue(
+    mainErrors.any(e ->
+      e.contains("Type alias 'R' circularly references itself")
+    ),
+    `expected TS2456 on R in main.ts, got:\n${mainErrors.join("\n")}`,
+  )
+}
+
+@test
+fun testCyclicInterfaceExtendsReportsTS2506(): void {
+  // Pre-fix, processClassSetup dropped its updated `visitedClasses` set so
+  // cyclic `extends` stack-overflowed and crashed the test runner.
+  sources = Array[
+    (
+      "main.ts",
+      "interface A extends B { a: number; }\n" +
+        "interface B extends A { b: string; }\n" +
+        "export function f(x: A): number { return x.a; }\n",
+    ),
+  ];
+  errors = checkVirtualProject(sources);
+  mainErrors = errors["main.ts"];
+  SKTest.expectTrue(
+    mainErrors.any(e ->
+      e.contains(
+        "This class is referenced directly or indirectly in its own base class",
+      )
+    ),
+    `expected TS2506 on cyclic interface extends, got:\n${mainErrors.join(
+      "\n",
+    )}`,
+  )
+}
+
+@test
+fun testCyclicClassExtendsReportsTS2506(): void {
+  sources = Array[
+    (
+      "main.ts",
+      "class A extends B { a: number = 1; }\n" +
+        "class B extends A { b: string = \"x\"; }\n" +
+        "export function f(x: A): number { return x.a; }\n",
+    ),
+  ];
+  errors = checkVirtualProject(sources);
+  mainErrors = errors["main.ts"];
+  SKTest.expectTrue(
+    mainErrors.any(e ->
+      e.contains(
+        "This class is referenced directly or indirectly in its own base class",
+      )
+    ),
+    `expected TS2506 on cyclic class extends, got:\n${mainErrors.join("\n")}`,
+  )
+}
+
+@test
+fun testCrossModuleSameNameClassExtendsAccepted(): void {
+  // Keying visitedClasses on TypeDefinitionIdentity ensures a class extending
+  // an imported same-named base class from another module is accepted.
+  sources = Array[
+    ("a.ts", "export class Box { a: number = 1; }\n"),
+    (
+      "b.ts",
+      "import { Box as BoxA } from \"./a.js\";\n" +
+        "export class Box extends BoxA { b: string = \"ok\"; }\n",
+    ),
+    (
+      "main.ts",
+      "import { Box } from \"./b.js\";\n" +
+        "export function useBox(b: Box): number {\n" +
+        "  return b.a + b.b.length;\n" +
+        "}\n",
+    ),
+  ];
+  errors = checkVirtualProject(sources);
+  for (relPath => fileErrors in errors) {
+    SKTest.expectEq(
+      0,
+      fileErrors.size(),
+      `expected no errors in ${relPath}, got:\n${fileErrors.join("\n")}`,
+    )
+  }
+}
+
+@test
+fun testDiamondInterfaceExtendsAccepted(): void {
+  // Threading immutable visitedClasses per branch keeps diamond inheritance
+  // accepted (not mistaken for an ancestor cycle).
+  sources = Array[
+    (
+      "main.ts",
+      "interface Base { base: number; }\n" +
+        "interface Left extends Base { left: number; }\n" +
+        "interface Right extends Base { right: number; }\n" +
+        "interface Diamond extends Left, Right { own: number; }\n" +
+        "export function sum(d: Diamond): number {\n" +
+        "  return d.base + d.left + d.right + d.own;\n" +
+        "}\n",
+    ),
+  ];
+  errors = checkVirtualProject(sources);
+  for (relPath => fileErrors in errors) {
+    SKTest.expectEq(
+      0,
+      fileErrors.size(),
+      `expected no errors in ${relPath}, got:\n${fileErrors.join("\n")}`,
+    )
+  }
+}
+
+module end;

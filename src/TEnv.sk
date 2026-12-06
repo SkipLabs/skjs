@@ -224,16 +224,17 @@ base class TEnv{
   // which would otherwise recurse until the stack is gone. Reaching it again is
   // an excessively deep instantiation and is refused. Only added to below the
   // point it is set, so it scopes itself as the instantiation unwinds.
-  instantiatingTParams: SortedSet<String> = SortedSet[],
+  instantiatingTParams: SortedSet<TypeDefinitionIdentity> = SortedSet[],
 
-  // The value names currently being resolved through `typeof` in a type
-  // position. `typeof v` reads v's declared type, so two values that name each
-  // other's `typeof` (`declare const v: typeof w; declare const w: typeof v`)
-  // resolve forever without this; on re-entering a name already here, the
-  // resolution reports TS2502 and stops. Like `seenInstantiate`, this is only
-  // added to below the point it is set, so it scopes itself as the resolution
-  // unwinds.
-  typeofValues: SortedSet<String> = SortedSet[],
+  // The value declarations currently being resolved through `typeof` in a type
+  // position (keyed by declaring file and name so distinct same-named bindings
+  // across modules never collide). `typeof v` reads v's declared type, so two
+  // values that name each other's `typeof` (`declare const v: typeof w;
+  // declare const w: typeof v`) resolve forever without this; on re-entering a
+  // declaration already here, the resolution reports TS2502 and stops. Like
+  // `seenInstantiate`, this is only added to below the point it is set, so it
+  // scopes itself as the resolution unwinds.
+  typeofValues: SortedSet<(FPath, String)> = SortedSet[],
 
   // True while normalizing a referenced declaration's signature/fields for a
   // consumer (callee lookup, class instantiation, alias expansion, `typeof v`,
@@ -262,10 +263,15 @@ base class TEnv{
   // alias reaches the same constructor pair over and over with different
   // arguments; past a bound on that count the recursion is refused as
   // excessively deep rather than assumed related, which would let an unsound
-  // program through. Keyed on the constructor names, not the whole types, so it
-  // fires only on real recursion and not on a legitimately deep but finite
-  // nesting; threaded like `seenSub`, so it counts the current path.
-  subtypingHeadDepth: SortedMap<(String, String), Int> = SortedMap[],
+  // program through. Keyed on the resolved declaration identities
+  // (`TypeDefinitionIdentity`), not mention strings, so distinct same-named
+  // declarations across modules never collide and import aliases for the same
+  // declaration share one counter; threaded like `seenSub`, so it counts the
+  // current path.
+  subtypingHeadDepth: SortedMap<
+    (TypeDefinitionIdentity, TypeDefinitionIdentity),
+    Int,
+  > = SortedMap[],
 
   // Controls whether field inter/union operations fully expand intersections.
   // When false (default), defers via unexpandedInter to avoid infinite expansion
@@ -522,7 +528,12 @@ base class TEnv{
     underApplied = tArgs.size() < tParams.size();
     selfTd match {
     | Some(td) if (underApplied) ->
-      if (this.instantiatingTParams.contains(td.name.value)) {
+      tdIdentity = TypeDefinitionIdentity(
+        td.bodyRef.fileName,
+        td.bodyRef.defName,
+        td.bodyRef.occurrence,
+      );
+      if (this.instantiatingTParams.contains(tdIdentity)) {
         fatalError(
           Array[
             (
@@ -533,7 +544,7 @@ base class TEnv{
           TSCode(2589),
         )
       };
-      !this.instantiatingTParams = this.instantiatingTParams.set(td.name.value)
+      !this.instantiatingTParams = this.instantiatingTParams.set(tdIdentity)
     | _ -> void
     };
 
@@ -828,7 +839,7 @@ base class TEnv{
     ty: Type,
     shadowed: SortedSet<String>,
     visited: mutable Set<TypeDefBodyRef>,
-    typeofVisited: mutable Set<String>,
+    typeofVisited: mutable Set<(FPath, String)>,
   ): Bool {
     ty.value match {
     | TAUnion(ty1, ty2)
@@ -976,13 +987,15 @@ base class TEnv{
     | TATypeOf(operand) ->
       operand.value match {
       | Var(varName) ->
-        if (typeofVisited.maybeInsert(varName.value)) {
-          probe = mutable TCEnvLight{
-            context,
-            results => TCResultsAcc::mcreate{errorHandling => EHKeepGoing()},
-          };
-          this.defMap.getAll(probe, varName, false, true).maybeGet(0) match {
-          | Some(FDVar(_, _, Some(annotation), _, _)) ->
+        probe = mutable TCEnvLight{
+          context,
+          results => TCResultsAcc::mcreate{errorHandling => EHKeepGoing()},
+        };
+        this.defMap.getAll(probe, varName, false, true).maybeGet(0) match {
+        | Some(FDVar(_, declName, Some(annotation), _, _)) ->
+          if (
+            typeofVisited.maybeInsert((declName.pos.fileName, declName.value))
+          ) {
             this.requiresTypeDef(
               context,
               target,
@@ -991,10 +1004,10 @@ base class TEnv{
               visited,
               typeofVisited,
             )
-          | _ -> false
+          } else {
+            false
           }
-        } else {
-          false
+        | _ -> false
         }
       | _ -> false
       }
@@ -1911,23 +1924,11 @@ base class TEnv{
 
   private fun processClassSetup(
     tcenvb: mutable TCEnvBase,
-    visitedClasses: SortedSet<String>,
+    visitedClasses: SortedSet<TypeDefinitionIdentity>,
     withTParams: Bool,
     className: Name,
     targs: Array<TType>,
-  ): (this, Array<Class>) {
-    if (visitedClasses.contains(className.value)) {
-      fatalError(
-        Array[
-          (
-            className.pos,
-            "This class is referenced directly or indirectly in its own base class",
-          ),
-        ],
-        TSCode(2506),
-      );
-    };
-    !visitedClasses = visitedClasses.set(className.value);
+  ): (this, Array<Class>, SortedSet<TypeDefinitionIdentity>) {
     defs = this.defMap.getAll(tcenvb, className, true);
     defsCls = defs.filterMap(def ->
       def match {
@@ -1941,6 +1942,24 @@ base class TEnv{
         TSCode(2304),
       )
     };
+    cls = defsCls[0];
+    classIdentity = TypeDefinitionIdentity(
+      cls.bodyRef.fileName,
+      cls.bodyRef.defName,
+      cls.bodyRef.occurrence,
+    );
+    if (visitedClasses.contains(classIdentity)) {
+      fatalError(
+        Array[
+          (
+            className.pos,
+            "This class is referenced directly or indirectly in its own base class",
+          ),
+        ],
+        TSCode(2506),
+      );
+    };
+    !visitedClasses = visitedClasses.set(classIdentity);
     // Several declarations of one name are fine when every one of them is an
     // interface: interfaces merge their members (declaration merging), within
     // a file and across files. Any other combination colliding is a duplicate
@@ -1966,7 +1985,6 @@ base class TEnv{
         )
       }
     };
-    cls = defsCls[0];
     if (
       (withTParams || targs.size() != 0) &&
       targs.size() != cls.tparams.size()
@@ -1993,7 +2011,7 @@ base class TEnv{
         false,
       );
     };
-    (this, defsCls)
+    (this, defsCls, visitedClasses)
   }
 
   private fun addFields(
@@ -2001,7 +2019,7 @@ base class TEnv{
     acc: mutable Map<FieldNameString, TField>,
     symbolFields: mutable Map<FieldNameString, TField>,
     indexes: mutable Vector<(IndexKeyKinds, TField)>,
-    visitedClasses: SortedSet<String>,
+    visitedClasses: SortedSet<TypeDefinitionIdentity>,
     isStatic: ?Array<TypeParam>,
     className: Name,
     targs: Array<TType>,
@@ -2010,7 +2028,7 @@ base class TEnv{
     filter: ClassFieldValue ~> Bool,
   ): void {
     !this.suppressTypeWarnings = true;
-    (!this, clss) = this.processClassSetup(
+    (!this, clss, !visitedClasses) = this.processClassSetup(
       tcenvb,
       visitedClasses,
       isStatic is None(),
@@ -2635,7 +2653,7 @@ base class TEnv{
 
   private fun findConstructor(
     tcenvb: mutable TCEnvBase,
-    visitedClasses: SortedSet<String>,
+    visitedClasses: SortedSet<TypeDefinitionIdentity>,
     className: Name,
     tparams: Array<TypeParam>,
     targs: Array<TType>,
@@ -2694,12 +2712,12 @@ base class TEnv{
   // first-match walk).
   private fun findConstructorMethods(
     tcenvb: mutable TCEnvBase,
-    visitedClasses: SortedSet<String>,
+    visitedClasses: SortedSet<TypeDefinitionIdentity>,
     className: Name,
     tparams: Array<TypeParam>,
     targs: Array<TType>,
   ): ?(this, Array<(ClassFieldMethod, Array<TypeParam>)>) {
-    (!this, clss) = this.processClassSetup(
+    (!this, clss, !visitedClasses) = this.processClassSetup(
       tcenvb,
       visitedClasses,
       true,
@@ -4048,8 +4066,9 @@ base class TEnv{
       sawTypeAlias = false;
       for (def in allDefs) {
         def match {
-        | FDVar(kind, _, Some(t), _, _) ->
-          if (this.typeofValues.contains(varName.value)) {
+        | FDVar(kind, declName, Some(t), _, _) ->
+          valueKey = (declName.pos.fileName, declName.value);
+          if (this.typeofValues.contains(valueKey)) {
             // v's type is `typeof v`, directly or through other values — it
             // refers to itself, so it denotes nothing. Report it and stop,
             // rather than resolve it forever.
@@ -4066,7 +4085,7 @@ base class TEnv{
             );
             return TType::bottom(varName.pos)
           };
-          !this.typeofValues = this.typeofValues.set(varName.value);
+          !this.typeofValues = this.typeofValues.set(valueKey);
           !this.suppressTypeWarnings = true;
           return this.normalize(
             tcenvb,
@@ -4087,7 +4106,8 @@ base class TEnv{
         | TypeDef _ -> !sawTypeAlias = true
         | en @ Enum _ -> return this.enumStatic(tcenvb, en)
         | FDVar(kind, declName, None(), Some(init), _) ->
-          if (this.typeofValues.contains(varName.value)) {
+          valueKey = (declName.pos.fileName, declName.value);
+          if (this.typeofValues.contains(valueKey)) {
             tcenvb.typeofCycleError(
               Array[
                 (
@@ -4101,7 +4121,7 @@ base class TEnv{
             );
             return TType::bottom(varName.pos)
           };
-          !this.typeofValues = this.typeofValues.set(varName.value);
+          !this.typeofValues = this.typeofValues.set(valueKey);
           return this.unannotatedVarType(tcenvb, kind, varName, declName, init)
         | FDVar(VDKConst(), declName, None(), None(), true) ->
           return TType::ambientConstantPlaceholder(varName.pos, declName)
