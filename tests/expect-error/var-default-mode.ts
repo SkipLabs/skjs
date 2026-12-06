@@ -19,3 +19,24 @@ let topLet = 2;
 function g(): number {
   return topVar;
 }
+
+function loopForVar(): void {
+  // @skjs-expect-error Unexpected 'var'; use 'let' or 'const' instead
+  for (var i = 0; i < 3; i++) {
+    void i;
+  }
+}
+
+// Currently misses `no-var` because `bindLoopVar` does not check `allowVar`.
+function loopForOfVar(arr: number[]): void {
+  for (var x of arr) {
+    void x;
+  }
+}
+
+// Currently misses `no-var` because `bindLoopVar` does not check `allowVar`.
+function loopForInVar(obj: Record<string, number>): void {
+  for (var k in obj) {
+    void k;
+  }
+}
