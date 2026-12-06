@@ -106,8 +106,10 @@ extension class TypeChecker {
           TSCode(2322),
           trailing,
         );
-        this.checkActiveAssert(tcenv, tcenv.scope, pos);
         if (tcenv.results.errors.size() == errCountBefore) {
+          if (!etype.expand(tcenv.subst, this, Some(Covariant())).isBottom()) {
+            this.checkActiveAssert(tcenv, tcenv.scope, pos)
+          };
           this.checkActiveTypePred(tcenv, eOpt, etype, pos)
         }
       };

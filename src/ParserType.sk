@@ -181,9 +181,12 @@ extension class Parser {
         } else {
           TAImport(e, None(), None())
         }
-      | "asserts" ->
+      | "asserts" if (
+        this.lex.peekKind() is Some(TKVar()) &&
+        !this.lex.hasLineTerminatorBeforeNext()
+      ) ->
         name = this.getName();
-        if (this.lex.isEq("is")) {
+        if (this.lex.isEq("is") && !this.lex.hasLineTerminatorBeforeNext()) {
           _ = this.lex.next();
           TAAssertIs(name, this.type(0))
         } else {

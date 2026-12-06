@@ -679,7 +679,9 @@ extension class TypeChecker {
     local: Name,
     predTarget: TType,
     target: Bool,
-  ): void {
+  ){
+    staleAfterCall: Bool = false,
+  }: void {
     tcenv.scope.maybeGet(local) match {
     | None() -> void
     | Some(localType) ->
@@ -716,37 +718,46 @@ extension class TypeChecker {
           ,
         )
       };
-      tcenv.scope.set(local, narrowed, (_, _) -> void);
       if (target) {
         // Mark transient field refinement when the predicate narrowed an
-        // existing object's mutable field type (e.g. `MutableBox` narrowed to
-        // `ReadyBox` where `value: string | null` became `string`), NOT when
-        // it merely narrowed `unknown` or selected a subtype with new fields
-        // (e.g. `NodeBase` -> `Leaf`, `unknown` -> `T`): otherwise returning
-        // the narrowed value via `stableAliasType` would project it back to
-        // its un-narrowed declared type.
-        narrowedMutableField =
+        // existing object's field type (e.g. `MutableBox` or `ReadonlyBox`
+        // narrowed to `ReadyBox` where `value: string | null` became `string`),
+        // NOT when it merely narrowed `unknown` or selected a subtype/union
+        // branch with unchanged existing fields (e.g. `NodeBase` -> `Leaf`,
+        // `unknown` -> `User`, `BranchA | BranchB` -> `BranchA`): otherwise
+        // returning the narrowed value via `stableAliasType` or invoking a
+        // subsequent call would project it back to its un-narrowed contract.
+        narrowedField =
           !expandedLocal.isFieldFree() &&
           !narrowed.isFieldFree() &&
-          this.narrowedExistingMutableField(
-            tcenv.subst,
-            expandedLocal,
-            narrowed,
-          );
-        if (narrowedMutableField) {
+          this.narrowedExistingField(tcenv.subst, expandedLocal, narrowed);
+        // If another call ran after this type-predicate call (e.g.
+        // `assertCond(b.isReady())` or `if (isReadyBox(b) && sideEffect())`),
+        // any existing-field fact proved earlier may have been invalidated by
+        // that later call — do not replay the stale field narrowing.
+        if (staleAfterCall && narrowedField) {
+          return void
+        };
+        tcenv.scope.set(local, narrowed, (_, _) -> void);
+        if (narrowedField) {
           tcenv.scope.markFieldRefinement(local)
         }
       } else {
+        tcenv.scope.set(local, narrowed, (_, _) -> void);
         tcenv.scope.addExcludedType(local, expandedTarget)
       }
     }
   }
 
-  // True when `narrowed` strengthens the readable type of a mutable field
-  // (one with a non-bottom `set` type) already declared on an object branch
-  // of `before`. Such a refinement is transient because an alias write could
-  // restore the field's wider declared type.
-  private fun narrowedExistingMutableField(
+  // True when `narrowed` strengthens the readable type of any field already
+  // declared on an overlapping object branch of `before` (whether mutable or
+  // `readonly`, since a `readonly` interface/object view may still be aliased
+  // by a mutable reference). Such a refinement is transient because an alias
+  // write or side-effecting call could restore the field's wider declared
+  // type; conversely, narrowing `unknown -> Obj`, `Base -> Sub`, or selecting
+  // a discriminated-union branch does not strengthen existing fields on any
+  // overlapping branch.
+  private fun narrowedExistingField(
     subst: mutable Subst,
     before: TType,
     narrowed: TType,
@@ -757,18 +768,38 @@ extension class TypeChecker {
     | (Some(bObj), Some(aObj)) ->
       bObj.getBranches().any(bFields ->
         aObj.getBranches().any(aFields ->
-          bFields.fields.any(bField ->
-            !bField.set.expand(subst, this, None()).isBottom() &&
-              (aFields.fields.maybeGet(bField.name) match {
+          this.objectBranchesOverlap(subst, bFields, aFields) &&
+            bFields.fields.any(bField ->
+              aFields.fields.maybeGet(bField.name) match {
               | Some(aField) ->
                 !(TType::isSub(subst, this, bField.get, aField.get) is STOk())
               | None() -> false
-              })
-          )
+              }
+            )
         )
       )
     | _ -> false
     }
+  }
+
+  private fun objectBranchesOverlap(
+    subst: mutable Subst,
+    bFields: TFields,
+    aFields: TFields,
+  ): Bool {
+    if (TFields::interClassIds(bFields.classIds, aFields.classIds).isNone()) {
+      return false
+    };
+    !bFields.fields.any(bField ->
+      !bField.isOptional &&
+        (aFields.fields.maybeGet(bField.name) match {
+        | Some(aField) if (!aField.isOptional) ->
+          TType::inter(subst, this, bField.get, aField.get)
+            .expand(subst, this, None())
+            .isBottom()
+        | _ -> false
+        })
+    )
   }
 
   // Narrows `local` based on `Array.isArray(local) === target`.
@@ -1147,7 +1178,13 @@ extension class TypeChecker {
             | None() -> false
             });
           if (isSafe) {
-            this.evalTypePred(tcenv, local, pred.target, target)
+            callBeforeLaterEffect = tcenv.state.exprEffectEpochs
+              .maybeGet(e.pos)
+              .map(epoch -> epoch < tcenv.state.effectEpoch)
+              .default(false);
+            this.evalTypePred(tcenv, local, pred.target, target){
+              staleAfterCall => callBeforeLaterEffect,
+            }
           }
         | _ -> void
         }
@@ -1461,11 +1498,16 @@ extension class TypeChecker {
         ,
       );
       tcenv.scope.set(local, narrowed, (_, _) -> void);
-      // Narrowing an object type via `asserts x is T` / `asserts this is T` may
-      // strengthen mutable fields (e.g. `value: string | null` -> `string`).
-      // Mark field refinement so a later alias write invalidates the transient
-      // field fact back to the binding's lasting contract.
-      if (!narrowed.isFieldFree()) {
+      // Mark transient field refinement only when the assertion narrowed an
+      // existing field on an overlapping object branch (e.g. `value: string |
+      // null` -> `string`), so alias writes and later calls invalidate the
+      // transient field fact without projecting `unknown -> User` or
+      // `Base -> Sub` narrowings back to their wider contract.
+      narrowedField =
+        !expandedLocal.isFieldFree() &&
+        !narrowed.isFieldFree() &&
+        this.narrowedExistingField(tcenv.subst, expandedLocal, narrowed);
+      if (narrowedField) {
         tcenv.scope.markFieldRefinement(local)
       }
     }
