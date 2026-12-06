@@ -306,3 +306,255 @@ function whileBreakPreservesWidenedUnwrittenBinding(
   // @ts-expect-error Type of returned value is not assignable to the function's return type
   return y;
 }
+
+// --- Additional `evalCond(cond, false)` exit forms ---
+
+function whileTruthyExit(x: { a: number } | null): null {
+  while (x) {
+    x = null;
+  }
+  return x;
+}
+
+function whileNegTruthyExit(x: { a: number } | null): { a: number } {
+  while (!x) {
+    x = { a: 1 };
+  }
+  return x;
+}
+
+function whileIsArrayExit(x: number[] | string): string {
+  while (Array.isArray(x)) {
+    x = "done";
+  }
+  return x;
+}
+
+function whileInExit(
+  x: { a: number } | { b: string },
+  fallback: { b: string },
+): string {
+  while ("a" in x) {
+    x = fallback;
+  }
+  return x.b;
+}
+
+function isStringLoopExit(v: string | number): v is string {
+  return typeof v === "string";
+}
+
+function whileTypePredExit(x: string | number): number {
+  while (isStringLoopExit(x)) {
+    x = 0;
+  }
+  return x;
+}
+
+function whileCallBeforeReadInCondExit(
+  o: { v: string | null },
+  side: () => boolean,
+): null {
+  while (side() || o.v !== null) {
+    o.v = null;
+  }
+  return o.v;
+}
+
+function whileAndShortCircuitEpochExit(
+  o: { v: 1 | 2 | 3 },
+  side: () => boolean,
+  one: 1,
+): 1 | 2 {
+  while (o.v !== 1 && (side() || o.v !== 2)) {
+    o.v = one;
+  }
+  return o.v;
+}
+
+// --- Constant `true` / `false` loop conditions (`TautologyCheck`) ---
+
+function whileTrueBreakNarrows(x: string | null): string {
+  while (true) {
+    if (x !== null) {
+      break;
+    }
+    x = "fallback";
+  }
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return x;
+}
+
+function whileTrueBreakInit(): number {
+  let y: number;
+  while (true) {
+    y = 1;
+    break;
+  }
+  // @skjs-expect-error Variable 'y' is used before being assigned
+  return y;
+}
+
+function forTrueBreakNarrows(x: string | null): string {
+  for (let i = 0; true; i++) {
+    if (x !== null) {
+      break;
+    }
+    x = "fallback";
+  }
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return x;
+}
+
+function forTrueBreakInit(): number {
+  let y: number;
+  for (let i = 0; true; i++) {
+    y = i;
+    break;
+  }
+  // @skjs-expect-error Variable 'y' is used before being assigned
+  return y;
+}
+
+function whileTrueTwoBreaks(x: "a" | "b" | "c", flag: boolean): "a" | "b" {
+  while (true) {
+    if (flag) {
+      if (x === "a") {
+        break;
+      }
+    } else {
+      if (x === "b") {
+        break;
+      }
+    }
+  }
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return x;
+}
+
+function whileFalseDoesNotWiden(a: "a", b: "b"): "a" {
+  let y: "a" | "b" = a;
+  y = a;
+  while (false) {
+    y = b;
+  }
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return y;
+}
+
+function whileFalseBreakDoesNotWiden(a: "a", b: "b"): "a" {
+  let y: "a" | "b" = a;
+  y = a;
+  while (false) {
+    y = b;
+    break;
+  }
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return y;
+}
+
+function forFalseDoesNotWiden(a: "a", b: "b"): "a" {
+  let y: "a" | "b" = a;
+  y = a;
+  for (let i = 0; false; i++) {
+    y = b;
+  }
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return y;
+}
+
+// --- Soundness boundaries for `while (true)`, type predicates, and `finally` ---
+
+function whileTrueOneBreakUninit(flag: boolean): number {
+  let y: number;
+  while (true) {
+    if (flag) {
+      break;
+    }
+    y = 1;
+    break;
+  }
+  // @ts-expect-error Variable 'y' is used before being assigned
+  return y;
+}
+
+function whileTrueContinueInitBreakUninit(flag: boolean): number {
+  let y: number;
+  while (true) {
+    if (flag) {
+      y = 1;
+      continue;
+    }
+    break;
+  }
+  // @ts-expect-error Variable 'y' is used before being assigned
+  return y;
+}
+
+function whileTrueBreakPreservesWidenedUnwritten(
+  flag: boolean,
+  a: "a",
+  b: "b",
+): "a" {
+  let y: "a" | "b" = a;
+  y = a;
+  while (true) {
+    if (flag) {
+      break;
+    }
+    y = b;
+  }
+  // @ts-expect-error Type of returned value is not assignable to the function's return type
+  return y;
+}
+
+function whileTrueMutatesMemberBeforeBreak(
+  o: { v: 1 | 2 },
+  f: { v: 1 | 2 },
+  stop: boolean,
+  two: 2,
+): 1 {
+  if (o.v === 1) {
+    while (true) {
+      if (stop) {
+        break;
+      }
+      f.v = two;
+    }
+    // TypeScript unsoundly accepts this aliased field mutation across iterations.
+    // @skjs-expect-error Type of returned value is not assignable to the function's return type
+    return o.v;
+  }
+  return 1;
+}
+
+function whileTypePredCapturedMutated(init: string | number): number {
+  let x: string | number = init;
+  const mut = (): void => {
+    x = "mutated";
+  };
+  while (isStringLoopExit(x)) {
+    mut();
+  }
+  // TypeScript unsoundly narrows captured `x` despite possible mutation by call.
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return x;
+}
+
+function whileTryFinallyBreakModifiesCondVar(
+  x: string | null,
+  stop: boolean,
+): null {
+  while (x !== null) {
+    try {
+      if (stop) {
+        break;
+      }
+    } finally {
+      x = "from-finally";
+    }
+    x = null;
+  }
+  // @ts-expect-error Type of returned value is not assignable to the function's return type
+  return x;
+}
