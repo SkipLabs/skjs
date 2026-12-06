@@ -8357,15 +8357,16 @@ base class TEnv{
                     );
                     resultTys.push(idx.get)
                   | _ ->
-                    fatalError(
-                      Array[
-                        (
-                          errPos,
-                          "This symbol property does not exist on this type",
-                        ),
-                      ],
-                      TSCode(2339),
-                    )
+                    msgs = mutable Vector[
+                      (
+                        errPos,
+                        "This symbol property does not exist on this type",
+                      ),
+                    ];
+                    fields.absentSymbolKeyNote(uniqueId).each(note ->
+                      msgs.push((errPos, note))
+                    );
+                    fatalError(msgs.toArray(), TSCode(2339))
                   }
                 }
               }

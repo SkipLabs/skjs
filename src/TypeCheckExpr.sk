@@ -1671,9 +1671,14 @@ extension class TypeChecker {
               ),
               (type.pos, `Out of ${this.ppType(tcenv, type)}`),
             ];
-            fields.absentKeyNote(fieldName.value).each(note ->
+            if (fields.isProvablyAbsentByNeverIndex(fieldName.value)) {
+              note = if (readBranches.all(b -> b.isClosedObject())) {
+                "The object type is closed: its unnamed keys are provably absent"
+              } else {
+                "This key is provably absent: its covering index signature is never"
+              };
               msgs.push((fieldName.pos, note))
-            );
+            };
             tcenv.error(msgs.toArray(), TSCode(2339))
           | Some(tfield) ->
             this.checkFieldAccess(tcenv, tfield, fieldName.pos);
@@ -3086,7 +3091,13 @@ extension class TypeChecker {
                 msgs = mutable Vector[
                   (pos, "This symbol property does not exist on the object"),
                 ];
-                obj.missingSymbolKeyNote().each(note -> msgs.push((pos, note)));
+                remainingIds = remainingIdxSType.primLiterals() match {
+                | Some(lits) -> lits.values().map(lit -> lit.val).collect(Array)
+                | None() -> Array[]
+                };
+                obj.missingSymbolKeyNote(remainingIds).each(note ->
+                  msgs.push((pos, note))
+                );
                 fatalError(msgs.toArray(), TSCode(2339))
               }
             | Some(index) ->

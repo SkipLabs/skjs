@@ -2362,7 +2362,7 @@ class TObject private (
     };
     keys = probedKeys.default(Array[fieldName]);
     TObject::absentKeyNote(branches, b ->
-      keys.any(k -> b.isProvablyAbsentByNeverIndex(k))
+      !keys.isEmpty() && keys.all(k -> b.isProvablyAbsentByNeverIndex(k))
     ).each(note -> msgs.push((pos, note)));
     for (msg in extraMessages) {
       msgs.push(msg)
@@ -2372,9 +2372,10 @@ class TObject private (
 
   // Diagnostic note explaining when missing symbol key(s) are provably absent
   // via a closed object type or a never-valued symbol index signature (#803).
-  fun missingSymbolKeyNote(): ?String {
+  fun missingSymbolKeyNote(uniqueIds: Array<String>): ?String {
     TObject::absentKeyNote(this.getBranches(), b ->
-      b.isSymbolProvablyAbsentByNeverIndex()
+      !uniqueIds.isEmpty() &&
+        uniqueIds.all(id -> b.isSymbolProvablyAbsentByNeverIndex(id))
     )
   }
 
@@ -5212,9 +5213,11 @@ class TFields protected {
     }
   }
 
-  // True when this branch has a non-synthetic never-valued symbol index
-  // (proving every unnamed symbol key absent).
-  fun isSymbolProvablyAbsentByNeverIndex(): Bool {
+  // True when `uniqueId` is not a declared symbol field of this branch and
+  // this branch has a non-synthetic never-valued symbol index (proving the
+  // symbol key absent).
+  fun isSymbolProvablyAbsentByNeverIndex(uniqueId: String): Bool {
+    if (this.maybeGetSymbol(uniqueId).isSome()) return false;
     this.nonSyntheticIndexForKeyKind(TSymbol()) match {
     | Some(idx) -> idx.get.isBottom()
     | None() -> false
@@ -5226,6 +5229,18 @@ class TFields protected {
   // never-valued index, and a plain undeclared property (#803).
   fun absentKeyNote(fieldName: String): ?String {
     if (!this.isProvablyAbsentByNeverIndex(fieldName)) {
+      None()
+    } else if (this.isClosedObject()) {
+      Some("The object type is closed: its unnamed keys are provably absent")
+    } else {
+      Some("This key is provably absent: its covering index signature is never")
+    }
+  }
+
+  // Diagnostic note for a missing unique-symbol key on this single branch:
+  // mirrors `absentKeyNote` for `T[typeof sym]` and symbol accesses (#803).
+  fun absentSymbolKeyNote(uniqueId: String): ?String {
+    if (!this.isSymbolProvablyAbsentByNeverIndex(uniqueId)) {
       None()
     } else if (this.isClosedObject()) {
       Some("The object type is closed: its unnamed keys are provably absent")

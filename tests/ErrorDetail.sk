@@ -626,28 +626,28 @@ fun testMissingPropertyNeverIndexMessages(): void {
   | _ -> invariant_violation("expected NamingError")
   };
 
-  // Symbol key declared on Closed branch, missing on open branch: currently
-  // falsely emits the never-index note.
+  // Symbol key declared on Closed branch, missing on open branch: neither
+  // branch proves `[sym]` absent via a never index, so omit the note.
   SKTest.expectEq(
     singleErrorMessages(
       "declare const sym: unique symbol;\n" +
         "function f(x: Closed<{ readonly [sym]: number }> | { readonly a: number }): void { const v = x[sym]; }\n",
     ),
-    Array[
-      "This symbol property does not exist on the object",
-      "This key is provably absent: its covering index signature is never",
-    ],
+    Array["This symbol property does not exist on the object"],
     "symbol key present on closed branch, missing on open branch",
   );
 
-  // Type-level T[typeof sym] on Closed<T> and never symbol index: currently
-  // omits closed / never-index notes.
+  // Type-level T[typeof sym] on Closed<T> and never symbol index reports
+  // closed / never-index notes.
   SKTest.expectEq(
     singleErrorMessages(
       "declare const sym: unique symbol;\n" +
         "type T = Closed<{ readonly a: number }>[typeof sym];\n",
     ),
-    Array["This symbol property does not exist on this type"],
+    Array[
+      "This symbol property does not exist on this type",
+      "The object type is closed: its unnamed keys are provably absent",
+    ],
     "T[typeof sym] on Closed<T>",
   );
   SKTest.expectEq(
@@ -655,12 +655,15 @@ fun testMissingPropertyNeverIndexMessages(): void {
       "declare const sym: unique symbol;\n" +
         "type T = { readonly a: number; readonly [k: symbol]: never }[typeof sym];\n",
     ),
-    Array["This symbol property does not exist on this type"],
+    Array[
+      "This symbol property does not exist on this type",
+      "This key is provably absent: its covering index signature is never",
+    ],
     "T[typeof sym] on never symbol index",
   );
 
-  // Mixed literal union ("0" | "b") on never number index: currently falsely
-  // emits the never-index note even though "b" is uncovered.
+  // Mixed literal union ("0" | "b") on never number index: "b" is uncovered,
+  // so no covering never-index note is emitted.
   SKTest.expectEq(
     singleErrorMessages(
       "function f(x: { readonly a: number; [k: number]: never }, k: \"0\" | \"b\"): void { const v = x[k]; }\n",
@@ -668,12 +671,12 @@ fun testMissingPropertyNeverIndexMessages(): void {
     Array[
       "Property '0 | b' does not exist on this type",
       "Possible options are:\na",
-      "This key is provably absent: its covering index signature is never",
     ],
     "mixed literal union on never number index",
   );
 
-  // Destructuring on Closed | open union: currently claims the union is closed.
+  // Destructuring on Closed | open union: reports never-index note rather than
+  // claiming the entire union object type is closed.
   SKTest.expectEq(
     singleErrorMessages(
       "function f(x: Closed<{ readonly a: number }> | { readonly b: string }): void { const { b } = x; }\n",
@@ -681,7 +684,7 @@ fun testMissingPropertyNeverIndexMessages(): void {
     Array[
       "Property 'b' does not exist on this type",
       "Out of '{ readonly b: string; } | Closed<{ readonly a: ...; }>'",
-      "The object type is closed: its unnamed keys are provably absent",
+      "This key is provably absent: its covering index signature is never",
     ],
     "destructuring on closed | open union",
   );

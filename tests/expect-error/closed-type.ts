@@ -745,17 +745,16 @@ function testClosedWithMappedTypes(): void {
 
 // ============================================================================
 // Missing-property never-index edge cases (SkipLabs/skjs#803):
-// Pinning current behavior for symbol-key union branches, T[typeof sym],
-// mixed literal union keys, and closed|open union destructuring.
+// Per-key checks for symbol-key union branches, T[typeof sym], mixed literal
+// union keys, and closed|open union destructuring.
 // ============================================================================
 
 function testSymbolKeyPresentInClosedBranchMissingInOpenBranch(
   x: Closed<{ readonly [sym]: number }> | { readonly a: number },
 ): void {
-  // Currently falsely reports a never-index note even though the closed branch
-  // declares `[sym]` and the open branch has no never symbol index.
+  // `[sym]` is declared on the closed branch and undeclared (open) on the
+  // second branch, so neither branch proves `[sym]` absent via a never index.
   // @skjs-expect-error This symbol property does not exist on the object
-  // @skjs-expect-error-line2 This key is provably absent: its covering index signature is never
   const v = x[sym];
 }
 
@@ -764,18 +763,19 @@ function testSymbolKeyPresentInNeverSymBranchMissingInOpenBranch(
     | { readonly [sym]: number; readonly [k: symbol]: never }
     | { readonly a: number },
 ): void {
-  // Currently falsely reports a never-index note even though `[sym]` is
-  // declared on the first branch and undeclared (open) on the second.
+  // `[sym]` is declared on the first branch and undeclared (open) on the
+  // second, so no never-index note should be emitted.
   // @skjs-expect-error This symbol property does not exist on the object
-  // @skjs-expect-error-line2 This key is provably absent: its covering index signature is never
   const v = x[sym];
 }
 
-// Type-level indexed access T[typeof sym]: currently omits closed / never-index notes.
+// Type-level indexed access T[typeof sym] reports closed / never-index notes.
 // @skjs-expect-error This symbol property does not exist on this type
+// @skjs-expect-error-line2 The object type is closed: its unnamed keys are provably absent
 type ClosedIndexedByMissingSym = Closed<{ readonly a: number }>[typeof sym];
 
 // @skjs-expect-error This symbol property does not exist on this type
+// @skjs-expect-error-line2 This key is provably absent: its covering index signature is never
 type NeverSymIndexedByMissingSym = {
   readonly a: number;
   readonly [k: symbol]: never;
@@ -785,21 +785,20 @@ function testMixedLiteralUnionOnNeverNumberIndex(
   x: { readonly a: number; [k: number]: never },
   k: "0" | "b",
 ): void {
-  // Currently falsely claims the covering index signature is never even though
-  // `"b"` is not covered by `[k: number]: never`.
+  // `"b"` is not covered by `[k: number]: never`, so the mixed union does not
+  // emit a covering never-index note.
   // @skjs-expect-error Property '0 | b' does not exist on this type
   // @skjs-expect-error-line2 Possible options are:
-  // @skjs-expect-error-line3 This key is provably absent: its covering index signature is never
   const v = x[k];
 }
 
 function testClosedOpenUnionDestructuringMissingKey(
   x: Closed<{ readonly a: number }> | { readonly b: string },
 ): void {
-  // Currently claims the whole union object type is closed even though the
-  // second branch is open.
+  // Union of a closed branch and an open branch: do not claim the whole union
+  // object type is closed; report the covering never-index note instead.
   // @skjs-expect-error Property 'b' does not exist on this type
   // @skjs-expect-error-line2 Out of '{ readonly b: string; } | Closed<{ readonly a: ...; }>'
-  // @skjs-expect-error-line3 The object type is closed: its unnamed keys are provably absent
+  // @skjs-expect-error-line3 This key is provably absent: its covering index signature is never
   const { b } = x;
 }
