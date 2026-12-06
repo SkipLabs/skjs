@@ -121,6 +121,7 @@ mutable base class ApplyType(
       f.assertPred.map(ap -> ap.mapTarget(t -> this.type(env, t))),
       f.typePred.map(tp -> TypePred(tp.subject, this.type(env, tp.target))),
       f.unsoundReason,
+      f.freshParams,
     )
   }
 
@@ -168,6 +169,10 @@ mutable base class ApplyType(
       Success(TAwaited(pos, unwrapped))
     | TWritablePatch(pos, inner) ->
       Success(TWritablePatch(pos, this.type(env, inner)))
+    | TAssignMerge(pos, target, sources) ->
+      Success(
+        TAssignMerge(pos, this.type(env, target), this.type(env, sources)),
+      )
     | tvar @ TVar _ -> Success(tvar.mapConstraints(ty -> this.type(env, ty)))
     | TArrayLit(selector, tupleElts, freshElts) ->
       Success(
@@ -310,6 +315,10 @@ mutable class StripSyntheticIndexes(
       Success(TAwaited(pos, unwrapped))
     | TWritablePatch(pos, inner) ->
       Success(TWritablePatch(pos, this.type(env, inner)))
+    | TAssignMerge(pos, target, sources) ->
+      Success(
+        TAssignMerge(pos, this.type(env, target), this.type(env, sources)),
+      )
     | tvar @ TVar _ -> Success(tvar.mapConstraints(ty -> this.type(env, ty)))
     | TArrayLit(selector, tupleElts, freshElts) ->
       Success(
@@ -407,6 +416,10 @@ mutable class MaterializeScratchType(
     | TAwaited(pos, inner) -> Success(TAwaited(pos, this.type(env, inner)))
     | TWritablePatch(pos, inner) ->
       Success(TWritablePatch(pos, this.type(env, inner)))
+    | TAssignMerge(pos, target, sources) ->
+      Success(
+        TAssignMerge(pos, this.type(env, target), this.type(env, sources)),
+      )
     }
   }
 }
