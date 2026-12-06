@@ -714,26 +714,41 @@ fun testUnaliasedObjectUnionBranchDetailLevels(): void {
     "default detail",
   );
 
-  // Pinning pre-fix behavior: selectBranchErrors checks
-  // `detail.maxIntermediateDepth > 0`, which is true after
-  // `ensureIntermediateDepth()` bumps depth to 1, so `normal` and `verbose`
-  // leak the mismatched `readonly string[]` branch ("The field 'every' is
-  // missing").
+  // At normal and verbose detail, `detail.isFullDetail()` stays false even
+  // after `ensureIntermediateDepth()` bumps depth to 1, so the mismatched
+  // `readonly string[]` branch is filtered out and only the object branch's
+  // missing index signature is reported (without the probe witness).
   normalLines = renderSingleSubtypingErrorAt(
     source,
     SKJS.STErrorDetail::normal,
   );
-  SKTest.expectTrue(
+  SKTest.expectFalse(
     normalLines.contains("The field 'every' is missing"),
-    `expected pre-fix array-branch leak at normal detail: ${normalLines}`,
+    `unexpected array branch at normal detail: ${normalLines}`,
+  );
+  SKTest.expectTrue(
+    normalLines.contains("Missing index signature 'k' in source type"),
+    `expected missing index at normal detail: ${normalLines}`,
+  );
+  SKTest.expectFalse(
+    normalLines.contains("Type 'unknown'"),
+    `unexpected probe witness at normal detail: ${normalLines}`,
   );
   verboseLines = renderSingleSubtypingErrorAt(
     source,
     SKJS.STErrorDetail::verbose,
   );
-  SKTest.expectTrue(
+  SKTest.expectFalse(
     verboseLines.contains("The field 'every' is missing"),
-    `expected pre-fix array-branch leak at verbose detail: ${verboseLines}`,
+    `unexpected array branch at verbose detail: ${verboseLines}`,
+  );
+  SKTest.expectTrue(
+    verboseLines.contains("Missing index signature 'k' in source type"),
+    `expected missing index at verbose detail: ${verboseLines}`,
+  );
+  SKTest.expectFalse(
+    verboseLines.contains("Type 'unknown'"),
+    `unexpected probe witness at verbose detail: ${verboseLines}`,
   );
 
   // Full detail keeps both branches and appends the recursive probe witness.

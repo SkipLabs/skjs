@@ -51,6 +51,14 @@ class STErrorDetail(
     };
     this
   }
+
+  // True only at `full` detail (initial `maxIntermediateDepth = 999`), not at
+  // `default`/`normal`/`verbose` — even after `ensureIntermediateDepth()`
+  // raises `maxIntermediateDepth` from `0` to `1` for an unaliased enclosing
+  // frame.
+  fun isFullDetail(): Bool {
+    this.maxIntermediateDepth > 1 && this.showIntermediateMessages
+  }
 }
 
 /* Result for a check of subtyping of types T1 and T2 */
@@ -265,7 +273,7 @@ base class STErrorOnObject(
     fields1: TFields,
     detail: STErrorDetail,
   ): List<(TFields, STErrorOnTFields)> {
-    if (detail.maxIntermediateDepth > 0) {
+    if (detail.isFullDetail()) {
       return errs
     };
     srcIsArray = fields1.isArray == Some(true);
@@ -1225,7 +1233,7 @@ base class STErrorOnTFields(
         };
         (
           List.Nil(),
-          if (detailForRec.maxIntermediateDepth > 0) {
+          if (detail.isFullDetail()) {
             leafMsg.concat(err.toError(subst, tenv, detailForRec))
           } else {
             leafMsg
@@ -1255,11 +1263,8 @@ base class STErrorOnTFields(
     | STRecFieldsMissingIndex(err, index2, kind, _fields1, fields2) ->
       // Mirror STRecFieldsMissingField: the leaf reason ("Missing index
       // signature" / closed-target explanation) belongs in the always-shown
-      // `msgs` slot so default/normal/verbose stay concise. When intermediate
-      // depth remains after the enclosing object frame (`detailForRec` still
-      // has budget — i.e., `full` detail, not `normal`/`verbose` where
-      // `ensureIntermediateDepth()` bumps `maxIntermediateDepth` to 1 for the
-      // enclosing object type only), also append `err.toError(...)` so the
+      // `msgs` slot so default/normal/verbose stay concise. At `full` detail
+      // (`detail.isFullDetail()`), also append `err.toError(...)` so the
       // underlying probe witness (`unknown <: index.get` or `index.set <:
       // never`, including alias expansions and hints) is surfaced.
       missingMsg = if (index2.get.isBottom()) {
@@ -1298,7 +1303,7 @@ base class STErrorOnTFields(
       };
       (
         List.Nil(),
-        if (detailForRec.maxIntermediateDepth > 0) {
+        if (detail.isFullDetail()) {
           missingMsg.concat(err.toError(subst, tenv, detailForRec))
         } else {
           missingMsg
@@ -1331,7 +1336,7 @@ base class STErrorOnTFields(
         };
         (
           List.Nil(),
-          if (detailForRec.maxIntermediateDepth > 0) {
+          if (detail.isFullDetail()) {
             leafMsg.concat(err.toError(subst, tenv, detailForRec))
           } else {
             leafMsg
