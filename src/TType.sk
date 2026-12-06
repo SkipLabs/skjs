@@ -1471,8 +1471,20 @@ class TType private {
     useSitePos: ?PosRange,
   ): ?TType {
     inst match {
-    | TSInst(name, targs) -> Some(tenv.expandNamed(subst, name, targs))
-    | tInter @ TInter _ -> Some(tInter.expand(subst, tenv))
+    | TSInst(name, targs) ->
+      namedEnv = useSitePos match {
+      | Some(p) if (tenv.instantiateAt is None() && !targs.targs.isEmpty()) ->
+        tenv with {instantiateAt => Some(p)}
+      | _ -> tenv
+      };
+      Some(namedEnv.expandNamed(subst, name, targs))
+    | tInter @ TInter _ ->
+      interEnv = useSitePos match {
+      | Some(p) if (tenv.instantiateAt is None()) ->
+        tenv with {instantiateAt => Some(p)}
+      | _ -> tenv
+      };
+      Some(tInter.expand(subst, interEnv))
     | TClosed(closedPos, inner) ->
       Some(tenv.closeObjectType(subst, useSitePos.default(closedPos), inner))
     | TAwaited(awaitedPos, inner) ->

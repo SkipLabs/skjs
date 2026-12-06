@@ -2912,6 +2912,7 @@ extension class TType {
   ): TType {
     cur = ty;
     seen = SortedSet[];
+    outerPos = tenv.instantiateAt;
     loop {
       cur.getSingleInst() match {
       | Some(TSInst(name, targs)) ->
@@ -2919,16 +2920,21 @@ extension class TType {
         id = tenv.typeDefinitionIdentity(subst, name);
         if (seen.contains(id)) break cur;
         !seen = seen.set(id);
-        expanded = tenv.expandNamed(subst, name, targs);
+        if (outerPos is None() && !targs.targs.isEmpty()) {
+          !outerPos = Some(name.pos)
+        };
+        anchoredEnv = tenv with {instantiateAt => outerPos};
+        expanded = anchoredEnv.expandNamed(subst, name, targs);
         // Only follow transparent chains of named type aliases (`type A = B`).
         // Keep `innerName.pos` intact because `Name.pos.fileName` determines
         // module lookup scope in `FileDefs::getType`. Stop before any alias
-        // whose expansion contains a deferred `TClosed` operator so `Closed<T>`
-        // keeps the outermost alias's use-site position during `expandGraph`
+        // whose expansion reaches a deferred operator (`TClosed`, `TAwaited`,
+        // `TWritablePatch`, including inside unions or intersections) so the
+        // outermost alias's use-site position survives into `expandGraph`
         // (#814).
         if (
           expanded.getSingleInst().isSome() &&
-          !static::expandsToClosed(subst, tenv, expanded, seen)
+          !static::expandsToDeferredOperator(subst, anchoredEnv, expanded, seen)
         ) {
           !cur = expanded
         } else {
@@ -2939,26 +2945,40 @@ extension class TType {
     }
   }
 
-  private static fun expandsToClosed(
+  private static fun expandsToDeferredOperator(
     subst: mutable Subst,
     tenv: TEnv,
     ty: TType,
     seen: SortedSet<TypeDefinitionIdentity>,
   ): Bool {
-    cur = ty;
     visited = seen;
-    loop {
-      if (cur.insts.any(i -> i is TClosed _ || i is TAwaited _)) break true;
-      cur.getSingleInst() match {
-      | Some(TSInst(name, targs)) ->
-        if (!tenv.isTypeAliasDef(subst, name)) break false;
-        id = tenv.typeDefinitionIdentity(subst, name);
-        if (visited.contains(id)) break false;
-        !visited = visited.set(id);
-        !cur = tenv.expandNamed(subst, name, targs)
-      | None() -> break false
+    todo = Vector::mcreateFromItems(ty.insts);
+    while (!todo.isEmpty()) {
+      todo.pop() match {
+      | TClosed _
+      | TAwaited _
+      | TWritablePatch _
+      | TAssignMerge _ ->
+        return true
+      | TInter(tys) ->
+        for (member in tys) {
+          todo.extend(member.insts)
+        }
+      | TSInst(name, targs) ->
+        if (tenv.isTypeAliasDef(subst, name)) {
+          id = tenv.typeDefinitionIdentity(subst, name);
+          if (!visited.contains(id)) {
+            !visited = visited.set(id);
+            expanded = tenv.expandNamed(subst, name, targs);
+            todo.extend(expanded.insts)
+          }
+        }
+      | TVar _
+      | TArrayLit _ ->
+        void
       }
-    }
+    };
+    false
   }
 
   private static fun isSub_(
