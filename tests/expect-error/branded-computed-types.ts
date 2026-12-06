@@ -7,10 +7,13 @@ type UserId = string & { readonly [brand]: "UserId" };
 type NumId = number & { readonly [brand]: "NumId" };
 type SymId = symbol & { readonly [brand]: "SymId" };
 
-// 1. Branded primitive index signatures currently strip `clause.brands` in
-// `TEnv::indexKeyKindsFrom` and silently widen to `{ [k: string/number/symbol]: V }`.
+// 1. Branded primitive index signatures must be rejected rather than silently
+// stripping the brand and widening to `{ [k: string/number/symbol]: V }`.
+// @skjs-expect-error Branded index signature key is not supported by SKJS
 type BrandedStringIdx = { [k: UserId]: number };
+// @skjs-expect-error Branded index signature key is not supported by SKJS
 type BrandedNumberIdx = { [k: NumId]: string };
+// @skjs-expect-error Branded index signature key is not supported by SKJS
 type BrandedSymbolIdx = { [k: SymId]: boolean };
 
 // Branded literal or non-indexable union still reports TS1268 (matching tsc).

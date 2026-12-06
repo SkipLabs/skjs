@@ -4352,24 +4352,35 @@ base class TEnv{
     hasNumber = false;
     hasSymbol = false;
     hasAbstract = false;
+    hasBranded = false;
+    hasInvalid = false;
     valid = expanded match {
     | None() -> false
     | Some((insts, clauses)) ->
       ok = insts.isEmpty();
+      if (!insts.isEmpty()) !hasInvalid = true;
       for (clause in clauses) {
         if (!clause.vars.isEmpty()) {
           !hasAbstract = true;
           !ok = false
         };
+        if (!clause.brands.isEmpty()) {
+          !hasBranded = true;
+          !ok = false
+        };
         clause.stypes match {
-        | None() -> !ok = false
+        | None() ->
+          !hasInvalid = true;
+          !ok = false
         | Some(stypes) ->
           for (stype in stypes) {
             stype match {
             | TPrimString(PDFull(), _) -> !hasString = true
             | TPrimNum(None(), _) -> !hasNumber = true
             | TPrimSymbol(None(), _) -> !hasSymbol = true
-            | _ -> !ok = false
+            | _ ->
+              !hasInvalid = true;
+              !ok = false
             }
           }
         }
@@ -4392,6 +4403,9 @@ base class TEnv{
         ],
         TSCode(1337),
       )
+    };
+    if (hasBranded && !hasInvalid) {
+      notSupported(pos, "Branded index signature key")
     };
     fatalError(
       Array[
