@@ -731,18 +731,10 @@ declare function roNestedMixedMut<
 
 function roNestedDiffArityFirstArm(): void {
   const r = roNestedDiffArity([[2]]);
-  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
-  // @skjs-expect-error-line2 Type '0 | 2'
-  // @skjs-expect-error-line3 is not assignable to type '2'
-  // @skjs-expect-error-line4 Value '0' is missing
   const ok: [[2]] = r;
 }
 function roNestedDiffAritySecondArm(): void {
   const r = roNestedDiffArity([[6, 7]]);
-  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
-  // @skjs-expect-error-line2 Type '4 | 6'
-  // @skjs-expect-error-line3 is not assignable to type '6'
-  // @skjs-expect-error-line4 Value '4' is missing
   const ok: [[6, 7]] = r;
 }
 function roNestedDiffArityRejectCrossProduct(): void {
@@ -750,10 +742,10 @@ function roNestedDiffArityRejectCrossProduct(): void {
   const bad = roNestedDiffArity([[2, 7]]);
 }
 function roNestedSameArityMixedLitInference(): void {
-  const r = roNestedSameArityMixedLit([[2, 5]]);
-  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
-  // @skjs-expect-error-line2 This would not be an error if this field were readonly
-  const ok: [[2, number]] = r;
+  const r1 = roNestedSameArityMixedLit([[2, 5]]);
+  const ok1: [[2, number]] = r1;
+  const r2 = roNestedSameArityMixedLit([[5, 3]]);
+  const ok2: [[number, 3]] = r2;
 }
 function roNestedMixedMutReadonlyArm(): void {
   const r = roNestedMixedMut([[2, 3]]);
@@ -763,7 +755,5 @@ function roNestedMixedMutMutableArmStaysWide(): void {
   const r = roNestedMixedMut([[6, 7]]);
   // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const tooNarrow: [[6, 7]] = r;
-  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
-  // @skjs-expect-error-line2 This would not be an error if this field were readonly
   const wide: [[4 | 6, 5 | 7]] = r;
 }
