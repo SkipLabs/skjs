@@ -1,30 +1,28 @@
-// Pinning test for cross-module ambient class field placeholders:
-// 1. Placeholders use the import alias (`CA`/`CB`) instead of the declaring
-//    class name (`C`) and lack file-qualified IDs.
-// 2. Unaliased cross-module `C` values (`instA`, `instB`) collide on the same
-//    placeholder ID and unsoundly accept `instB.pub = instA.pub`.
-// 3. The same class imported under two aliases (`CA`, `CA2`) gets distinct
-//    placeholder names and falsely rejects `a2.pub = a1.pub`.
+// Two ambient classes with the same name in different modules each declaring
+// an un-annotated field `pub`. Placeholders are keyed on the declaring class
+// name and defining file, so:
+// 1. Same-named classes in different modules are distinct opaque types — both
+//    via aliased imports and via unaliased module-typed values — and
+//    diagnostics disambiguate them with `#1` / `#2`.
+// 2. The same class imported under two different aliases shares one opaque
+//    atom.
 import { C as CA, C as CA2, instA } from "./a.js";
 import { C as CB, instB } from "./b.js";
 
 function assignCrossModuleAliased(a: CA, b: CB): void {
-  // FIXME: should report declaring class "C" with #1 / #2 disambiguation.
   // @skjs-expect-error Type is not assignable to the assignment target's type
-  // @skjs-expect-error-line2 Type 'field "pub" of class "CA" without a type annotation'
-  // @skjs-expect-error-line3 is not assignable to type 'field "pub" of class "CB" without a type annotation'
+  // @skjs-expect-error-line2 Type 'field "pub" of class "C" without a type annotation#1'
+  // @skjs-expect-error-line3 is not assignable to type 'field "pub" of class "C" without a type annotation#2'
   b.pub = a.pub;
 }
 
 function assignCrossModuleUnaliased(): void {
-  // FIXME: unsoundly accepted because both modules mint the same placeholder ID.
+  // @skjs-expect-error Type is not assignable to the assignment target's type
+  // @skjs-expect-error-line2 Type 'field "pub" of class "C" without a type annotation#1'
+  // @skjs-expect-error-line3 is not assignable to type 'field "pub" of class "C" without a type annotation#2'
   instB.pub = instA.pub;
 }
 
 function assignSameClassTwoAliases(a1: CA, a2: CA2): void {
-  // FIXME: falsely rejected because placeholders key on the import alias.
-  // @skjs-expect-error Type is not assignable to the assignment target's type
-  // @skjs-expect-error-line2 Type 'field "pub" of class "CA" without a type annotation'
-  // @skjs-expect-error-line3 is not assignable to type 'field "pub" of class "CA2" without a type annotation'
   a2.pub = a1.pub;
 }

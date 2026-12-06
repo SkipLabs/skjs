@@ -506,10 +506,18 @@ class TType private {
   // whose only differing field is the placeholder are structurally identical
   // at runtime, and tsc treats them as mutually assignable, so they share one
   // atom here.
+  static fun missingAnnotationPlaceholderId(name: Name): Id {
+    Id::createSynthetic(`${name.value}@${name.pos.fileName}`)
+  }
+
   static fun missingAnnotationPlaceholder(name: Name): TType {
     TType::fromTParam(
       name.pos,
-      TParam(name.value, name.pos.fileName, Id::createSynthetic(name.value)),
+      TParam(
+        name.value,
+        name.pos.fileName,
+        static::missingAnnotationPlaceholderId(name),
+      ),
     )
   }
 

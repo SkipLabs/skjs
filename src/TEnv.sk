@@ -2246,7 +2246,7 @@ base class TEnv{
             Name(
               field.pos,
               `${kMissingTypeAnnotationPrefix}${
-                className.value
+                cls.name.value
               }.${field.name.getName()}`,
             ),
             TArgs(targs),
