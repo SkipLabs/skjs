@@ -124,10 +124,10 @@ fun testArrayConstraintRendersShorthandWithoutCollisionNote(): void {
   }
 }
 
-// Pre-fix pinning (#672 follow-up): when STRecFunThisParam prepends
-// "Their this parameters are not compatible" at index 0, `idx == 1` in
-// `toErrorForDiagnostic` lands on `Type '5'` (source) and `idx == 2` lands on
-// `is not assignable to type '0 | 1'` (target), swapping source & target anchors.
+// When STRecFunThisParam prepends "Their this parameters are not compatible"
+// at index 0, `toErrorForDiagnostic` classifies source vs target lines by
+// message shape so `Type '5'` stays anchored to `ty1.pos` and `is not
+// assignable to type '0 | 1'` stays anchored to `ty2.pos`.
 @test
 fun testRescuedThisParamDetailPositions(): void {
   source =
@@ -142,16 +142,14 @@ fun testRescuedThisParamDetailPositions(): void {
     SKTest.expectEq("Their this parameters are not compatible", detail[0].i1);
     SKTest.expectEq("Type '5'", detail[1].i1);
     SKTest.expectEq("is not assignable to type '0 | 1'", detail[2].i1);
-    // Pre-fix: `idx == 1` swaps source (`ty1.pos`) and target (`ty2.pos`).
-    SKTest.expectEq(err.stErr.ty2.pos, detail[1].i0);
-    SKTest.expectEq(err.stErr.ty1.pos, detail[2].i0)
+    SKTest.expectEq(err.stErr.ty1.pos, detail[1].i0);
+    SKTest.expectEq(err.stErr.ty2.pos, detail[2].i0)
   | _ -> SKTest.fail("expected SubtypingError")
   }
 }
 
-// Pre-fix pinning (#672 follow-up): missing-field line on a stub target
-// (`The field 'concat' is missing` at index 2) currently re-anchors to
-// `fallbackPos1` (source) instead of `fallbackPos2` (target).
+// A missing-field line on a stub target (`The field 'concat' is missing` at
+// index 2) re-anchors to `fallbackPos2` (target) rather than `fallbackPos1`.
 @test
 fun testMissingStubFieldReanchorsToTarget(): void {
   source = "function roToMutArray(a: ReadonlyArray<number>): Array<number> { return a; }\n";
@@ -165,15 +163,14 @@ fun testMissingStubFieldReanchorsToTarget(): void {
       detail[2].i1.endsWith(" is missing"),
       `expected missing-field line, got ${detail[2].i1}`,
     );
-    // Pre-fix: index 2 falls back to source (`ty1.pos`) instead of target (`ty2.pos`).
-    SKTest.expectEq(err.stErr.ty1.pos, detail[2].i0)
+    SKTest.expectEq(err.stErr.ty2.pos, detail[2].i0)
   | _ -> SKTest.fail("expected SubtypingError")
   }
 }
 
-// Pre-fix pinning (#672 follow-up): `PosRange::none` has `FPath::nil` whose
-// `rootId` is `RootId::project`, so `toErrorForDiagnostic` currently leaves
-// `PosRange::none` un-re-anchored instead of falling back to user source.
+// `PosRange::none` carries `FPath::nil` (which has `RootId::project`);
+// `isProjectSource` rejects it so `toErrorForDiagnostic` re-anchors onto the
+// real project fallback positions.
 @test
 fun testSyntheticPosRangeNoneReanchors(): void {
   source = "function f(x: number): string { return x; }\n";
@@ -207,9 +204,8 @@ fun testSyntheticPosRangeNoneReanchors(): void {
       )
       .toArray();
     SKTest.expectEq(2, detail.size());
-    // Pre-fix: `PosRange::none.fileName.rootId.isProject()` is true, so it stays nilPos.
-    SKTest.expectEq(nilPos, detail[0].i0);
-    SKTest.expectEq(nilPos, detail[1].i0)
+    SKTest.expectEq(err.stErr.ty1.pos, detail[0].i0);
+    SKTest.expectEq(err.stErr.ty2.pos, detail[1].i0)
   | _ -> SKTest.fail("expected SubtypingError")
   }
 }
