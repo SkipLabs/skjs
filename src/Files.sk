@@ -24,11 +24,14 @@ class ParsedResultAndSymbolsFile(
   // Non-fatal diagnostics recorded while parsing (e.g. surprising number
   // literals); merged into the file's warnings at check time.
   parseWarnings: Array<NamingError> = Array[],
+  // SKJS-internal identifiers (`SKJS_*`, `__SKJS_*`) encountered during lexing.
+  internalIdents: Array<(PosRange, String)> = Array[],
 ) extends SKStore.File
 
 class ParsedResultFile(
   value: ParsedResult,
   parseWarnings: Array<NamingError> = Array[],
+  internalIdents: Array<(PosRange, String)> = Array[],
 ) extends SKStore.File
 
 base class ResolvedDef uses XXHashable {
@@ -319,6 +322,7 @@ class Files(
               Map::createFromItems(parser.typeDefBodies),
               Map::createFromItems(parser.methodBodyEntries),
               parser.warnings.toArray(),
+              lexer.getInternalIdents(),
             ),
           ],
         )
@@ -377,7 +381,11 @@ fun removeSymbols(
     (_context, writer, key, values) ~> {
       writer.set(
         key,
-        ParsedResultFile(values.first.value, values.first.parseWarnings),
+        ParsedResultFile(
+          values.first.value,
+          values.first.parseWarnings,
+          values.first.internalIdents,
+        ),
       )
     },
   )

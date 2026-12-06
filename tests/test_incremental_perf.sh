@@ -197,7 +197,7 @@ check_timed() {
 
   start_ms="$(now_ms)"
   set +e
-  output="$("$SKJS_BIN" check "$mode" "$CACHE" --import-stubs "$STUBS" "${FILES[@]}" 2>&1)"
+  output="$("$SKJS_BIN" check --allow-internal-names "$mode" "$CACHE" --import-stubs "$STUBS" "${FILES[@]}" 2>&1)"
   rc=$?
   set -e
   end_ms="$(now_ms)"

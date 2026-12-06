@@ -493,6 +493,7 @@ fun testDirectory(
   validateResult: Validator = validateExpectErrorComments,
   update: UpdateMode = UMValidateOnly(),
   shardOpt: ?SKTest.Shard = None(),
+  compilerOptions: SKJS.TsCompilerOptions = SKJS.TsCompilerOptions{},
 ): void {
   dir = Path.resolve(dirName);
   allSrcFiles = FileSystem.readDirectory(dir).sorted().filterMap(f ~>
@@ -508,7 +509,14 @@ fun testDirectory(
   | None() -> allSrcFiles
   };
   importStubs = Array["./import-stubs"];
-  testFiles(srcFiles, importStubs, validateResult, update)
+  testFiles(
+    srcFiles,
+    importStubs,
+    validateResult,
+    update,
+    false,
+    compilerOptions,
+  )
 }
 
 @test
@@ -527,6 +535,7 @@ fun testExpectError(shard: SKTest.Shard): void {
     validateExpectErrorComments,
     UpdateMode::fromEnv(),
     Some(shard),
+    SKJS.TsCompilerOptions{allowInternalNames => true},
   )
 }
 
