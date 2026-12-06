@@ -487,6 +487,29 @@ private fun tryPackageTarget(
 ): ?FPath {
   boundaryStr = boundaryDir.toString();
   rootStr = rootDir.toString();
+  // If target ends with a JS extension (e.g. "./lib/foo.js" in exports
+  // `default`), map it to its sibling TS declaration/source file instead of
+  // returning the `.js` file itself (which `Files.sk` does not load).
+  if (hasJsLikeExtension(relTarget)) {
+    suffix = Path.extname(relTarget);
+    stripped = relTarget.stripSuffix(suffix);
+    exts = suffix match {
+    | ".mjs" -> Array[".d.mts", ".mts", ".d.ts", ".ts"]
+    | ".cjs" -> Array[".d.cts", ".cts", ".d.ts", ".ts"]
+    | _ -> Array[".d.ts", ".ts", ".tsx"]
+    };
+    for (ext in exts) {
+      candidate = stripped + ext;
+      absPath = Path.resolve(Path.join(pkgDir.toString(), candidate));
+      // Reject paths escaping the stub / node_modules directory (e.g. "../../outside.js").
+      if (!absPath.startsWith(boundaryStr)) continue;
+      if (fs.exists(absPath) && !fs.isDirectory(absPath)) {
+        relToRoot = Path.relativeTo{path => absPath, base => rootStr};
+        return Some(FPath::create(rootId, relToRoot))
+      }
+    };
+    return None()
+  };
   for (ext in Array[
     "",
     ".d.ts",
@@ -501,29 +524,10 @@ private fun tryPackageTarget(
     absPath = Path.resolve(Path.join(pkgDir.toString(), candidate));
     // Reject paths escaping the stub / node_modules directory (e.g. "../../outside.d.ts").
     if (!absPath.startsWith(boundaryStr)) continue;
+    if (!isTsFile(absPath)) continue;
     if (fs.exists(absPath) && !fs.isDirectory(absPath)) {
       relToRoot = Path.relativeTo{path => absPath, base => rootStr};
       return Some(FPath::create(rootId, relToRoot))
-    }
-  };
-  // If target ends with a JS extension (e.g. "./lib/foo.js" in exports `default`),
-  // map it to its sibling TS declaration/source file (matches TS behavior).
-  if (hasJsLikeExtension(relTarget)) {
-    suffix = Path.extname(relTarget);
-    stripped = relTarget.stripSuffix(suffix);
-    exts = suffix match {
-    | ".mjs" -> Array[".d.mts", ".mts", ".d.ts", ".ts"]
-    | ".cjs" -> Array[".d.cts", ".cts", ".d.ts", ".ts"]
-    | _ -> Array[".d.ts", ".ts", ".tsx"]
-    };
-    for (ext in exts) {
-      candidate = stripped + ext;
-      absPath = Path.resolve(Path.join(pkgDir.toString(), candidate));
-      if (!absPath.startsWith(rootStr)) continue;
-      if (fs.exists(absPath) && !fs.isDirectory(absPath)) {
-        relToRoot = Path.relativeTo{path => absPath, base => rootStr};
-        return Some(FPath::create(rootId, relToRoot))
-      }
     }
   };
   None()
@@ -713,6 +717,19 @@ fun resolvePackageInDir(
         tryPackageTarget(fs, rootId, rootDir, searchDir, pkgDir, target) match {
         | Some(fpath) -> return StubFound(fpath)
         | None() ->
+          // A JS-only package whose `exports` points to an existing JS runtime
+          // file (without a sibling `.d.ts`) has no bundled types; return
+          // `StubNotFound()` so `@types/<pkg>` fallback can still resolve it.
+          if (hasJsLikeExtension(target)) {
+            absJs = Path.resolve(Path.join(pkgDir.toString(), target));
+            if (
+              absJs.startsWith(searchDir.toString()) &&
+              fs.exists(absJs) &&
+              !fs.isDirectory(absJs)
+            ) {
+              return StubNotFound()
+            }
+          };
           return StubError(
             `Package subpath '${subpathKey}' in '${pkgName}' resolved to missing target '${target}'`,
           )

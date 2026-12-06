@@ -831,13 +831,13 @@ fun testPackageTargetEdgeCases(): void {
       ("/stubs/realpkg/lib/entry.d.ts", "export declare const x: number;"),
     ],
   );
-  // Pre-fix: ext="" matches the .js file before JS->TS mapping runs.
+  // Existing .js file maps to its sibling .d.ts instead of returning .js.
   SKTest.expectEq(
     SKJS.resolveStubs(fsJsSibling, stubs, "realpkg"),
     SKJS.StubFound(
-      SKJS.FPath::create(SKJS.RootId::stub(0), "realpkg/lib/entry.js"),
+      SKJS.FPath::create(SKJS.RootId::stub(0), "realpkg/lib/entry.d.ts"),
     ),
-    "pre-fix: existing .js file returned instead of sibling .d.ts",
+    "existing .js file maps to sibling .d.ts",
   );
 
   // 2. Non-TS file referenced in `types` (e.g. README.md).
@@ -847,13 +847,11 @@ fun testPackageTargetEdgeCases(): void {
       ("/stubs/docpkg/README.md", "# docs"),
     ],
   );
-  // Pre-fix: ext="" returns non-TS file that Files.sk never loads.
+  // Non-TS files are rejected by tryPackageTarget.
   SKTest.expectEq(
     SKJS.resolveStubs(fsNonTs, stubs, "docpkg"),
-    SKJS.StubFound(
-      SKJS.FPath::create(SKJS.RootId::stub(0), "docpkg/README.md"),
-    ),
-    "pre-fix: non-TS file returned by tryPackageTarget",
+    SKJS.StubNotFound(),
+    "non-TS file rejected by tryPackageTarget",
   );
 
   // 3. Nested node_modules package escaping into projectRoot via JS->TS mapping.
@@ -874,12 +872,15 @@ fun testPackageTargetEdgeCases(): void {
     SKJS.RootId::project,
     SKJS.DRelative::create("packages/a/src"),
   );
-  // Pre-fix: JS-extension branch checks rootStr instead of boundaryStr.
-  SKTest.expectEq(
-    SKJS.resolveBareModule(fsEscapeJs, dirA, rootMapEsc, "esc"),
-    SKJS.StubFound(SKJS.FPath::create(SKJS.RootId::project, "src/secret.ts")),
-    "pre-fix: JS-extension branch escapes nested node_modules into projectRoot",
-  );
+  // JS-extension branch checks boundaryStr, rejecting escape into projectRoot.
+  SKJS.resolveBareModule(fsEscapeJs, dirA, rootMapEsc, "esc") match {
+  | SKJS.StubError(msg) ->
+    SKTest.expectTrue(
+      msg.contains("resolved to missing target"),
+      `unexpected error message: ${msg}`,
+    )
+  | other -> SKTest.fail(`Expected StubError for escaping target, got ${other}`)
+  };
 
   // 4. JS-only package with exports pointing to existing .js (no .d.ts) and
   // sibling @types/<pkg> providing types.
@@ -890,13 +891,13 @@ fun testPackageTargetEdgeCases(): void {
       ("/stubs/@types/jsonly/index.d.ts", "export declare const y: string;"),
     ],
   );
-  // Pre-fix: returns the .js file instead of falling back to @types/jsonly.
+  // JS-only exports falls through to @types/jsonly.
   SKTest.expectEq(
     SKJS.resolveStubs(fsJsOnlyDt, stubs, "jsonly"),
     SKJS.StubFound(
-      SKJS.FPath::create(SKJS.RootId::stub(0), "jsonly/lib/entry.js"),
+      SKJS.FPath::create(SKJS.RootId::stub(0), "@types/jsonly/index.d.ts"),
     ),
-    "pre-fix: JS-only exports returns .js instead of falling back to @types",
+    "JS-only exports falls back to @types/<pkg>",
   );
 }
 
