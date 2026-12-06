@@ -482,13 +482,20 @@ fun testFile(
   )
 }
 
+fun fileGroupKey(path: String): String {
+  base = Path.basename(path);
+  dot = base.splitFirst(".").i0;
+  dot.splitFirst("-").i0
+}
+
 fun testDirectory(
   dirName: String,
   validateResult: Validator = validateExpectErrorComments,
   update: UpdateMode = UMValidateOnly(),
+  shardOpt: ?SKTest.Shard = None(),
 ): void {
   dir = Path.resolve(dirName);
-  srcFiles = FileSystem.readDirectory(dir).filterMap(f ~>
+  allSrcFiles = FileSystem.readDirectory(dir).sorted().filterMap(f ~>
     if (SKJS.isTsFile(f)) Some(Path.join(dir, f)) else {
       if (f != "." && f != "..") {
         invariant_violation(`Unexpected non-ts file ${f} in ${dir}`)
@@ -496,6 +503,10 @@ fun testDirectory(
       None()
     }
   );
+  srcFiles = shardOpt match {
+  | Some(shard) -> shard.sliceBy(allSrcFiles, fileGroupKey)
+  | None() -> allSrcFiles
+  };
   importStubs = Array["./import-stubs"];
   testFiles(srcFiles, importStubs, validateResult, update)
 }
@@ -509,35 +520,36 @@ fun testExamples(): void {
   );
 }
 
-@test
-fun testExpectError(): void {
+@test_sharded
+fun testExpectError(shard: SKTest.Shard): void {
   testDirectory(
     "./tests/expect-error/",
     validateExpectErrorComments,
     UpdateMode::fromEnv(),
+    Some(shard),
   )
 }
 
-@test
-fun testTypeScriptConformance(): void {
+@test_sharded
+fun testTypeScriptConformance(shard: SKTest.Shard): void {
   dir = Path.resolve("./tests/ts-conformance/cases/");
-  cases = FileSystem.readFilesRecursive(dir);
-  for (case in cases) {
-    // Conformance mode: cases are verbatim copies of the TypeScript suite,
-    // so they need the relaxed restrictions (`var`, top-level let/var, ...).
-    testFile(
-      case,
-      validateTSConformance,
-      UMValidateOnly(),
-      SKJS.TsCompilerOptions{conformance => true},
-    );
-  }
+  cases = shard.slice(FileSystem.readFilesRecursive(dir).sorted());
+  // Conformance mode: cases are verbatim copies of the TypeScript suite,
+  // so they need the relaxed restrictions (`var`, top-level let/var, ...).
+  testFiles(
+    cases,
+    Array["./import-stubs"],
+    validateTSConformance,
+    UMValidateOnly(),
+    false,
+    SKJS.TsCompilerOptions{conformance => true},
+  );
 }
 
-@test
-fun testNotSupportedTypeScriptConformance(): void {
+@test_sharded
+fun testNotSupportedTypeScriptConformance(shard: SKTest.Shard): void {
   dir = Path.resolve("./tests/ts-conformance/not-supported/");
-  files = FileSystem.readFilesRecursive(dir);
+  files = shard.slice(FileSystem.readFilesRecursive(dir).sorted());
   for (file in files) {
     try {
       testFile(file, validateNotSupported)
@@ -714,15 +726,16 @@ fun testCallGraphUnsupported(): void {
   )
 }
 
-@test
-fun testProjects(): void {
+@test_sharded
+fun testProjects(shard: SKTest.Shard): void {
   update = UpdateMode::fromEnv();
   dir = Path.resolve("./tests/projects/");
-  for (subDir in FileSystem.readDirectory(dir)) {
+  projectDirs = FileSystem.readDirectory(dir).sorted().filterMap(subDir ~> {
     projectDir = Path.join(dir, subDir);
-    if (FileSystem.isDirectory(projectDir)) {
-      testProject(projectDir, update)
-    }
+    if (FileSystem.isDirectory(projectDir)) Some(projectDir) else None()
+  });
+  for (projectDir in shard.slice(projectDirs)) {
+    testProject(projectDir, update)
   }
 }
 

@@ -439,8 +439,8 @@ fun testExprPosUniquenessGeneralSyntax(): void {
 
 // Scan every TypeScript fixture in the repository to enforce that no parsed
 // AST produces duplicate Expr PosRanges within a file (issue #708).
-@test
-fun testCorpusExprPosUniqueness(): void {
+@test_sharded
+fun testCorpusExprPosUniqueness(shard: SKTest.Shard): void {
   cwdPrefix = getcwd() + "/";
   dirs = Array[
     "./examples/src",
@@ -453,16 +453,20 @@ fun testCorpusExprPosUniqueness(): void {
     "./tests/ts-conformance/cases",
     "./import-stubs",
   ];
-  allDups = mutable Vector<String>[];
+  tsFiles = mutable Vector<String>[];
   for (d in dirs) {
-    for (f in FileSystem.readFilesRecursive(Path.resolve(d))) {
+    for (f in FileSystem.readFilesRecursive(Path.resolve(d)).sorted()) {
       if (SKJS.isTsFile(f)) {
-        relPath = f.stripPrefix(cwdPrefix);
-        source = FileSystem.readTextFile(f);
-        for (dup in findDuplicateExprPosInSource(relPath, source)) {
-          allDups.push(dup)
-        }
+        tsFiles.push(f)
       }
+    }
+  };
+  allDups = mutable Vector<String>[];
+  for (f in shard.slice(tsFiles)) {
+    relPath = f.stripPrefix(cwdPrefix);
+    source = FileSystem.readTextFile(f);
+    for (dup in findDuplicateExprPosInSource(relPath, source)) {
+      allDups.push(dup)
     }
   };
   SKTest.expectEq(
