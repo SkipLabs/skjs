@@ -397,6 +397,7 @@ fun matchPathPattern(moduleName: String, pattern: String): ?String {
     if (moduleName == pattern) Some("") else None()
   } else {
     parts = pattern.split("*");
+    if (parts.size() != 2) return None();
     prefix = parts[0];
     suffix = parts[1];
     if (
@@ -633,27 +634,32 @@ private fun lookupExportsEntry(
       | None() -> void
       };
       // 2. Pattern match (keys containing a single '*'), preferring longest
-      //    matching prefix (matches Node/TS exports pattern specificity).
+      //    matching prefix, then longest suffix (matches Node/TS exports
+      //    pattern specificity). Always update the winner even if the entry
+      //    maps to `null`, so `"./internal/*": null` overrides `"./*"`.
       bestPrefixLen = -1;
+      bestSuffixLen = -1;
       bestTarget: ?String = None();
       for (pattern => entry in obj.value) {
         if (!pattern.contains("*")) continue;
         matchPathPattern(subpathKey, pattern) match {
         | Some(captured) ->
-          prefixLen = pattern.split("*")[0].length();
-          if (prefixLen > bestPrefixLen) {
-            resolveExportTarget(entry) match {
-            | Some(rawTarget) ->
-              !bestPrefixLen = prefixLen;
-              !bestTarget = Some(
-                if (rawTarget.contains("*")) {
-                  rawTarget.replace("*", captured)
-                } else {
-                  rawTarget
-                },
-              )
-            | None() -> void
-            }
+          parts = pattern.split("*");
+          prefixLen = parts[0].length();
+          suffixLen = parts[1].length();
+          if (
+            prefixLen > bestPrefixLen ||
+            (prefixLen == bestPrefixLen && suffixLen > bestSuffixLen)
+          ) {
+            !bestPrefixLen = prefixLen;
+            !bestSuffixLen = suffixLen;
+            !bestTarget = resolveExportTarget(entry).map(rawTarget ->
+              if (rawTarget.contains("*")) {
+                rawTarget.replace("*", captured)
+              } else {
+                rawTarget
+              }
+            )
           }
         | None() -> void
         }

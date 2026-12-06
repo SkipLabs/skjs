@@ -931,21 +931,24 @@ fun testExportsNullExclusionAndMultiWildcard(): void {
     ),
     "non-excluded subpath resolves via wildcard",
   );
-  // Pre-fix: null pattern entry does not update bestPrefixLen, so "./*" wins.
-  SKTest.expectEq(
-    SKJS.resolveStubs(fsNullPat, stubs, "patpkg/internal/sec"),
-    SKJS.StubFound(
-      SKJS.FPath::create(SKJS.RootId::stub(0), "patpkg/dist/internal/sec.d.ts"),
-    ),
-    "pre-fix: null pattern exclusion bypassed by shorter wildcard",
-  );
+  // More-specific null pattern overrides shorter "./*" wildcard.
+  SKJS.resolveStubs(fsNullPat, stubs, "patpkg/internal/sec") match {
+  | SKJS.StubError(msg) ->
+    SKTest.expectTrue(
+      msg.contains(
+        "Package subpath './internal/sec' is not defined by 'exports'",
+      ),
+      `unexpected error message: ${msg}`,
+    )
+  | other ->
+    SKTest.fail(`Expected StubError for null-excluded pattern, got ${other}`)
+  };
 
-  // 2. Multi-wildcard pattern in matchPathPattern.
-  // Pre-fix: segments after the second '*' are silently ignored.
+  // 2. Multi-wildcard pattern in matchPathPattern is rejected.
   SKTest.expectEq(
     SKJS.matchPathPattern("./a/x/b/", "./a/*/b/*"),
-    Some("x"),
-    "pre-fix: multi-wildcard pattern silently ignores trailing wildcard",
+    None(),
+    "multi-wildcard pattern rejected",
   );
 }
 
