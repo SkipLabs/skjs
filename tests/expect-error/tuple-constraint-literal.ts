@@ -757,3 +757,65 @@ function roNestedMixedMutMutableArmStaysWide(): void {
   const tooNarrow: [[6, 7]] = r;
   const wide: [[4 | 6, 5 | 7]] = r;
 }
+
+// Object literals with synthetic index signatures inside tuple-constrained
+// generics (`readonly [{ [k: string]: number }]` and `[{ [k: string]: number }]`):
+// Case 2a' must pass `boundBeforeConstraint` to `subst.grow` so synthetic
+// indexes freshly bound by the constraint check are sealed into real indexes
+// instead of stripped.
+declare function roIdxTuple<K extends readonly [{ [k: string]: number }]>(
+  x: K,
+): K;
+declare function mutIdxTuple<K extends [{ [k: string]: number }]>(x: K): K;
+
+function roIdxTupleFreshObjLit(): void {
+  // @skjs-expect-error Argument is not assignable to the parameter's type
+  // @skjs-expect-error-line2 Type '{ a: number; }'
+  // @skjs-expect-error-line3 is not assignable to type '{ get a(): number; set a(v: number); [k: string]: number; }'
+  // @skjs-expect-error-line4 Missing index signature 'k' in source type
+  const r = roIdxTuple([{ a: 1 }]);
+  const okIdx: [{ [k: string]: number }] = r;
+  const okProp: [{ a: number }] = r;
+}
+function mutIdxTupleFreshObjLit(): void {
+  // @skjs-expect-error Argument is not assignable to the parameter's type
+  // @skjs-expect-error-line2 Type '{ a: number; }'
+  // @skjs-expect-error-line3 is not assignable to type '{ [k: string]: number; }'
+  // @skjs-expect-error-line4 Missing index signature 'k' in source type
+  const r = mutIdxTuple([{ a: 1 }]);
+  const okIdx: [{ [k: string]: number }] = r;
+}
+
+// Additional edge cases: explicit type arguments, null/undefined elements,
+// negative/string/boolean/bigint literal positions, and mutated `const` array
+// literal passed to a readonly tuple constraint.
+declare function roNullablePair<
+  K extends readonly [number | null, string | undefined],
+>(x: K): K;
+declare function roPrimLitQuad<
+  K extends readonly [-5 | 5, "a" | "b", true | "yes", 1n | 2n],
+>(x: K): K;
+
+function roExplicitTypeArgs(): void {
+  const ok: [2, 3] = roUnionLit<[2, 3]>([2, 3]);
+  // @skjs-expect-error Argument is not assignable to the parameter's type
+  const bad = roUnionLit<[2, 3]>([0, 1]);
+}
+function roNullableElements(): void {
+  const n1: [null, undefined] = roNullablePair([null, undefined]);
+  const n2 = roNullablePair([5, "a"]);
+  const n2Ok: [number, string] = n2;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  // @skjs-expect-error-line2 Full type 'number'
+  // @skjs-expect-error-line3 is not assignable to specific type '5'
+  const n2Bad: [5, "a"] = n2;
+}
+function roAllPrimitiveLiteralKinds(): void {
+  const p: [-5, "a", true, 1n] = roPrimLitQuad([-5, "a", true, 1n]);
+}
+function mutatedConstArrayLitRejectedByReadonlyConstraint(): void {
+  const arr = [2, 3];
+  arr[0] = 0;
+  // @skjs-expect-error Argument is not assignable to the parameter's type
+  const bad = roUnionLit(arr);
+}
