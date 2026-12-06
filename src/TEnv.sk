@@ -4955,6 +4955,18 @@ base class TEnv{
           | TPrimUnit _ -> void
           }
         }
+      };
+      for (brand in clause.brands) {
+        name = brand.name.value;
+        if (brand.isSymbol) {
+          symbols![name] = mergeMod(
+            symbols.maybeGet(name),
+            true,
+            brand.isOptional,
+          )
+        } else {
+          named![name] = mergeMod(named.maybeGet(name), true, brand.isOptional)
+        }
       }
     };
     HomomorphicSourceModifiers(
@@ -8096,6 +8108,30 @@ base class TEnv{
         }
       }
     };
+    lookupBrandProp = (
+      brands: ArraySet<TBrandEntry>,
+      isSymbol: Bool,
+      key: String,
+    ) -> {
+      acc: ?TType = None();
+      for (brand in brands) {
+        if (brand.isSymbol == isSymbol && brand.name.value == key) {
+          ty = if (brand.isOptional && !omitOptionalUndefined) {
+            TType::unionStructural(
+              brand.type,
+              TType::single(TPrimUnit(TUndefined(), pos)),
+            )
+          } else {
+            brand.type
+          };
+          !acc = acc match {
+          | None() -> Some(ty)
+          | Some(prev) -> Some(TType::unexpandedInter(prev, ty))
+          }
+        }
+      };
+      acc
+    };
     if (!litKeys.isEmpty()) {
       if (objClauses.any(clause -> clause.stypes is None())) {
         fatalError(
@@ -8153,7 +8189,14 @@ base class TEnv{
                 }
               }
             | prim @ TPrimBoxable _ ->
-              stypes.push(boxedClass(prim.asClassName()))
+              lookupBrandProp(clause.brands, false, keyName) match {
+              | Some(brandTy) ->
+                !seenAccess = Some(
+                  checkIndexedAccess(seenAccess, FAPublic(), propLabel),
+                );
+                resultTys.push(brandTy)
+              | None() -> stypes.push(boxedClass(prim.asClassName()))
+              }
             | TPrimUnit _ ->
               fatalError(
                 Array[(errPos, `${propLabel} does not exist on this type`)],
@@ -8210,7 +8253,14 @@ base class TEnv{
                 }
               }
             | prim @ TPrimBoxable _ ->
-              stypes.push(boxedClass(prim.asClassName()))
+              lookupBrandProp(clause.brands, true, uniqueId) match {
+              | Some(brandTy) ->
+                !seenAccess = Some(
+                  checkIndexedAccess(seenAccess, FAPublic(), symLabel),
+                );
+                resultTys.push(brandTy)
+              | None() -> stypes.push(boxedClass(prim.asClassName()))
+              }
             | TPrimUnit _ ->
               fatalError(
                 Array[

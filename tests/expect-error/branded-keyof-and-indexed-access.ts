@@ -40,23 +40,48 @@ export function testKeyofBrandedUnionUnbranded(): keyof (BrandedStr | string) {
   return "__brand";
 }
 
-// 2. Indexed access `T[K]` on branded primitives currently ignores
-// `clause.brands`, rejecting brand property lookups with TS2339.
+// 2. Indexed access `T[K]` on branded primitives resolves `clause.brands`
+// properties (including optionality and symbol keys), and homomorphic mapped
+// types preserve `readonly` / `?` modifiers on brand properties.
 type BrandedOpt = string & { readonly __brand?: "opt" };
 
-// @skjs-expect-error Property '__brand' does not exist on this type
-type BrandVal = BrandedStr["__brand"];
-// @skjs-expect-error Property '__brand' does not exist on this type
-type BrandOptVal = BrandedOpt["__brand"];
-// @skjs-expect-error This symbol property does not exist on this type
-type BrandSymVal = BrandedSym[typeof brand];
+type MyPick<T, K extends keyof T> = { [P in K]: T[P] };
 
-export function testIndexedBranded(
-  _a: BrandVal,
-  _b: BrandOptVal,
-  _c: BrandSymVal,
-): void {
-  void _a;
-  void _b;
-  void _c;
+type BrandVal = BrandedStr["__brand"];
+type BrandOptVal = BrandedOpt["__brand"];
+type BrandSymVal = BrandedSym[typeof brand];
+type PickedBrandOpt = MyPick<BrandedOpt, "__brand">;
+
+export function testBrandVal(): BrandVal {
+  return "user";
+}
+
+export function testBrandValBad(): BrandVal {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return "other";
+}
+
+export function testBrandOptVal(): void {
+  const a: BrandOptVal = "opt";
+  const b: BrandOptVal = undefined;
+  void a;
+  void b;
+}
+
+export function testBrandSymVal(): BrandSymVal {
+  return "sym";
+}
+
+export function testBrandSymValBad(): BrandSymVal {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return "other";
+}
+
+export function testPickedBrandOptOmitted(): PickedBrandOpt {
+  return {};
+}
+
+export function testPickedBrandOptReadonly(p: PickedBrandOpt): void {
+  // @skjs-expect-error Type is not assignable to the assignment target's type
+  p.__brand = "opt";
 }
