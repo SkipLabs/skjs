@@ -1414,6 +1414,7 @@ mutable class TypeReadContext private {
         (prim, obj) -> context.primSubtypeObject(prim, obj),
         meetBrand,
         !narrowing,
+        !narrowing,
       ),
     )
   }

@@ -1867,10 +1867,7 @@ class TObject private (
   // object with at least one readonly named or unique-symbol field, and no
   // mutable fields, index signatures, call/construct signatures, or class/array
   // identity.
-  fun asBrandEntries(): ?ArraySet<TBrandEntry> {
-    branches = this.getBranches();
-    if (branches.size() != 1) return None();
-    fields = branches[0];
+  static fun fieldsAsBrandEntries(fields: TFields): ?ArraySet<TBrandEntry> {
     if (
       fields.isNonPrimitive ||
       fields.classIds.isSome() ||
@@ -1899,6 +1896,20 @@ class TObject private (
     if (entries.isEmpty()) None() else {
       Some(ArraySet::createFromMVector(entries))
     }
+  }
+
+  fun asBrandEntries(): ?ArraySet<TBrandEntry> {
+    branches = this.getBranches();
+    if (branches.size() != 1) return None();
+    TObject::fieldsAsBrandEntries(branches[0])
+  }
+
+  fun brandEntriesPerBranch(): Array<ArraySet<TBrandEntry>> {
+    res = mutable Vector<ArraySet<TBrandEntry>>[];
+    for (branch in this.getBranches()) {
+      TObject::fieldsAsBrandEntries(branch).each(entries -> res.push(entries))
+    };
+    res.toArray()
   }
 
   // Extract phantom brand entries when `this` is an uninhabited unique-symbol
@@ -6382,7 +6393,7 @@ class Clauses private (
         }
       }
     };
-    brandEntriesOpt = if (allowBranding) obj.asBrandEntries() else None();
+    branchBrands = if (allowBranding) obj.brandEntriesPerBranch() else Array[];
     boxedCache = mutable UnorderedMap<String, Bool>[];
     checkBoxed = (prim: TPrimBoxable) -> {
       className = prim.asClassName();
@@ -6426,7 +6437,7 @@ class Clauses private (
           !unbranded = STypes::union(unbranded, STypes::single(stype))
         } else {
           !allUnchanged = false;
-          if (brandEntriesOpt.isSome()) {
+          if (!branchBrands.isEmpty()) {
             !branded = STypes::union(branded, STypes::single(stype))
           }
         }
@@ -6434,19 +6445,19 @@ class Clauses private (
       Clause::create(clause.vars, Some(unbranded), baseBrands).each(c ->
         !acc = Clauses::union(acc, Clauses::singleClause(c))
       );
-      brandEntriesOpt match {
-      | Some(brands) ->
-        Clause::interBrands(
-          baseBrands,
-          brands,
-          meetType,
-          collapseContradiction,
-        ).each(mergedBrands ->
-          Clause::create(clause.vars, Some(branded), mergedBrands).each(c ->
-            !acc = Clauses::union(acc, Clauses::singleClause(c))
+      if (!branded.isEmpty()) {
+        for (brands in branchBrands) {
+          Clause::interBrands(
+            baseBrands,
+            brands,
+            meetType,
+            collapseContradiction,
+          ).each(mergedBrands ->
+            Clause::create(clause.vars, Some(branded), mergedBrands).each(c ->
+              !acc = Clauses::union(acc, Clauses::singleClause(c))
+            )
           )
-        )
-      | None() -> void
+        }
       }
     };
     Some((acc, allUnchanged))

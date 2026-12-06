@@ -8,34 +8,35 @@ type BrandA = string & { readonly __brand: "A" };
 type BrandB = string & { readonly __brand: "B" };
 type MixPrimObj = string | { readonly a: number; boom: () => void };
 
-// 1. Mixed primitive + object union intersected with a primitive brand marker.
-// Currently `string & { readonly __brand: "A" }` is dropped, unsoundly allowing `x.boom()`
-// and rejecting `BrandA`.
+// 1. Mixed primitive + object union intersected with a primitive brand marker
+// preserves `string & { readonly __brand: "A" }`, rejecting `x.boom()` and
+// accepting `BrandA`.
 function mixedPrimObjInterBrandCallsBoom(
   x: MixPrimObj & { readonly __brand: "A" },
 ): void {
+  // @skjs-expect-error This index key is not assignable to the index signature: expected 'number', got 'string'
   x.boom();
 }
 
 function brandInterMixedPrimObjCallsBoom(
   x: { readonly __brand: "A" } & MixPrimObj,
 ): void {
+  // @skjs-expect-error This index key is not assignable to the index signature: expected 'number', got 'string'
   x.boom();
 }
 
 function brandAAssignableToMixedInter(
   b: BrandA,
 ): MixPrimObj & { readonly __brand: "A" } {
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return b;
 }
 
-// 2. Primitive intersected with a multi-branch union of brand markers.
-// Currently collapses to `never`, unsoundly assignable to `{ boom: () => void }`
-// and rejecting `BrandA` / `BrandB`.
+// 2. Primitive intersected with a multi-branch union of brand markers
+// distributes to `BrandA | BrandB`.
 function primInterUnionOfBrands(
   x: string & ({ readonly __brand: "A" } | { readonly __brand: "B" }),
 ): { boom: () => void } {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return x;
 }
 
@@ -44,42 +45,40 @@ function brandAAssignableToUnionOfBrands(
   b: BrandB,
 ): string & ({ readonly __brand: "A" } | { readonly __brand: "B" }) {
   if (Math.random() > 0.5) {
-    // @skjs-expect-error Type of returned value is not assignable to the function's return type
     return a;
   }
   return b;
 }
 
-// 3. Primitive intersected with brand marker | mutable object.
-// Currently collapses to `never`.
+// 3. Primitive intersected with brand marker | mutable object preserves `BrandA`.
 function primInterBrandOrMutable(
   x: string & ({ readonly __brand: "A" } | { a: number }),
 ): { boom: () => void } {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return x;
 }
 
 function brandAAssignableToBrandOrMutable(
   a: BrandA,
 ): string & ({ readonly __brand: "A" } | { a: number }) {
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return a;
 }
 
 // 4. Already-branded primitive intersected with a union of brands keeps the
 // matching brand and drops the contradictory one.
-// Currently collapses to `never`.
 function brandedInterUnionOfBrands(
   x: BrandA & ({ readonly __brand: "A" } | { readonly __brand: "B" }),
 ): { boom: () => void } {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return x;
 }
 
 // 5. Primitive intersected with multi-clause generic brand union (`string & (T | U)`).
-// Currently collapses to `never`.
 function primInterGenericBrandUnion<
   T extends { readonly __brand: "A" },
   U extends { readonly __brand: "B" },
 >(x: string & (T | U)): { boom: () => void } {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return x;
 }
 
