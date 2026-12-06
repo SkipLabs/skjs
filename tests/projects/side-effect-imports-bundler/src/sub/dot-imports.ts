@@ -1,7 +1,12 @@
-// Relative directory side-effect imports in bundler mode (pinned to pre-change TS2307).
-// @skjs-expect-error Cannot find module '.' or its corresponding type declarations
+// Relative directory, trailing-slash, and directory path-alias side-effect imports in bundler mode.
 import ".";
-// @skjs-expect-error Cannot find module '..' or its corresponding type declarations
 import "..";
-// @skjs-expect-error Cannot find module './' or its corresponding type declarations
 import "./";
+import "../";
+import "../sub/";
+import "@/sub";
+import "@/sub/";
+// @ts-expect-error Cannot find module './missing/' or its corresponding type declarations
+import "./missing/";
+// @ts-expect-error Cannot find module '../../../../../../../../../../missing.js' or its corresponding type declarations
+import "../../../../../../../../../../missing.js";
