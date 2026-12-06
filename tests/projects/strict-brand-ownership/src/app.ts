@@ -25,6 +25,7 @@ export function upcastAndIdentity(
   admin: AdminUserId,
   roleAdmin: RoleAdminId,
 ): string {
+  // @skjs-expect-warning This assertion is unnecessary since it does not change the type of the expression
   const same: UserId = uid as UserId;
   const widened: UserId = admin as UserId;
   const widenedRole: UserId = roleAdmin as UserId;
