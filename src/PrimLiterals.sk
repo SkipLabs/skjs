@@ -144,4 +144,93 @@ class PrimLiterals private (
   }
 }
 
+// A typed primitive literal value with position, identified by `val`.
+// `userVal`, when present, is the user-written spelling (e.g. "0xfn" for 15n);
+// it is display-only and never takes part in identity, hashing or comparison.
+class TypedLiteral<V: Orderable & XXHashable & Show>(
+  pos: PosRange,
+  val: V,
+  userVal: ?String = None(),
+) uses Projectable<V>, Orderable, XXHashable {
+  fun project(): V {
+    this.val
+  }
+
+  fun compare(that: this): Order {
+    this.project().compare(that.project())
+  }
+
+  // Hash over the canonical value only, so userVal stays display-only.
+  fun xxhash(): XXHash {
+    this.val.xxhash()
+  }
+
+  // The spelling to show users: the user-written one when known.
+  fun displayVal(): String {
+    this.userVal.default(this.val.toString())
+  }
+
+  fun asPrimLiteral(): PrimLiteral {
+    PrimLiteral(this.pos, this.val.toString(), this.userVal)
+  }
+}
+
+class TypedLiterals<V: Orderable & XXHashable & Show> private (
+  private inner: InternalKeyedArrayMap<V, TypedLiteral<V>>,
+) extends Sequence<TypedLiteral<V>> uses XXHashable, Orderable, Show {
+  // Invariant: inner is not empty
+
+  static fun single(elt: TypedLiteral<V>): TypedLiterals<V> {
+    TypedLiterals(InternalKeyedArrayMap::single(elt))
+  }
+
+  fun xxhash(): XXHash {
+    // Custom xxhash that excludes positions and userVal, only hashes values
+    result = UInt64::zero;
+    for (lit in this.inner.values()) {
+      !result = XXHash64.xxHash64(result, lit.val.xxhash().value);
+    };
+    XXHash(result)
+  }
+
+  fun size(): Int {
+    this.inner.size()
+  }
+
+  fun singleElt(): ?TypedLiteral<V> {
+    this.inner.singleElt()
+  }
+
+  fun filterLiterals(f: TypedLiteral<V> -> Bool): ?TypedLiterals<V> {
+    result = this.inner.filterKeyed(f);
+    if (result.isEmpty()) None() else Some(TypedLiterals(result))
+  }
+
+  fun union(that: TypedLiterals<V>): TypedLiterals<V> {
+    TypedLiterals(this.inner.union(that.inner))
+  }
+
+  fun inter(that: TypedLiterals<V>): ?TypedLiterals<V> {
+    result = this.inner.inter(that.inner);
+    if (result.isEmpty()) None() else Some(TypedLiterals(result))
+  }
+
+  fun diff(that: TypedLiterals<V>): ?TypedLiterals<V> {
+    result = this.inner.diff(that.inner);
+    if (result.isEmpty()) None() else Some(TypedLiterals(result))
+  }
+
+  fun contains(x: V): Bool {
+    this.inner.containsKey(x)
+  }
+
+  fun values(): mutable Iterator<TypedLiteral<V>> {
+    this.inner.values()
+  }
+
+  fun toString(): String {
+    inspect(this).toString()
+  }
+}
+
 module end;
