@@ -5264,11 +5264,20 @@ base class TEnv{
               for (lit in lits.values()) {
                 emitSType(TPrimString::single(lit.val, p), clause.brands)
               }
-            | TPrimString(PDMixed(Some(lits), pats), p) ->
-              for (lit in lits.values()) {
-                emitSType(TPrimString::single(lit.val, p), clause.brands)
-              };
-              emitSType(TPrimString(PDMixed(None(), pats), p), clause.brands)
+            | TPrimString(PDMixed(litsOpt, pats), p) ->
+              litsOpt.each(lits ->
+                for (lit in lits.values()) {
+                  emitSType(TPrimString::single(lit.val, p), clause.brands)
+                }
+              );
+              for (pat in pats.values()) {
+                TemplatePats::create(mutable Vector[pat]).each(singlePat ->
+                  emitSType(
+                    TPrimString(PDMixed(None(), singlePat), p),
+                    clause.brands,
+                  )
+                )
+              }
             | obj @ TObject(_, _, p) ->
               branches = obj.getBranches();
               if (branches.size() == 1) {

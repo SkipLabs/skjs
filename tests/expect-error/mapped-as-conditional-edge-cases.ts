@@ -2,10 +2,9 @@
 // (multi-pattern `PDMixed` distribution, self-referential `extAst` during
 // conditional distribution, and shadowed `tparamKeyOfTargets` inside `as`).
 
-// 1. Multi-pattern `PDMixed` unions (`a_${string}` | `b_${string}`) currently
-// are NOT split into individual pattern atoms in `TEnv::concreteUnionMembersFrom`,
-// so `K extends \`a_${string}\`` evaluates to `false` on the whole union and
-// silently drops `"ok"`.
+// 1. Multi-pattern `PDMixed` unions (`a_${string}` | `b_${string}`) distribute
+// over each individual pattern atom in `TEnv::concreteUnionMembersFrom`,
+// producing `{ ok: number }`.
 type KeepA<K extends string> = {
   [P in "x" as K extends `a_${string}` ? "ok" : never]: number;
 };
@@ -13,17 +12,20 @@ type KeepA<K extends string> = {
 type KeptPurePats = KeepA<`a_${string}` | `b_${string}`>;
 type KeptMixedLitPats = KeepA<`a_${string}` | `b_${string}` | "lit">;
 
+export function testKeptPurePatsOk(): KeptPurePats {
+  return { ok: 1 };
+}
+
 export function testKeptPurePatsMissing(): KeptPurePats {
-  // Currently accepted because KeptPurePats silently collapsed to `{}`.
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return {};
 }
 
 export function testKeptMixedLitPatsMissing(): KeptMixedLitPats {
-  // Currently accepted because the two patterns were lumped together into one atom.
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return {};
 }
 
 export function testKeptPurePatsKey(): keyof KeptPurePats {
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return "ok";
 }
