@@ -134,13 +134,12 @@ base class TemplateHole {
   // the definition. The result would be a pattern mentioning the type
   // variable, which SKJS does not represent — rejected (issue #897).
   | THAbstract()
-  // A whole-primitive hole (`string`, `number`, `bigint`, or `number | bigint`),
-  // plus any finite siblings (`${number | "auto"}`). A `string` sibling
-  // absorbs everything: the hole is just `string`.
-  | THPrim(hole: PatHole, lits: SortedSet<String>)
-  // The hole is itself a string type carrying template literal patterns (e.g.
-  // `${`#${string}`}px`), plus any finite siblings.
-  | THPats(pats: TemplatePats, lits: SortedSet<String>)
+  // An infinite-but-partial hole combining an optional whole-primitive hole
+  // (`string`, `number`, `bigint`, or `number | bigint`), optional nested
+  // template literal patterns (e.g. `${`#${string}`}px`), and any finite
+  // siblings (`${number | `#${string}` | "auto"}`). A `string` sibling absorbs
+  // everything: `THPattern(Some(PHString()), None(), SortedSet[])`.
+  | THPattern(hole: ?PatHole, pats: ?TemplatePats, lits: SortedSet<String>)
 }
 
 // One alternative a template hole contributes when the template reduces to
@@ -3527,7 +3526,7 @@ base class TEnv{
       !holes.isEmpty() &&
       holes.all(h ->
         h match {
-        | THPrim(PHString(), _) -> true
+        | THPattern(Some(PHString()), _, _) -> true
         | _ -> false
         }
       )
@@ -3589,15 +3588,13 @@ base class TEnv{
         for (v in vs.values()) {
           opts.push(HOLit(v))
         }
-      | THPrim(ph, lits) ->
-        opts.push(HOPrim(ph));
-        for (v in lits.values()) {
-          opts.push(HOLit(v))
-        }
-      | THPats(pats, lits) ->
-        for (p in pats.values()) {
-          opts.push(HOSplice(p))
-        };
+      | THPattern(holeOpt, patsOpt, lits) ->
+        holeOpt.each(ph -> opts.push(HOPrim(ph)));
+        patsOpt.each(pats ->
+          for (p in pats.values()) {
+            opts.push(HOSplice(p))
+          }
+        );
         for (v in lits.values()) {
           opts.push(HOLit(v))
         }
@@ -3773,20 +3770,19 @@ base class TEnv{
         THNotStringifiable()
       } else if (primMask.and(4) != 0) {
         // Every string is in `string`, so a hole that is `string` at all is
-        // `string`, whatever else it also is (finite siblings absorbed).
-        THPrim(PHString(), SortedSet[])
+        // `string`, whatever else it also is (finite/pattern siblings absorbed).
+        THPattern(Some(PHString()), None(), SortedSet[])
       } else if (branded) {
         THBranded()
       } else if (irreducible) {
         THAbstract()
       } else {
-        PatHole::fromMask(primMask) match {
-        | Some(ph) -> THPrim(ph, lits)
-        | None() ->
-          TemplatePats::create(patsVec) match {
-          | Some(pats) -> THPats(pats, lits)
-          | None() -> THFinite(lits)
-          }
+        holeOpt = PatHole::fromMask(primMask);
+        patsOpt = TemplatePats::create(patsVec);
+        if (holeOpt.isSome() || patsOpt.isSome()) {
+          THPattern(holeOpt, patsOpt, lits)
+        } else {
+          THFinite(lits)
         }
       }
     }

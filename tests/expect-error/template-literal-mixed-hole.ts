@@ -1,7 +1,7 @@
 // Regression tests (#76 / #897): a template literal hole that unions a
 // whole-primitive (`number` / `bigint`) with a template literal pattern
-// (e.g. `` `x_${number | `#${string}`}` ``) currently drops the pattern
-// sibling in `TEnv::templateHoleFrom`, silently collapsing to `` `x_${number}` ``.
+// (e.g. `` `x_${number | `#${string}`}` ``) must preserve both the primitive
+// hole and the spliced pattern siblings.
 
 type MixedNumPat = `x_${number | `#${string}`}`;
 type MixedBigPatLit = `k_${bigint | `pre_${string}` | "auto"}`;
@@ -12,11 +12,11 @@ export function testNumBranch(): MixedNumPat {
 }
 
 export function testPatBranch(): MixedNumPat {
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return "x_#abc";
 }
 
 export function testUnsoundNarrow(x: MixedNumPat): `x_${number}` {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return x;
 }
 
@@ -28,7 +28,6 @@ export function testBigLitBranches(): void {
 }
 
 export function testBigPatBranch(): MixedBigPatLit {
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return "k_pre_foo";
 }
 
@@ -37,7 +36,6 @@ export function testBothNumBranch(): MixedBothPat {
 }
 
 export function testBothPatBranch(): MixedBothPat {
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return "z_@bar";
 }
 
