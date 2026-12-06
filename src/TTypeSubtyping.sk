@@ -1565,6 +1565,13 @@ extension class TFields {
         if (!f2.isOptional) {
           return STRecFieldsMissingField(f2, fields1, fields2)
         };
+        // A non-public target field (e.g. `private readonly secret?: string`
+        // on a structural `.d.ts` class) cannot be satisfied by omitting it
+        // via a closed/synthetic index or a public index signature: the source
+        // has no declaration sharing `f2`'s private owner.
+        if (!FAPublic().isCompatibleWith(f2.access)) {
+          return STRecFieldsMissingField(f2, fields1, fields2)
+        };
         if (fields1.acceptsAnyClosedNamedField) {
           // An abstract SKJS_AssignSource may carry any non-forbidden named
           // field with an arbitrary type, so an optional target field can only

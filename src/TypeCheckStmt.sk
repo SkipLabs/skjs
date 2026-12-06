@@ -172,6 +172,7 @@ extension class TypeChecker {
             )
             .default(false);
         tcenv.setExprType((binding.pat.pos, false, true), ty);
+        widenFresh = binding.type.isNone() && !(bkind is BKConst());
         this.bind(
           tcenv,
           bkind,
@@ -181,14 +182,17 @@ extension class TypeChecker {
           isInitialized,
           isLocalObject,
           false,
-          binding.value.map(e -> this.stableAliasExprType(tcenv, e, ty)),
+          binding.value.map(e -> {
+            contract = this.stableAliasExprType(tcenv, e, ty);
+            if (widenFresh) contract.widenFreshClassInstances() else contract
+          }),
           isLiteralConst,
           binding.value.isSome(),
         );
         if (binding.type.isNone()) {
           (binding.pat.value, binding.value) match {
           | (PVar(alias), Some(Expr(_, Var(source)))) ->
-            tcenv.scope.inheritAliasContract(alias, source)
+            tcenv.scope.inheritAliasContract(alias, source){widenFresh}
           | _ -> void
           }
         }

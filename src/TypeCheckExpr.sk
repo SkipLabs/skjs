@@ -1856,7 +1856,17 @@ extension class TypeChecker {
       };
       type match {
       | None() ->
-        (tcenv.state.stableExprTypes.maybeGet((e.pos, ty)).default(ty), true)
+        inferred = tcenv.state.stableExprTypes
+          .maybeGet((e.pos, ty))
+          .default(ty);
+        (
+          if (!(kind is BKConst())) {
+            inferred.widenFreshClassInstances()
+          } else {
+            inferred
+          },
+          true,
+        )
       | Some(annotAst) ->
         annot = preNormalizedAnnot match {
         | Some(a) -> a
@@ -6590,7 +6600,7 @@ extension class TypeChecker {
       )
     };
     inferred match {
-    | Some(ty) if (!typeContainsTVar(ty)) -> ty
+    | Some(ty) if (!typeContainsTVar(ty)) -> ty.widenFreshClassInstances()
     | Some _ ->
       if (results.errors.isEmpty() && this.instantiateAt is None()) {
         tcenv.error(

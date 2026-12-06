@@ -152,6 +152,9 @@ fun markAmbientEnumsDef(def: Def): Def {
   | Export(inner) -> Export(markAmbientEnumsExportable(inner))
   | Declare(inner) -> Declare(markAmbientEnumsDeclarable(inner))
   | ExportDeclare(inner) -> ExportDeclare(markAmbientEnumsExportable(inner))
+  | ExportDefault(cls @ Class _) -> ExportDefault(cls with {isAmbient => true})
+  | ExportDefault(fd @ TopLevelFunDef _) ->
+    ExportDefault(fd with {isAmbient => true})
   | other -> other
   };
   Def::create(def.pos, value)
