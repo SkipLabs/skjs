@@ -1053,4 +1053,33 @@ fun testFilesCreateBuiltinsInLaterStubDir(): void {
   );
 }
 
+@test
+fun testFilesCreateMissingImportStubsDir(): void {
+  fs = mkStubMem(
+    Array[
+      ("/proj/src/app.ts", "export const x: number = 1;"),
+      (
+        "/skjs-stubs/@types/skjs/index.d.ts",
+        "declare const SKJS_BUILTIN: number;",
+      ),
+    ],
+  );
+  context = SKStore.Context::mcreate{};
+
+  // Pre-fix: a non-existent second --import-stubs directory is not validated.
+  SKJS.Files::create(
+    context,
+    fs,
+    "/proj",
+    Array["/proj/src/app.ts"],
+    Array["/skjs-stubs", "/does-not-exist"],
+  ) match {
+  | Success(_) -> void
+  | Failure(msg) ->
+    SKTest.fail(
+      `pre-fix: expected missing stub dir to be unvalidated, got: ${msg}`,
+    )
+  };
+}
+
 module end;
