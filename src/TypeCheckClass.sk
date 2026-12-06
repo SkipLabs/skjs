@@ -953,31 +953,35 @@ extension class TypeChecker {
             if (!sigOk) {
               implSig = this.getFunSig(tcenvl.context, implFd);
               ovSig = this.getFunSig(tcenvl.context, ovFd);
-              trialFd = implFd with {
-                sig => FSInline(
-                  ovSig.tparams,
-                  static::overloadTrialParams(implSig, ovSig),
-                  static::overloadTrialRetType(implSig, ovSig),
-                ),
-              };
-              trialResults = TCResultsAcc::mcreate{
-                errorHandling => this.errorHandling,
-              };
-              trialEnvl = mutable TCEnvLight{
-                context => tcenvl.context,
-                results => trialResults,
-              };
-              subst2 = Subst::createCheckingOwner(trialEnvl);
-              exn = catchError(() ->
-                this.funDef(
-                  subst2,
-                  Some((c.kind, thisType)),
-                  trialFd,
-                  implCgNode,
-                  true,
-                )
-              );
-              !bodyOk = exn.isNone() && trialResults.errors.isEmpty()
+              static::overloadTrialRetType(implSig, ovSig).each(trialRetType -> {
+                trialFd = implFd with {
+                  sig => FSInline(
+                    ovSig.tparams,
+                    static::overloadTrialParams(implSig, ovSig){
+                      isMethod => !implIsStatic,
+                    },
+                    trialRetType,
+                  ),
+                };
+                trialResults = TCResultsAcc::mcreate{
+                  errorHandling => this.errorHandling,
+                };
+                trialEnvl = mutable TCEnvLight{
+                  context => tcenvl.context,
+                  results => trialResults,
+                };
+                subst2 = Subst::createCheckingOwner(trialEnvl);
+                exn = catchError(() ->
+                  this.funDef(
+                    subst2,
+                    Some((c.kind, thisType)),
+                    trialFd,
+                    implCgNode,
+                    true,
+                  )
+                );
+                !bodyOk = exn.isNone() && trialResults.errors.isEmpty()
+              })
             };
             if (!sigOk && !bodyOk) {
               tcenvl.error(

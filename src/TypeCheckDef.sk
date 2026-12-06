@@ -351,22 +351,40 @@ extension class TypeChecker {
   // supplies no argument there — the runtime value is the default or
   // undefined — so the body must not rely on a declared type). An overload
   // rest parameter maps to its element type when the implementation's
-  // parameter is not itself a rest.
+  // parameter is not itself a rest. Explicit `this` parameter types are
+  // substituted from the overload as well so a narrower implementation `this`
+  // cannot bypass an overload's wider receiver contract.
   static fun overloadTrialParams(
     implSig: FunDefSigData,
     ovSig: FunDefSigData,
-  ): Array<Param> {
+  ){
+    isMethod: Bool = false,
+  }: Array<Param> {
+    ovThisOpt = ovSig.params.find(q -> q.isThisParam());
     ovParams = ovSig.params.filter(p -> !p.isThisParam());
-    implSig.params.mapWithIndex((i, p) ->
+    hasImplThis = implSig.params.any(p -> p.isThisParam());
+    result = mutable Vector<Param>[];
+    if (!hasImplThis) {
+      ovThisOpt.each(ovThis -> result.push(ovThis))
+    };
+    ovIdx = 0;
+    for (p in implSig.params) {
       if (p.isThisParam()) {
-        p
+        ovThisOpt match {
+        | Some(ovThis) -> result.push(p with {type => ovThis.type})
+        | None() ->
+          if (!isMethod) {
+            unknownType = Type(p.pos, TAInst(Name(p.pos, "unknown"), Array[]));
+            result.push(p with {type => Some(unknownType)})
+          }
+        }
       } else {
-        ovIdx = implSig.params.slice(0, i).filter(q -> !q.isThisParam()).size();
         ovp = if (ovIdx < ovParams.size()) {
           Some(ovParams[ovIdx])
         } else {
           None()
         };
+        !ovIdx = ovIdx + 1;
         unknownType = Type(p.pos, TAInst(Name(p.pos, "unknown"), Array[]));
         newType: ?Type = ovp match {
         | None() -> Some(unknownType)
@@ -389,22 +407,26 @@ extension class TypeChecker {
             q.type
           }
         };
-        p with {type => newType}
+        result.push(p with {type => newType})
       }
-    )
+    };
+    result.toArray()
   }
 
   // Remap an overload's `asserts <ovName>` / `asserts <ovName> is T` /
   // `<ovName> is T` return type so `<ovName>` names the implementation's
   // parameter at the same positional index (overload compatibility is
-  // positional, not by name).
+  // positional, not by name). Returns None() if the implementation has no
+  // non-rest identifier parameter at that index (e.g. fewer parameters,
+  // destructuring, or rest parameter), since the body cannot soundly prove a
+  // predicate on an unbound or differently positioned parameter.
   static fun overloadTrialRetType(
     implSig: FunDefSigData,
     ovSig: FunDefSigData,
-  ): (PosRange, ?Type) {
+  ): ?(PosRange, ?Type) {
     remapName = (ovName: Name) -> {
       if (ovName.value == "this") {
-        ovName
+        Some(ovName)
       } else {
         ovNonThis = ovSig.params.filter(p -> !p.isThisParam());
         implNonThis = implSig.params.filter(p -> !p.isThisParam());
@@ -418,27 +440,34 @@ extension class TypeChecker {
           }
         };
         ovIdxOpt match {
-        | Some(idx) if (idx < implNonThis.size()) ->
+        | Some(
+          idx,
+        ) if (idx < implNonThis.size() && implNonThis[idx].isRest.isNone()) ->
           implNonThis[idx].name.value match {
-          | PVar(implName) -> Name(ovName.pos, implName.value)
-          | _ -> ovName
+          | PVar(implName) -> Some(Name(ovName.pos, implName.value))
+          | _ -> None()
           }
-        | _ -> ovName
+        | _ -> None()
         }
       }
     };
     (retPos, retTyOpt) = ovSig.retType;
-    mapped = retTyOpt.map(rty ->
-      rty.value match {
-      | TAAsserts(ovName) -> Type(rty.pos, TAAsserts(remapName(ovName)))
+    retTyOpt match {
+    | None() -> Some((retPos, None()))
+    | Some(rty) ->
+      mappedOpt: ?Type = rty.value match {
+      | TAAsserts(ovName) ->
+        remapName(ovName).map(n -> Type(rty.pos, TAAsserts(n)))
       | TAAssertIs(ovName, rhs) ->
-        Type(rty.pos, TAAssertIs(remapName(ovName), rhs))
+        remapName(ovName).map(n -> Type(rty.pos, TAAssertIs(n, rhs)))
       | TAIs(Type(lhsPos, TAInst(ovName, args)), rhs) if (args.isEmpty()) ->
-        Type(rty.pos, TAIs(Type(lhsPos, TAInst(remapName(ovName), args)), rhs))
-      | _ -> rty
-      }
-    );
-    (retPos, mapped)
+        remapName(ovName).map(n ->
+          Type(rty.pos, TAIs(Type(lhsPos, TAInst(n, args)), rhs))
+        )
+      | _ -> Some(rty)
+      };
+      mappedOpt.map(m -> (retPos, Some(m)))
+    }
   }
 
   // Validate a same-named group of top-level function declarations as one
@@ -591,31 +620,33 @@ extension class TypeChecker {
             // trial runs the implementation BODY under the overload's
             // signature, so it keeps the implementation's own parameter list
             // (names, defaults, `this`) and only swaps the types.
-            trialFd = implFd with {
-              sig => FSInline(
-                ovSig.tparams,
-                static::overloadTrialParams(implSig, ovSig),
-                static::overloadTrialRetType(implSig, ovSig),
-              ),
-            };
-            trialResults = TCResultsAcc::mcreate{
-              errorHandling => this.errorHandling,
-            };
-            trialEnvl = mutable TCEnvLight{
-              context => tcenvl.context,
-              results => trialResults,
-            };
-            subst2 = Subst::createCheckingOwner(trialEnvl);
-            exn = catchError(() ->
-              this.funDef(
-                subst2,
-                None(),
-                trialFd,
-                implFd.cgNode.fromSome(),
-                true,
-              )
-            );
-            !bodyOk = exn.isNone() && trialResults.errors.isEmpty()
+            static::overloadTrialRetType(implSig, ovSig).each(trialRetType -> {
+              trialFd = implFd with {
+                sig => FSInline(
+                  ovSig.tparams,
+                  static::overloadTrialParams(implSig, ovSig),
+                  trialRetType,
+                ),
+              };
+              trialResults = TCResultsAcc::mcreate{
+                errorHandling => this.errorHandling,
+              };
+              trialEnvl = mutable TCEnvLight{
+                context => tcenvl.context,
+                results => trialResults,
+              };
+              subst2 = Subst::createCheckingOwner(trialEnvl);
+              exn = catchError(() ->
+                this.funDef(
+                  subst2,
+                  None(),
+                  trialFd,
+                  implFd.cgNode.fromSome(),
+                  true,
+                )
+              );
+              !bodyOk = exn.isNone() && trialResults.errors.isEmpty()
+            })
           };
           if (!sigOk && !bodyOk) {
             tcenvl.error(
