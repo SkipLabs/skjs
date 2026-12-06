@@ -1,4 +1,4 @@
-// Pinning tests for stale field narrowing when a type-predicate call
+// Soundness tests for stale field narrowing when a type-predicate call
 // (`isReadyBox(b)` or `b.isReady()`) is followed by another call before the
 // narrowing is applied (e.g. `assertCond(b.isReady())`,
 // `assertCond(isReadyBox(b))`, or `if (isReadyBox(b) && sideEffect())`).
@@ -27,6 +27,7 @@ function staleMethodPredInAssertCond(b: MutableBox): string {
     b.value = null;
   });
   assertCond(b.isReady());
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return b.value;
 }
 
@@ -36,6 +37,7 @@ function staleFunPredInAssertCond(b: PlainMutableBox): string {
     b.value = null;
   });
   assertCond(isReadyBox(b));
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return b.value;
 }
 
@@ -45,6 +47,7 @@ function stalePredBeforeLogicalAndCall(b: PlainMutableBox): string {
     b.value = null;
   });
   if (isReadyBox(b) && sideEffect()) {
+    // @skjs-expect-error Type of returned value is not assignable to the function's return type
     return b.value;
   }
   return "";

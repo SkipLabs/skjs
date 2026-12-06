@@ -679,7 +679,9 @@ extension class TypeChecker {
     local: Name,
     predTarget: TType,
     target: Bool,
-  ): void {
+  ){
+    staleAfterCall: Bool = false,
+  }: void {
     tcenv.scope.maybeGet(local) match {
     | None() -> void
     | Some(localType) ->
@@ -716,7 +718,6 @@ extension class TypeChecker {
           ,
         )
       };
-      tcenv.scope.set(local, narrowed, (_, _) -> void);
       if (target) {
         // Mark transient field refinement when the predicate narrowed an
         // existing object's field type (e.g. `MutableBox` or `ReadonlyBox`
@@ -730,10 +731,19 @@ extension class TypeChecker {
           !expandedLocal.isFieldFree() &&
           !narrowed.isFieldFree() &&
           this.narrowedExistingField(tcenv.subst, expandedLocal, narrowed);
+        // If another call ran after this type-predicate call (e.g.
+        // `assertCond(b.isReady())` or `if (isReadyBox(b) && sideEffect())`),
+        // any existing-field fact proved earlier may have been invalidated by
+        // that later call — do not replay the stale field narrowing.
+        if (staleAfterCall && narrowedField) {
+          return void
+        };
+        tcenv.scope.set(local, narrowed, (_, _) -> void);
         if (narrowedField) {
           tcenv.scope.markFieldRefinement(local)
         }
       } else {
+        tcenv.scope.set(local, narrowed, (_, _) -> void);
         tcenv.scope.addExcludedType(local, expandedTarget)
       }
     }
@@ -1168,7 +1178,13 @@ extension class TypeChecker {
             | None() -> false
             });
           if (isSafe) {
-            this.evalTypePred(tcenv, local, pred.target, target)
+            callBeforeLaterEffect = tcenv.state.exprEffectEpochs
+              .maybeGet(e.pos)
+              .map(epoch -> epoch < tcenv.state.effectEpoch)
+              .default(false);
+            this.evalTypePred(tcenv, local, pred.target, target){
+              staleAfterCall => callBeforeLaterEffect,
+            }
           }
         | _ -> void
         }
