@@ -76,6 +76,7 @@ check-sh:
 	bin/ci_classify_changes.sh --selftest
 	devtools/tscert.sh --selftest
 	node devtools/run-tscert.mjs --selftest
+	scripts/check-generated-examples.sh --selftest
 
 # Docker targets: run skargo commands inside the Skip Docker image.
 # Override DOCKER_IMAGE or SKIP_DIR if needed:
