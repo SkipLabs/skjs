@@ -73,9 +73,7 @@ extension class TypeChecker {
     // (tsc treats .d.ts files as ambient throughout); ambient classes never
     // need method/constructor implementations. `declare class` never reaches
     // class_ (checkDef_ has a dedicated Declare arm).
-    classIsAmbient =
-      c.kind is CKInterface() ||
-      fileName.toString().endsWith(".d.ts");
+    classIsAmbient = c.kind is CKInterface() || fileName.isDeclarationFile();
     // Method/constructor overload groups span all declarations of the merged
     // name (interface merging), so collect them across defs, not just this
     // declaration. implMethodKeys holds `static:`-prefixed method names that
@@ -733,7 +731,7 @@ extension class TypeChecker {
         }
       }
     };
-    if (c.kind is CKClass() && !hasConstructor) {
+    if (c.kind is CKClass() && !classIsAmbient && !hasConstructor) {
       for (fieldType in classFields) {
         fieldType match {
         | field @ ClassFieldValue _ ->

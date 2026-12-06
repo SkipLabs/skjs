@@ -234,6 +234,11 @@ class FPath(
   fun dirPath(): DPath {
     DPath(this.rootId, this.relative.dirName)
   }
+
+  fun isDeclarationFile(): Bool {
+    s = this.toString();
+    s.endsWith(".d.ts") || s.endsWith(".d.mts") || s.endsWith(".d.cts")
+  }
 }
 
 // A directory path relative to a known root.
@@ -273,11 +278,17 @@ fun hasJsLikeExtension(name: String): Bool {
 }
 
 fun isTsFile(fileName: String): Bool {
-  fileName.endsWith(".ts") || fileName.endsWith(".tsx")
+  fileName.endsWith(".ts") ||
+    fileName.endsWith(".tsx") ||
+    fileName.endsWith(".mts") ||
+    fileName.endsWith(".cts")
 }
 
 fun hasTsExtension(name: String): Bool {
-  name.endsWith(".ts") || name.endsWith(".tsx")
+  name.endsWith(".ts") ||
+    name.endsWith(".tsx") ||
+    name.endsWith(".mts") ||
+    name.endsWith(".cts")
 }
 
 fun resolveName(
@@ -299,7 +310,7 @@ fun resolveName(
     if (fs.exists(fpath.toAbsolute(rootMap).toString())) Some(fpath) else None()
   };
   suffix match {
-  | ".ts" | ".tsx" if (fs.exists(absName.toString())) ->
+  | ".ts" | ".tsx" | ".mts" | ".cts" if (fs.exists(absName.toString())) ->
     return Some(cwd.resolveFile(moduleName))
   | ".js" ->
     stripped = moduleName.stripSuffix(suffix);

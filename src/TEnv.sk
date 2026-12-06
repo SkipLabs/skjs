@@ -1538,7 +1538,7 @@ base class TEnv{
   fun classIdentity(tcenvb: mutable TCEnvBase, c: Class): ?ClassIdentity {
     isNominal = (cls: Class) ->
       !(cls.kind is CKInterface()) &&
-        !cls.name.pos.fileName.toString().endsWith(".d.ts");
+        !cls.name.pos.fileName.isDeclarationFile();
     if (!isNominal(c)) return None();
     ancestors = mutable Vector[];
     visited = mutable Set[c.name];
@@ -1923,10 +1923,10 @@ base class TEnv{
     }
   }
 
-  // Whether `cls` is declared in a .d.ts file (a library/stub declaration,
-  // ambient by SKJS rule 35).
+  // Whether `cls` is declared in a .d.ts/.d.mts/.d.cts file (a library/stub
+  // declaration, ambient by SKJS rule 35).
   private static fun isDtsDecl(cls: Class): Bool {
-    cls.name.pos.fileName.toString().endsWith(".d.ts")
+    cls.name.pos.fileName.isDeclarationFile()
   }
 
   private fun processClassSetup(
@@ -5581,7 +5581,7 @@ base class TEnv{
   ): void {
     if (sigs.size() <= 1) return void;
     if (tcenvb is TypeReadDeclaration _) return void;
-    if (sigs[0].i0.fileName.toString().endsWith(".d.ts")) return void;
+    if (sigs[0].i0.fileName.isDeclarationFile()) return void;
     subst = Subst::computationOwner(tcenvb);
     for (j in Range(1, sigs.size())) {
       (laterPos, laterFun) = sigs[j];
@@ -7151,7 +7151,7 @@ base class TEnv{
   fun keyOfType(tcenvb: mutable TCEnvBase, ty: TType, pos: PosRange): TType {
     warnUnknown = () -> {
       if (this.suppressTypeWarnings) return void;
-      if (pos.fileName.toString().endsWith(".d.ts")) return void;
+      if (pos.fileName.isDeclarationFile()) return void;
       if (tcenvb.inOverloadTrial) return void;
       canWarn = tcenvb match {
       | TCEnv _

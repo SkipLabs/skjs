@@ -6,5 +6,5 @@
     "module": "node16",
     "moduleResolution": "node16"
   },
-  "files": ["src/esm.d.mts", "src/cjs.d.cts", "src/main.ts"]
+  "include": ["src/**/*"]
 }
