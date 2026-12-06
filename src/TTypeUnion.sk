@@ -206,6 +206,7 @@ extension class STypes {
 
         | (p1 @ TPrimBool _, p2 @ TPrimBool _) -> TPrimBool::union(p1, p2)
         | (p1 @ TPrimSymbol _, p2 @ TPrimSymbol _) -> TPrimSymbol::union(p1, p2)
+        | (p1 @ TPrimBigInt _, p2 @ TPrimBigInt _) -> TPrimBigInt::union(p1, p2)
         | (p1 @ TPrimValue _, p2 @ TPrimValue _) -> TPrimValue::union(p1, p2)
         | (p1 @ TPrimString _, p2 @ TPrimString _) -> TPrimString::union(p1, p2)
 
@@ -278,6 +279,17 @@ extension class TPrimSymbol {
     | (Some _, None()) -> t2
     | (Some(lits1), Some(lits2)) ->
       TPrimSymbol(Some(lits1.union(lits2)), t1.pos)
+    }
+  }
+}
+
+extension class TPrimBigInt {
+  static fun union(t1: TPrimBigInt, t2: TPrimBigInt): TPrimBigInt {
+    (t1.literals, t2.literals) match {
+    | (None(), _) -> t1
+    | (Some _, None()) -> t2
+    | (Some(lits1), Some(lits2)) ->
+      TPrimBigInt(Some(lits1.union(lits2)), t1.pos)
     }
   }
 }

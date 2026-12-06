@@ -259,6 +259,7 @@ class ArrayLitTyping() {
         stype match {
         | TPrimBool(Some _, _)
         | TPrimSymbol(Some _, _)
+        | TPrimBigInt(Some _, _)
         | TPrimValue(_, Some _, _)
         | TPrimString(PDLits _, _)
         | TPrimString(PDMixed _, _) ->

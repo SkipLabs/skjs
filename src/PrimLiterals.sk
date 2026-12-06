@@ -233,4 +233,52 @@ class TypedLiterals<V: Orderable & XXHashable & Show> private (
   }
 }
 
+// Canonical signed arbitrary-precision integer value for `TPrimBigInt`,
+// wrapping `SKBigInt.BigInt` with `XXHashable` and JS `"<decimal>n"` display.
+value class BigIntVal(val: SKBigInt.BigInt) uses XXHashable, Orderable, Show {
+  const zero: BigIntVal = BigIntVal(SKBigInt.BigInt::zero);
+
+  // Parse a canonical JS bigint literal string (e.g. "0n", "-42n", as produced
+  // by `normalizeJSBigInt`).
+  static fun fromNormalized(canonical: String): BigIntVal {
+    SKBigInt.BigInt::fromString(canonical.stripSuffix("n")) match {
+    | Some(bi) -> BigIntVal(bi)
+    | None() ->
+      internal_error(`Invalid normalized bigint literal: ${canonical}`)
+    }
+  }
+
+  fun compare(that: BigIntVal): Order {
+    this.val.compare(that.val)
+  }
+
+  fun xxhash(): XXHash {
+    // Canonical decimal string (no leading zeros, "-0" canonicalized to "0"),
+    // matching SKBigInt.BigInt's numeric equality.
+    this.val.toString().xxhash()
+  }
+
+  // Runtime String(n) form without the trailing 'n'.
+  fun toDecimalString(): String {
+    this.val.toString()
+  }
+
+  // TypeScript literal type spelling (with trailing 'n').
+  fun toString(): String {
+    this.val.toString() + "n"
+  }
+
+  fun isZero(): Bool {
+    this.val.isZero()
+  }
+
+  fun negated(): BigIntVal {
+    BigIntVal(this.val.neg())
+  }
+
+  fun bitwiseNot(): BigIntVal {
+    BigIntVal(this.val.add(SKBigInt.BigInt::fromInt(1)).neg())
+  }
+}
+
 module end;

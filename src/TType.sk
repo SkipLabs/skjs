@@ -649,6 +649,8 @@ class TType private {
             Some(TPrimBool(Some(!b), pos))
           | (TPrimSymbol(Some(lits1), pos), TPrimSymbol(Some(lits2), _)) ->
             lits1.diff(lits2).map(l -> TPrimSymbol(Some(l), pos))
+          | (TPrimBigInt(Some(lits1), pos), TPrimBigInt(Some(lits2), _)) ->
+            lits1.diff(lits2).map(l -> TPrimBigInt(Some(l), pos))
           | (
             TPrimValue(k1, Some(lits1), pos),
             TPrimValue(k2, Some(lits2), _),
@@ -752,6 +754,11 @@ class TType private {
                   TPrimSymbol(Some(lits2), _),
                 ) ->
                   lits1.diff(lits2).map(l -> TPrimSymbol(Some(l), pos))
+                | (
+                  TPrimBigInt(Some(lits1), pos),
+                  TPrimBigInt(Some(lits2), _),
+                ) ->
+                  lits1.diff(lits2).map(l -> TPrimBigInt(Some(l), pos))
                 | (
                   TPrimValue(k1, Some(lits1), pos),
                   TPrimValue(k2, Some(lits2), _),
@@ -1902,7 +1909,7 @@ class TObject private (
       | Some(TSInst(Name(p, "symbol"), TArgs(targs))) if (targs.isEmpty()) ->
         TType::single(TPrimSymbol::full(p))
       | Some(TSInst(Name(p, "bigint"), TArgs(targs))) if (targs.isEmpty()) ->
-        TType::single(TPrimValue::bigint(p))
+        TType::single(TPrimBigInt::full(p))
       | unexpanded ->
         TType::single(
           TObject::createSingleBranch(fields1, unexpanded, obj1.pos),
@@ -2977,7 +2984,7 @@ base class SType private (
     | TPrimBool _ -> TagBool()
     | TPrimValue(TNum(), _, _) -> TagNum()
     | TPrimString(_, _) -> TagString()
-    | TPrimValue(TBigInt(), _, _) -> TagBigInt()
+    | TPrimBigInt _ -> TagBigInt()
     | TPrimSymbol _ -> TagSymbol()
     | TObject _ -> TagObject()
     }
@@ -3019,11 +3026,22 @@ base class SType private (
     | TPrimSymbol _ -> SFValues(FZero(), true)
     | TPrimBool(None(), _)
     | TPrimString(PDFull(), _)
-    | TPrimValue(TBigInt(), None(), _) ->
+    | TPrimBigInt(None(), _) ->
       // boolean has only `false`, string only `""`, bigint only `0n`.
       SFValues(FOne(), true)
     | TPrimBool(Some(true), _) -> SFValues(FZero(), true)
     | TPrimBool(Some(false), _) -> SFValues(FOne(), false)
+    | TPrimBigInt(Some(lits), _) ->
+      falsyCount: FalsyCount = FZero();
+      hasTruthy = false;
+      for (lit in lits) {
+        if (lit.val.isZero()) {
+          !falsyCount = falsyCount.plus(FOne())
+        } else {
+          !hasTruthy = true
+        }
+      };
+      SFValues(falsyCount, hasTruthy)
     | TPrimValue(TNum(), None(), _) ->
       // number ranges over the falsy values 0, -0 and NaN (i.e. more than one).
       SFValues(FMany(), true)
@@ -3104,10 +3122,16 @@ base class SType private (
     | TPrimSymbol _ -> if (target) Some(this) else None()
     | TPrimString(PDFull(), _)
     | TPrimValue(TNum(), None(), _)
-    | TPrimValue(TBigInt(), None(), _) ->
+    | TPrimBigInt(None(), _) ->
       Some(this)
     | TPrimBool(None(), pos) -> Some(TPrimBool(Some(target), pos))
     | TPrimBool(Some(b), _) -> if (b == target) Some(this) else None()
+    | TPrimBigInt(Some(lits), pos) ->
+      lits
+        .filterLiterals(lit ->
+          if (target) !lit.val.isZero() else lit.val.isZero()
+        )
+        .map(l -> TPrimBigInt(Some(l), pos))
     | TPrimValue(kind, Some(lits), pos) ->
       // Each side keeps the literals that may take it (a literal whose value
       // cannot be determined is kept on both sides).
@@ -3157,8 +3181,8 @@ base class SType private (
     this match {
     | TPrimString(PDFull(), pos) if (!target) ->
       Some(TPrimString::single("", pos))
-    | TPrimValue(TBigInt(), None(), pos) if (!target) ->
-      Some(TPrimValue::single(TBigInt(), "0n", pos))
+    | TPrimBigInt(None(), pos) if (!target) ->
+      Some(TPrimBigInt::single(BigIntVal::zero, pos))
     | _ -> this.truthinessResidue(target, branchAdmitsFalsyPrim)
     }
   }
@@ -3170,6 +3194,8 @@ base class TPrim extends SType {
     | (TPrimUnit(k1, _), TPrimUnit(k2, _)) -> k1 == k2
     | (TPrimBool(Some(b1), _), TPrimBool(Some(b2), _)) -> b1 == b2
     | (TPrimSymbol(Some(l1), _), TPrimSymbol(Some(l2), _)) ->
+      l1.size() == 1 && l1 == l2
+    | (TPrimBigInt(Some(l1), _), TPrimBigInt(Some(l2), _)) ->
       l1.size() == 1 && l1 == l2
     | (TPrimValue(k1, Some(l1), _), TPrimValue(k2, Some(l2), _)) ->
       k1 == k2 && l1.size() == 1 && l1 == l2
@@ -3218,6 +3244,7 @@ base class TPrimBoxable extends TPrim {
 extension class TPrimUnit extends TPrim
 extension class TPrimBool extends TPrimBoxable
 extension class TPrimSymbol extends TPrimBoxable
+extension class TPrimBigInt extends TPrimBoxable
 extension class TPrimValue extends TPrimBoxable
 extension class TPrimString extends TPrimBoxable
 
@@ -3283,12 +3310,48 @@ class TPrimSymbol(literals: ?PrimLiterals) extends SType {
   }
 }
 
-class TPrimValue(
-  kind: TPrimNumericKind,
-  literals: ?PrimLiterals,
-) extends SType {
+// The bigint primitive: either the full `bigint` (`literals == None()`) or a
+// finite set of canonical arbitrary-precision integer literals.
+class TPrimBigInt(literals: ?TypedLiterals<BigIntVal>) extends SType {
   static fun single(
-    kind: TPrimNumericKind,
+    val: BigIntVal,
+    pos: PosRange,
+    userVal: ?String = None(),
+  ): TPrimBigInt {
+    TPrimBigInt(
+      Some(TypedLiterals::single(TypedLiteral(pos, val, userVal))),
+      pos,
+    )
+  }
+
+  static fun singleNormalized(
+    canonical: String,
+    pos: PosRange,
+    userVal: ?String = None(),
+  ): TPrimBigInt {
+    TPrimBigInt::single(BigIntVal::fromNormalized(canonical), pos, userVal)
+  }
+
+  static fun full(pos: PosRange): TPrimBigInt {
+    TPrimBigInt(None(), pos)
+  }
+
+  fun asClassName(): Name {
+    Name(this.pos, TBigInt().toString())
+  }
+
+  fun asPrimValueKind(): TPrimValueKind {
+    TBigInt()
+  }
+
+  fun widenToFull(): TPrimBoxable {
+    TPrimBigInt::full(this.pos)
+  }
+}
+
+class TPrimValue(kind: TNum, literals: ?PrimLiterals) extends SType {
+  static fun single(
+    kind: TNum,
     value: String,
     pos: PosRange,
     userVal: ?String = None(),
@@ -3300,16 +3363,12 @@ class TPrimValue(
     )
   }
 
-  static fun full(kind: TPrimNumericKind, pos: PosRange): TPrimValue {
+  static fun full(kind: TNum, pos: PosRange): TPrimValue {
     TPrimValue(kind, None(), pos)
   }
 
   static fun number(pos: PosRange): TPrimValue {
     TPrimValue::full(TNum(), pos)
-  }
-
-  static fun bigint(pos: PosRange): TPrimValue {
-    TPrimValue::full(TBigInt(), pos)
   }
 
   fun asClassName(): Name {
@@ -5258,6 +5317,7 @@ class STypes private (
       stype match {
       | prim @ TPrimBool(Some _, _) -> Some(prim)
       | prim @ TPrimSymbol(Some(lits), _) if (lits.size() == 1) -> Some(prim)
+      | prim @ TPrimBigInt(Some(lits), _) if (lits.size() == 1) -> Some(prim)
       | prim @ TPrimValue(_, Some(lits), _) if (lits.size() == 1) -> Some(prim)
       | prim @ TPrimString(PDLits(lits), _) if (lits.size() == 1) -> Some(prim)
       | prim @ TPrimUnit _ -> Some(prim)
@@ -5310,6 +5370,8 @@ class STypes private (
     this.singleElt() match {
     | Some(TPrimBool(Some(b), _)) -> Some(b.toString())
     | Some(TPrimSymbol(Some(lits), _)) -> lits.singleElt().map(lit -> lit.val)
+    | Some(TPrimBigInt(Some(lits), _)) ->
+      lits.singleElt().map(lit -> lit.val.toString())
     | Some(TPrimValue(_, Some(lits), _)) -> lits.singleElt().map(lit -> lit.val)
     | Some(TPrimString(PDLits(lits), _)) -> lits.singleElt().map(lit -> lit.val)
     | _ -> None()

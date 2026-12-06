@@ -269,7 +269,7 @@ extension class TypeChecker {
         stype match {
         | TPrimString(_, _) -> true
         | TPrimValue(TNum(), _, _) -> true
-        | TPrimValue(TBigInt(), _, _) -> true
+        | TPrimBigInt _ -> true
         | TPrimBool _ -> true
         | TPrimUnit(TNull(), _) -> true
         | TPrimUnit(TUndefined(), _) -> true
@@ -324,9 +324,8 @@ extension class TypeChecker {
     ty.getSTypes(tcenv.subst, this, Covariant()).flatMap(stypes ~>
       stypes.singleElt()
     ) match {
-    | Some(TPrimValue(kind @ TNum(), _, _))
-    | Some(TPrimValue(kind @ TBigInt(), _, _)) ->
-      kind
+    | Some(TPrimValue(TNum(), _, _)) -> TNum()
+    | Some(TPrimBigInt _) -> TBigInt()
     | _ ->
       fatalError(
         Array[

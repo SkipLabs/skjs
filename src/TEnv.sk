@@ -2907,7 +2907,7 @@ base class TEnv{
     pos = typeAst.pos;
     typeAst.value match {
     | TABigIntLiteral(x) ->
-      TType::single(TPrimValue::single(TBigInt(), x.val, pos, x.userVal))
+      TType::single(TPrimBigInt::singleNormalized(x.val, pos, x.userVal))
     | TAAssertIs _
     | TAAsserts _ ->
       fatalError(
@@ -3091,7 +3091,7 @@ base class TEnv{
         | TPKBool() -> TPrimBool::full(pos)
         | TPKNum() -> TPrimValue::number(pos)
         | TPKString() -> TPrimString::full(pos)
-        | TPKBigInt() -> TPrimValue::bigint(pos)
+        | TPKBigInt() -> TPrimBigInt::full(pos)
         | TPKSymbol() -> TPrimSymbol::full(pos)
         },
       )
@@ -3715,10 +3715,9 @@ base class TEnv{
                   !irreducible = true
                 }
               }
-            | TPrimValue(TBigInt(), Some(lits), _) ->
-              // Exact at any magnitude, unlike a number: only the `n` suffix,
-              // which the runtime string lacks, has to come off.
-              for (lit in lits.values()) values.push(lit.val.stripSuffix("n"))
+            | TPrimBigInt(Some(lits), _) ->
+              // Exact at any magnitude, unlike a number.
+              for (lit in lits.values()) values.push(lit.val.toDecimalString())
             | TPrimBool(None(), _) ->
               values.push("false");
               values.push("true")
@@ -3739,7 +3738,7 @@ base class TEnv{
                 patsVec.push(pat)
               }
             | TPrimValue(TNum(), None(), _) -> !primMask = primMask.or(1)
-            | TPrimValue(TBigInt(), None(), _) -> !primMask = primMask.or(2)
+            | TPrimBigInt(None(), _) -> !primMask = primMask.or(2)
             | TPrimUnit(TNull(), _) -> values.push("null")
             | TPrimUnit(TUndefined(), _) -> values.push("undefined")
             | _ -> !notStringifiable = true

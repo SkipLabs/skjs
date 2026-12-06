@@ -3761,6 +3761,11 @@ extension class TypeChecker {
         | (Some(lit1), Some(lit2)) -> lit1.val == lit2.val
         | _ -> false
         }
+      | (TPrimBigInt(Some(lits1), _), TPrimBigInt(Some(lits2), _)) ->
+        (lits1.singleElt(), lits2.singleElt()) match {
+        | (Some(lit1), Some(lit2)) -> lit1.val == lit2.val
+        | _ -> false
+        }
       | (
         TPrimValue(kind1, Some(lits1), _),
         TPrimValue(kind2, Some(lits2), _),
@@ -3949,7 +3954,7 @@ extension class TypeChecker {
     pos = e.pos;
     e.value match {
     | Number(_) -> TType::single(TPrimValue::number(pos))
-    | BigInt(_) -> TType::single(TPrimValue::bigint(pos))
+    | BigInt(_) -> TType::single(TPrimBigInt::full(pos))
     | EString(_) -> TType::single(TPrimString::full(pos))
     | TemplateLiteral(_parts, exprs) ->
       // Type check all embedded expressions - allow primitive types that can be converted to strings
@@ -4256,6 +4261,7 @@ extension class TypeChecker {
                 !invalid = true
               | TPrimBool _
               | TPrimSymbol _
+              | TPrimBigInt _
               | TPrimValue _
               | TPrimUnit _ ->
                 !sawNoopPrimitive = true
@@ -4966,7 +4972,7 @@ extension class TypeChecker {
                 stype match {
                 | TPrimValue(k @ TNum(), _, primPos) ->
                   TPrimValue(k, None(), primPos)
-                | TPrimValue(k @ TBigInt(), _, primPos) ->
+                | TPrimBigInt(_, primPos) ->
                   // Unary '+' performs ToNumber, which throws on a bigint at
                   // runtime; '-' and '~' stay valid on bigints. Widened even
                   // in the error case: the headline below prints the widened
@@ -4974,7 +4980,7 @@ extension class TypeChecker {
                   if (nuop is UOPlus()) {
                     !plusOnBigInt = true;
                   };
-                  TPrimValue(k, None(), primPos)
+                  TPrimBigInt::full(primPos)
                 | p @ TPrimBoxable _ ->
                   // Invalid for the operator, but still widened so the
                   // TS2736 headline below names base types like tsc
@@ -6675,16 +6681,14 @@ extension class TypeChecker {
               TType::single(TPrimValue::single(k, res, pos))
             )
           }
-        | Some(TPrimValue(k @ TBigInt(), valuesOpt, _)) ->
+        | Some(TPrimBigInt(valuesOpt, _)) ->
           valuesOpt.flatMap(v -> v.singleElt()) match {
           | None() ->
             internal_error(
               "asConstExpr should return literals with a single value",
             )
           | Some(lit) ->
-            bitwiseNotJSBigIntLiteral(lit.val).map(res ->
-              TType::single(TPrimValue::single(k, res, pos))
-            )
+            Some(TType::single(TPrimBigInt::single(lit.val.bitwiseNot(), pos)))
           }
         | _ -> None()
         }
@@ -6692,27 +6696,10 @@ extension class TypeChecker {
     | Unop(nuop @ ArithmeticUnaryOperator(), subE) ->
       this.asConstExpr(tcenv, subE).flatMap(ty ->
         ty.getSingleConstant() match {
-        | Some(TPrimValue(k @ TNum(), valuesOpt, _))
-        | Some(TPrimValue(k @ TBigInt(), valuesOpt, _)) ->
+        | Some(TPrimValue(k @ TNum(), valuesOpt, _)) ->
           Some(
             nuop match {
-            | UOPlus() ->
-              // Unary '+' performs ToNumber, which throws on a bigint at
-              // runtime; tsc rejects it with TS2736 in every context,
-              // including const assertions. The guard is load-bearing: the
-              // enclosing OR-pattern also binds k to TNum, and '+' on a
-              // number literal stays accepted.
-              if (k is TBigInt()) {
-                fatalError(
-                  Array[
-                    (pos, "Operator '+' cannot be applied to type 'bigint'"),
-                    (subE.pos, `This has type ${this.ppType(tcenv, ty)}`),
-                  ],
-                  TSCode(2736),
-                )
-              } else {
-                ty
-              }
+            | UOPlus() -> ty
             | UOMinus() ->
               valuesOpt.flatMap(v -> v.singleElt()) match {
               | None() ->
@@ -6723,6 +6710,37 @@ extension class TypeChecker {
                 negated = NumLit(lit.val, lit.userVal).negated();
                 TType::single(
                   TPrimValue::single(k, negated.val, pos, negated.userVal),
+                )
+              }
+            },
+          )
+        | Some(TPrimBigInt(valuesOpt, _)) ->
+          Some(
+            nuop match {
+            | UOPlus() ->
+              // Unary '+' performs ToNumber, which throws on a bigint at
+              // runtime; tsc rejects it with TS2736 in every context,
+              // including const assertions.
+              fatalError(
+                Array[
+                  (pos, "Operator '+' cannot be applied to type 'bigint'"),
+                  (subE.pos, `This has type ${this.ppType(tcenv, ty)}`),
+                ],
+                TSCode(2736),
+              )
+            | UOMinus() ->
+              valuesOpt.flatMap(v -> v.singleElt()) match {
+              | None() ->
+                internal_error(
+                  "asConstExpr should return literals with a single value",
+                )
+              | Some(lit) ->
+                negatedUserVal = NumLit(
+                  lit.val.toString(),
+                  lit.userVal,
+                ).negated().userVal;
+                TType::single(
+                  TPrimBigInt::single(lit.val.negated(), pos, negatedUserVal),
                 )
               }
             },
@@ -7180,7 +7198,8 @@ extension class TypeChecker {
             | TString() -> TPrimString::full(field.pos)
             | TBool() -> TPrimBool::full(field.pos)
             | TSymbol() -> TPrimSymbol::full(field.pos)
-            | k @ TPrimNumericKind _ -> TPrimValue::full(k, field.pos)
+            | TBigInt() -> TPrimBigInt::full(field.pos)
+            | TNum() -> TPrimValue::number(field.pos)
             },
           ),
         );
@@ -7665,10 +7684,21 @@ extension class TypeChecker {
       ty1.getSTypes(tcenv.subst, this, Covariant()).flatMap(stypes ~>
         stypes.singleElt()
       ) match {
-      | Some(TPrimValue(k @ TNum(), _, primPos))
-      | Some(TPrimValue(k @ TBigInt(), _, primPos)) ->
+      | Some(TPrimValue(TNum(), _, primPos)) ->
         ty2 = this.expr(tcenv, e2, true);
-        res = TType::single(TPrimValue::full(k, primPos));
+        res = TType::single(TPrimValue::number(primPos));
+        this.checkSubType(
+          tcenv,
+          e2.pos,
+          "Right operand of '+' is not assignable to the left operand's type",
+          ty2,
+          res,
+          TSCode(2365),
+        );
+        res
+      | Some(TPrimBigInt(_, primPos)) ->
+        ty2 = this.expr(tcenv, e2, true);
+        res = TType::single(TPrimBigInt::full(primPos));
         this.checkSubType(
           tcenv,
           e2.pos,
@@ -7735,7 +7765,12 @@ extension class TypeChecker {
           TSCode(2365),
         )
       };
-      TType::single(TPrimValue::full(kind1, pos))
+      TType::single(
+        kind1 match {
+        | TNum() -> TPrimValue::number(pos)
+        | TBigInt() -> TPrimBigInt::full(pos)
+        },
+      )
     }
   }
 
@@ -9731,7 +9766,7 @@ extension base class TEnv {
     pos = e.pos;
     e.value match {
     | Number(n) -> Some(TPrimValue::single(TNum(), n.val, pos, n.userVal))
-    | BigInt(n) -> Some(TPrimValue::single(TBigInt(), n.val, pos, n.userVal))
+    | BigInt(n) -> Some(TPrimBigInt::singleNormalized(n.val, pos, n.userVal))
     | EString(n) -> Some(TPrimString::single(n, pos))
     | Var(Name(_, "true")) -> Some(TPrimBool::single(true, pos))
     | Var(Name(_, "false")) -> Some(TPrimBool::single(false, pos))
@@ -9739,19 +9774,18 @@ extension base class TEnv {
       // '+' only preserves number literals here: unary '+' on a bigint is a
       // runtime TypeError (TS2736 in tsc), so only '-' preserves bigint
       // literals.
-      kindValue = (nuop, subE.value) match {
-      | (_, Number(n)) -> Some((TNum(), n))
-      | (UOMinus(), BigInt(n)) -> Some((TBigInt(), n))
-      | _ -> None()
-      };
-      kindValue.map(kn -> {
-        (kind, n) = kn;
+      (nuop, subE.value) match {
+      | (_, Number(n)) ->
         lit = nuop match {
         | UOPlus() -> n
         | UOMinus() -> n.negated()
         };
-        TPrimValue::single(kind, lit.val, pos, lit.userVal)
-      })
+        Some(TPrimValue::single(TNum(), lit.val, pos, lit.userVal))
+      | (UOMinus(), BigInt(n)) ->
+        lit = n.negated();
+        Some(TPrimBigInt::singleNormalized(lit.val, pos, lit.userVal))
+      | _ -> None()
+      }
     | _ -> None()
     }
   }

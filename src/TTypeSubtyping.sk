@@ -1950,6 +1950,9 @@ extension class STypes {
         | (prim1 @ TPrimSymbol _, prim2 @ TPrimSymbol _) ->
           TPrimSymbol::isSub(prim1, prim2)
 
+        | (prim1 @ TPrimBigInt _, prim2 @ TPrimBigInt _) ->
+          TPrimBigInt::isSub(prim1, prim2)
+
         | (prim1 @ TPrimValue _, prim2 @ TPrimValue _) ->
           TPrimValue::isSub(prim1, prim2)
 
@@ -3140,6 +3143,22 @@ extension class TPrimSymbol {
       for (elt in lits1.values()) {
         if (!lits2.contains(elt.val)) {
           return STPrimMissingValue(elt, prim1, prim2)
+        }
+      };
+      STOk()
+    }
+  }
+}
+
+extension class TPrimBigInt {
+  static fun isSub(prim1: TPrimBigInt, prim2: TPrimBigInt): STResult<TPrim> {
+    (prim1.literals, prim2.literals) match {
+    | (_, None()) -> STOk()
+    | (None(), Some _) -> STPrimValueFullSpecific(prim1, prim2)
+    | (Some(lits1), Some(lits2)) ->
+      for (elt in lits1.values()) {
+        if (!lits2.contains(elt.val)) {
+          return STPrimMissingValue(elt.asPrimLiteral(), prim1, prim2)
         }
       };
       STOk()
