@@ -1,7 +1,8 @@
 // Ambient variable declarations (`declare const` / `declare let` / `declare var`)
-// currently do not validate initializers at all, accepting annotated ambient
-// initializers, `declare let`/`var` initializers (TS1039), and non-literal
-// `declare const` initializers (TS1254).
+// reject disallowed initializers, matching tsc:
+// - TS1039 for any initializer on `declare let`/`var` or a type-annotated
+//   `declare const`
+// - TS1254 for a non-literal initializer on an unannotated `declare const`
 
 enum E {
   A = 1,
@@ -21,33 +22,33 @@ declare const okEnumNum = E.A;
 declare const okEnumStr = E.B;
 
 // Disallowed: initializers on annotated ambient bindings or `declare let`/`var` (TS1039).
-// FIXME: should reject with TS1039 ("Initializers are not allowed in ambient contexts")
+// @ts-expect-error Initializers are not allowed in ambient contexts
 declare const annNum: number = 3;
-// FIXME: should reject with TS1039
+// @ts-expect-error Initializers are not allowed in ambient contexts
 declare const annWrong: number = "oops";
-// FIXME: should reject with TS1039
+// @ts-expect-error Initializers are not allowed in ambient contexts
 declare let letInit = 1;
-// FIXME: should reject with TS1039
+// @ts-expect-error Initializers are not allowed in ambient contexts
 declare let letAnnInit: number = 1;
-// FIXME: should reject with TS1039
+// @ts-expect-error Initializers are not allowed in ambient contexts
 declare var varInit = "hi";
-// FIXME: should reject with TS1039
+// @ts-expect-error Initializers are not allowed in ambient contexts
 declare var varAnnInit: string = "hi";
 
 // Disallowed: non-literal initializers on unannotated `declare const` (TS1254).
-// FIXME: should reject with TS1254
+// @ts-expect-error A 'const' initializer in an ambient context must be a string or numeric literal or literal enum reference
 declare const badPlus = +3;
-// FIXME: should reject with TS1254
+// @ts-expect-error A 'const' initializer in an ambient context must be a string or numeric literal or literal enum reference
 declare const badNull = null;
-// FIXME: should reject with TS1254
+// @ts-expect-error A 'const' initializer in an ambient context must be a string or numeric literal or literal enum reference
 declare const badUndef = undefined;
-// FIXME: should reject with TS1254
+// @ts-expect-error A 'const' initializer in an ambient context must be a string or numeric literal or literal enum reference
 declare const badObj = {};
-// FIXME: should reject with TS1254
+// @ts-expect-error A 'const' initializer in an ambient context must be a string or numeric literal or literal enum reference
 declare const badArr = [1];
-// FIXME: should reject with TS1254
+// @ts-expect-error A 'const' initializer in an ambient context must be a string or numeric literal or literal enum reference
 declare const badBinop = 1 + 2;
-// FIXME: should reject with TS1254
+// @ts-expect-error A 'const' initializer in an ambient context must be a string or numeric literal or literal enum reference
 declare const badRef = okNum;
-// FIXME: should reject with TS1254
+// @ts-expect-error A 'const' initializer in an ambient context must be a string or numeric literal or literal enum reference
 declare const badTplInterp = `a${1}`;

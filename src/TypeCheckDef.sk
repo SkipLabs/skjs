@@ -181,30 +181,7 @@ extension class TypeChecker {
       this.checkFunOverloadGroup(tcenvl, fd)
     | Declare(VarDefs(kind, varDefs, _))
     | ExportDeclare(VarDefs(kind, varDefs, _)) ->
-      // An ambient variable declaration has no runtime body, but its type
-      // annotation still needs normalizing so reference-site errors (unknown
-      // types, type-argument constraint violations, invalid rest parameter
-      // types, circular `typeof`, non-const `unique symbol`, etc.) fire at the
-      // declaration site instead of escaping when the binding is unused
-      // (mirroring ambient functions and classes below).
-      for (varDef in varDefs) {
-        bindingName = varDef.pat.value match {
-        | PVar(name) -> Some(name.value)
-        | _ -> None()
-        };
-        varDef.type.each(t -> {
-          tcenvl.collectErrors(() -> {
-            checkUniqueSymbolReadonly(tcenvl, t);
-            subst = Subst::createCheckingOwner(tcenvl);
-            checker = bindingName match {
-            | Some(name) ->
-              this with {typeofValues => this.typeofValues.set(name)}
-            | None() -> this
-            };
-            _ = checker.normalize(subst, t, kind is VDKConst _, bindingName)
-          })
-        })
-      }
+      this.checkAmbientVarDefs(tcenvl, kind, varDefs)
     | Declare(fd @ TopLevelFunDef _)
     | ExportDeclare(fd @ TopLevelFunDef _) ->
       // An ambient function declaration has no body, but its signature still
@@ -274,12 +251,95 @@ extension class TypeChecker {
     | Import _ -> void
     | c @ Class _ -> this.class_(tcenvl, c)
     | en @ Enum _ -> this.checkEnum(tcenvl, en)
-    | VarDefs(_, varDefs, true) ->
-      for (varDef in varDefs) {
-        varDef.type.each(t -> checkUniqueSymbolReadonly(tcenvl, t))
-      }
+    | VarDefs(kind, varDefs, true) ->
+      this.checkAmbientVarDefs(tcenvl, kind, varDefs)
     | VarDefs(kind, varDefs, false) -> this.varDefs(tcenvl, kind, varDefs)
     | td @ TypeDef _ -> this.typeDef(tcenvl, td)
+    }
+  }
+
+  private fun checkAmbientVarDefs(
+    tcenvl: mutable TCEnvLight,
+    kind: VarDefKind,
+    varDefs: Array<VarDef>,
+  ): void {
+    // An ambient variable declaration has no runtime body, but its type
+    // annotation still needs normalizing so reference-site errors (unknown
+    // types, type-argument constraint violations, invalid rest parameter
+    // types, circular `typeof`, non-const `unique symbol`, etc.) fire at the
+    // declaration site instead of escaping when the binding is unused
+    // (mirroring ambient functions and classes above).
+    for (varDef in varDefs) {
+      bindingName = varDef.pat.value match {
+      | PVar(name) -> Some(name.value)
+      | _ -> None()
+      };
+      varDef.type.each(t -> {
+        tcenvl.collectErrors(() -> {
+          checkUniqueSymbolReadonly(tcenvl, t);
+          subst = Subst::createCheckingOwner(tcenvl);
+          checker = bindingName match {
+          | Some(name) ->
+            this with {typeofValues => this.typeofValues.set(name)}
+          | None() -> this
+          };
+          _ = checker.normalize(subst, t, kind is VDKConst _, bindingName)
+        })
+      });
+      varDef.value.each(init -> {
+        if (!(kind is VDKConst()) || varDef.type.isSome()) {
+          tcenvl.error(
+            Array[
+              (init.pos, "Initializers are not allowed in ambient contexts"),
+            ],
+            TSCode(1039),
+          )
+        } else if (!this.isAllowedAmbientConstInit(tcenvl, init)) {
+          tcenvl.error(
+            Array[
+              (
+                init.pos,
+                "A 'const' initializer in an ambient context must be a string or numeric literal or literal enum reference",
+              ),
+            ],
+            TSCode(1254),
+          )
+        }
+      })
+    }
+  }
+
+  private fun isAllowedAmbientConstInit(
+    tcenvl: mutable TCEnvLight,
+    e: Expr,
+  ): Bool {
+    e.value match {
+    | Number _
+    | BigInt _
+    | EString _ ->
+      true
+    | TemplateLiteral(_, exprs) -> exprs.isEmpty()
+    | Var(Name(_, "true"))
+    | Var(Name(_, "false")) ->
+      true
+    | Unop(UOMinus(), Expr(_, Number _))
+    | Unop(UOMinus(), Expr(_, BigInt _)) ->
+      true
+    | Dot(NormalDot(), Expr(_, Var(enName)), memberName) ->
+      probe = mutable TCEnvLight{
+        context => tcenvl.context,
+        results => TCResultsAcc::mcreate{errorHandling => EHKeepGoing()},
+      };
+      this.defMap.getAll(probe, enName, false, true).any(def ->
+        def match {
+        | en @ Enum _ ->
+          this.enumMembers(probe, en).any(m ->
+            m.name.value == memberName.value && m.value is EMVLiteral _
+          )
+        | _ -> false
+        }
+      )
+    | _ -> false
     }
   }
 
