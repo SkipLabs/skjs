@@ -553,14 +553,17 @@ class ArrayLitTyping() {
     | Some(arrLit) ->
       // Case 2a: ArrayLit<α, elts> <: β (type variable)
       // The sealed/frozen test reads candidate bindings, which registers an
-      // observed dependency and so cannot run inside a match guard.
+      // observed dependency and so cannot run inside a match guard. Applies to
+      // BOTH unconstrained and constrained type variables: once `tvar` is
+      // sealed or frozen, `subst.grow` is a no-op, so Case 2a' must not
+      // re-match another arm of `tvar.constraints` and falsely return STOk.
       targetEstablished = u2.getSingleVar() match {
-      | Some(tvar) if (tvar.constraints.isEmpty()) ->
+      | Some(tvar) ->
         subst.isClosed(tvar) ||
           (subst.freezeCandidates &&
             tvar.identity().isCandidate() &&
             !subst.isUnbound(tvar))
-      | _ -> false
+      | None() -> false
       };
       u2.getSingleVar() match {
       // Case 2a: unconstrained type variable → commit to Tuple, bind variable

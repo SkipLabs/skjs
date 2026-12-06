@@ -310,7 +310,6 @@ declare function unionFallback<
   K extends [B] | [[2, 3]],
 >(b: B, x: K): K;
 function frozenConstrainedTVarFallsThroughToNextArm(): void {
-  // @skjs-expect-error Array literal element 1 does not satisfy its selected storage type
   const r = unionFallback([0, 1], [[2, 3]]);
 }
 
@@ -320,7 +319,7 @@ declare function nestedFrozenConstrained<
 >(b: B, x: K): [B, K];
 function frozenConstrainedTVarRejectsMismatch(): void {
   const ok = nestedFrozenConstrained([0, 1], [[0, 1]]);
-  // @skjs-expect-error Array literal element 1 does not satisfy its selected storage type
+  // @skjs-expect-error Argument is not assignable to the parameter's type
   const bad = nestedFrozenConstrained([0, 1], [[2, 3]]);
 }
 
