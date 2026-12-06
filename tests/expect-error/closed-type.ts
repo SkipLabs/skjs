@@ -646,3 +646,31 @@ function testDeepRightInterWrapperBad2(): void {
   // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const x: DeepRightInterWrapper<number> = { a: 1 };
 }
+
+// ============================================================================
+// Follow-up edge cases: generic inference with Closed<T>.
+// ============================================================================
+
+// Pre-fix: growTVars calls `openTy.expand(subst, tenv, None())` before growing
+// TVars, and `TType::expandInstance` eagerly invokes `closeObjectType` on the
+// unbound TVar, failing with an observation error on the declaration line.
+// @skjs-expect-error A type projection or expansion could not be established without changing inference; add an explicit type annotation
+declare function acceptClosedGeneric<T>(x: Closed<T>): T;
+
+function testGenericAcceptClosedLiteral(): void {
+  const r = acceptClosedGeneric({ a: 1 });
+  const a: number = r.a;
+}
+
+// @skjs-expect-error A type projection or expansion could not be established without changing inference; add an explicit type annotation
+declare function acceptClosedRejectOpenGeneric<T>(x: Closed<T>): T;
+
+function testGenericAcceptClosedRejectOpen(openObj: { a: number }): void {
+  const r = acceptClosedRejectOpenGeneric(openObj);
+}
+
+declare function acceptClosedFieldGeneric<T>(x: Closed<{ readonly a: T }>): T;
+
+function testGenericAcceptClosedField(): void {
+  const n: number = acceptClosedFieldGeneric({ a: 1 });
+}
