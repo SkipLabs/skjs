@@ -634,37 +634,41 @@ private fun lookupExportsEntry(
       | None() -> void
       };
       // 2. Pattern match (keys containing a single '*'), preferring longest
-      //    matching prefix, then longest suffix (matches Node/TS exports
-      //    pattern specificity). Always update the winner even if the entry
-      //    maps to `null`, so `"./internal/*": null` overrides `"./*"`.
+      //    matching prefix and breaking ties by longest pattern (matching
+      //    Node/TS PATTERN_KEY_COMPARE). The most specific matching pattern
+      //    always wins — even when its target is `null` (blocking the subpath).
       bestPrefixLen = -1;
-      bestSuffixLen = -1;
-      bestTarget: ?String = None();
+      bestPatternLen = -1;
+      bestMatch: ?(JSON.Value, String) = None();
       for (pattern => entry in obj.value) {
-        if (!pattern.contains("*")) continue;
+        parts = pattern.split("*");
+        if (parts.size() != 2) continue;
         matchPathPattern(subpathKey, pattern) match {
         | Some(captured) ->
-          parts = pattern.split("*");
           prefixLen = parts[0].length();
-          suffixLen = parts[1].length();
+          patternLen = pattern.length();
           if (
             prefixLen > bestPrefixLen ||
-            (prefixLen == bestPrefixLen && suffixLen > bestSuffixLen)
+            (prefixLen == bestPrefixLen && patternLen > bestPatternLen)
           ) {
             !bestPrefixLen = prefixLen;
-            !bestSuffixLen = suffixLen;
-            !bestTarget = resolveExportTarget(entry).map(rawTarget ->
-              if (rawTarget.contains("*")) {
-                rawTarget.replace("*", captured)
-              } else {
-                rawTarget
-              }
-            )
+            !bestPatternLen = patternLen;
+            !bestMatch = Some((entry, captured))
           }
         | None() -> void
         }
       };
-      bestTarget
+      bestMatch match {
+      | Some((entry, captured)) ->
+        resolveExportTarget(entry).map(rawTarget ->
+          if (rawTarget.contains("*")) {
+            rawTarget.replace("*", captured)
+          } else {
+            rawTarget
+          }
+        )
+      | None() -> None()
+      }
     }
   | _ -> None()
   }

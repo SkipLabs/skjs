@@ -1153,14 +1153,15 @@ fun testResolveStubsExportsNullPatternAndTieBreak(): void {
     ),
     "public wildcard subpath resolves",
   );
-  // Pre-fix: null wildcard does not update bestPrefixLen, so './*' leaks it.
-  SKTest.expectEq(
-    SKJS.resolveStubs(fsNullWild, stubs, "wild/internal/sec"),
-    SKJS.StubFound(
-      SKJS.FPath::create(SKJS.RootId::stub(0), "wild/lib/internal/sec.d.ts"),
-    ),
-    "pre-fix: null wildcard pattern fails to block subpath",
-  );
+  // More specific './internal/*': null blocks matching subpaths.
+  SKJS.resolveStubs(fsNullWild, stubs, "wild/internal/sec") match {
+  | SKJS.StubError(msg) ->
+    SKTest.expectTrue(
+      msg.contains("is not defined by 'exports'"),
+      `expected exports blocked error, got: ${msg}`,
+    )
+  | other -> SKTest.fail(`expected StubError for null wildcard, got ${other}`)
+  };
 
   // Equal-prefix patterns tie-break by suffix length.
   fsTie = mkStubMem(
@@ -1178,13 +1179,11 @@ fun testResolveStubsExportsNullPatternAndTieBreak(): void {
       ("/stubs/tie/v2/foo.d.ts", `export declare const g: "v2";`),
     ],
   );
-  // Pre-fix: strictly compares prefixLen only, so './*' wins over './*.v2'.
+  // Equal-prefix patterns tie-break by longer pattern/suffix ('./*.v2' wins).
   SKTest.expectEq(
     SKJS.resolveStubs(fsTie, stubs, "tie/foo.v2"),
-    SKJS.StubFound(
-      SKJS.FPath::create(SKJS.RootId::stub(0), "tie/generic/foo.v2.d.ts"),
-    ),
-    "pre-fix: equal-prefix pattern ignores longer suffix",
+    SKJS.StubFound(SKJS.FPath::create(SKJS.RootId::stub(0), "tie/v2/foo.d.ts")),
+    "equal-prefix pattern prefers longer suffix",
   );
 }
 
