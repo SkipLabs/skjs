@@ -3012,6 +3012,91 @@ extension class TypeChecker {
     }
   }
 
+  // Emit a non-fatal warning when a logical `&&` or `||` expression has an
+  // operand whose truthiness (left) or boolean value (right, when the left
+  // operand is purely boolean) makes the operator redundant (issue #1230).
+  private fun checkUselessLogicalOp(
+    tcenv: mutable TCEnv,
+    pos: PosRange,
+    op_: LazyLogicalOperator,
+    e1: Expr,
+    ty1: TType,
+    e2: Expr,
+    ty2: TType,
+  ): void {
+    // Diagnostic-only check: run on a detached computation so inspecting
+    // operand verdicts never affects inference.
+    subst = tcenv.subst.diagnosticComputation();
+    v1 = ty1.conditionVerdict(subst, this);
+    if (v1.incomplete || v1.containsVoid || !v1.hasObservable) return void;
+    e1AlwaysTruthy = v1.falsyCount == FZero() && v1.hasTruthy;
+    e1AlwaysFalsy = v1.falsyCount != FZero() && !v1.hasTruthy;
+    if (e1AlwaysTruthy) {
+      msg = op_ match {
+      | BOLogicalAnd() ->
+        "This '&&' is unnecessary; the left operand is always truthy, so the right operand is always evaluated"
+      | BOLogicalOr() ->
+        "This '||' is unnecessary; the left operand is always truthy, so the right operand is never evaluated"
+      };
+      tcenv.warning(
+        Array[
+          (pos, msg),
+          (e1.pos, `This expression has type ${this.ppType(tcenv, ty1)}`),
+        ],
+        ESLintCode("@typescript-eslint/no-unnecessary-condition"),
+      )
+    } else if (e1AlwaysFalsy) {
+      msg = op_ match {
+      | BOLogicalAnd() ->
+        "This '&&' is unnecessary; the left operand is always falsy, so the right operand is never evaluated"
+      | BOLogicalOr() ->
+        "This '||' is unnecessary; the left operand is always falsy, so the right operand is always evaluated"
+      };
+      tcenv.warning(
+        Array[
+          (pos, msg),
+          (e1.pos, `This expression has type ${this.ppType(tcenv, ty1)}`),
+        ],
+        ESLintCode("@typescript-eslint/no-unnecessary-condition"),
+      )
+    } else if (v1.allBoolean) {
+      v2 = ty2.conditionVerdict(subst, this);
+      if (
+        v2.incomplete ||
+        v2.containsVoid ||
+        !v2.hasObservable ||
+        !v2.allBoolean
+      ) {
+        return void
+      };
+      e2AlwaysTrue = v2.falsyCount == FZero() && v2.hasTruthy;
+      e2AlwaysFalse = v2.falsyCount != FZero() && !v2.hasTruthy;
+      if (e2AlwaysTrue) {
+        msg = op_ match {
+        | BOLogicalAnd() ->
+          "This '&&' is unnecessary; the right operand is always 'true', so this evaluates to the left operand"
+        | BOLogicalOr() ->
+          "This '||' is unnecessary; the right operand is always 'true', so the result is always 'true'"
+        };
+        tcenv.warning(
+          Array[(pos, msg), (e2.pos, "This expression has type 'true'")],
+          ESLintCode("@typescript-eslint/no-unnecessary-condition"),
+        )
+      } else if (e2AlwaysFalse) {
+        msg = op_ match {
+        | BOLogicalAnd() ->
+          "This '&&' is unnecessary; the right operand is always 'false', so the result is always 'false'"
+        | BOLogicalOr() ->
+          "This '||' is unnecessary; the right operand is always 'false', so this evaluates to the left operand"
+        };
+        tcenv.warning(
+          Array[(pos, msg), (e2.pos, "This expression has type 'false'")],
+          ESLintCode("@typescript-eslint/no-unnecessary-condition"),
+        )
+      }
+    }
+  }
+
   // Strict-comparison overlap diagnostic: warn when the operands' value sets
   // are provably disjoint, i.e. the comparison always has the same outcome.
   // Both operands expand to their simple-type branches and the comparison is
@@ -4624,12 +4709,14 @@ extension class TypeChecker {
         e1EndEpoch = tcenv.state.effectEpoch;
         // The left operand is truthiness-tested, so it is checked per the
         // truthiness mode.
+        errorsBefore = tcenv.results.errors.size();
         this.checkCondition(
           tcenv,
           pos,
           ty1,
           `Operand of '${opStr}' must be of type 'boolean'`,
         );
+        e1CondOk = tcenv.results.errors.size() == errorsBefore;
         savedScope = tcenv.scope;
         branch2 = tcenv.mcreateSubScope{isLoop => false};
         tcenv.!scope = branch2;
@@ -4654,6 +4741,9 @@ extension class TypeChecker {
         | TRelaxed()
         | TJavaScript() ->
           void
+        };
+        if (e1CondOk) {
+          this.checkUselessLogicalOp(tcenv, pos, op_, e1, ty1, e2, ty2);
         };
         // Value-returning per JavaScript: when the right operand is not taken,
         // the result is the left operand's non-continuation part — `a`'s falsy
