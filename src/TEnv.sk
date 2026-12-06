@@ -7477,6 +7477,19 @@ base class TEnv{
                 !symbols = symbols.set(symbolField.name.value);
               }
             };
+            // Include brand properties carried by this clause (e.g.
+            // `string & { readonly __brand: "user" }` or symbol brands).
+            for (brand in clause.brands) {
+              name = brand.name.value;
+              if (brand.isSymbol) {
+                if (!allSymbols) !symbols = symbols.set(name)
+              } else {
+                if (!allStrings) !strings = strings.set(name);
+                if (!allNumbers && isExactJSNumberName(name)) {
+                  !numbers = numbers.set(name)
+                }
+              }
+            };
             intersectMember(
               allStrings,
               allNumbers,

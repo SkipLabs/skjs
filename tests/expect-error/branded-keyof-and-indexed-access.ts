@@ -8,9 +8,8 @@ type BrandedNumKey = number & { readonly 0: "zero" };
 type BrandedSym = string & { readonly [brand]: "sym" };
 type BrandedNum = number & { readonly __brand: "user" };
 
-// 1. `keyof` on branded primitives currently drops `clause.brands`.
+// 1. `keyof` on branded primitives preserves `clause.brands` alongside boxed keys.
 export function testKeyofBrandedStr(): keyof BrandedStr {
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return "__brand";
 }
 
@@ -19,23 +18,19 @@ export function testKeyofBrandedStrBoxed(): keyof BrandedStr {
 }
 
 export function testKeyofBrandedNumKey(): keyof BrandedNumKey {
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return 0;
 }
 
 export function testKeyofBrandedNumKeyStr(): keyof BrandedNumKey {
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return "0";
 }
 
 export function testKeyofBrandedSym(): keyof BrandedSym {
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return brand;
 }
 
 // Union of two branded primitives sharing `__brand` preserves `"__brand"`.
 export function testKeyofBrandedUnionShared(): keyof (BrandedStr | BrandedNum) {
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return "__brand";
 }
 
