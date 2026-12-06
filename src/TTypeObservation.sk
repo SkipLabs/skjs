@@ -1168,13 +1168,18 @@ mutable class TypeReadContext private {
     b = context.expandClauses(right, Covariant());
     b.getObjectClause() match {
     | Some((vars, obj)) ->
+      boxableOpt = obj.mapOpt(f -> if (f.isNonPrimitive) None() else Some(f));
       a.intersectPrimWithObject(
         obj,
         name ->
-          context.isSubtype(
-            TType::inst(name, TArgs(Array[])),
-            TType::single(obj),
-          ),
+          boxableOpt match {
+          | Some(boxable) ->
+            context.isSubtype(
+              TType::inst(name, TArgs(Array[])),
+              TType::single(boxable),
+            )
+          | None() -> false
+          },
         !narrowing,
       ) match {
       | Some((_, true)) if (vars.isEmpty()) -> return left
@@ -1185,13 +1190,18 @@ mutable class TypeReadContext private {
     };
     a.getObjectClause() match {
     | Some((vars, obj)) ->
+      boxableOpt = obj.mapOpt(f -> if (f.isNonPrimitive) None() else Some(f));
       b.intersectPrimWithObject(
         obj,
         name ->
-          context.isSubtype(
-            TType::inst(name, TArgs(Array[])),
-            TType::single(obj),
-          ),
+          boxableOpt match {
+          | Some(boxable) ->
+            context.isSubtype(
+              TType::inst(name, TArgs(Array[])),
+              TType::single(boxable),
+            )
+          | None() -> false
+          },
         !narrowing,
       ) match {
       | Some((_, true)) if (vars.isEmpty()) -> return right
