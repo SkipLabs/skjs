@@ -74,6 +74,7 @@ check-sh:
 	git ls-files "*.sh" | xargs shellcheck
 	bin/merge-bot.sh --selftest
 	bin/ci_classify_changes.sh --selftest
+	scripts/check-generated-examples.sh --selftest
 
 # Docker targets: run skargo commands inside the Skip Docker image.
 # Override DOCKER_IMAGE or SKIP_DIR if needed:

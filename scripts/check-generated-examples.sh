@@ -25,9 +25,11 @@ usage() {
   cat <<'EOF'
 Usage:
   ./scripts/check-generated-examples.sh [--clean]
+  ./scripts/check-generated-examples.sh --selftest
 
 Options:
-  --clean   Remove the output directory (OUT_DIR) before running.
+  --clean     Remove the output directory (OUT_DIR) before running.
+  --selftest  Run offline unit tests for profile detection and baseline gating.
 
 Environment:
   TS_VERSION          TypeScript version for npx (default: 5.7.3)
@@ -43,9 +45,406 @@ Environment:
 EOF
 }
 
+# Detect the compiled build profile of an skjs binary.
+# Queries `<bin> --version --verbose` first (reads SKJS_BUILD_PROFILE baked in
+# by build.sk), then falls back to path pattern matching, then `$fallback`.
+detect_skjs_profile() {
+  local bin="$1"
+  local fallback="$2"
+  if [[ -x "${bin}" ]]; then
+    local ver_profile
+    ver_profile="$(
+      "${bin}" --version --verbose 2>/dev/null \
+        | awk '/^profile:/ && !seen { print $2; seen = 1 }'
+    )"
+    case "${ver_profile}" in
+      release|dev)
+        printf '%s\n' "${ver_profile}"
+        return 0
+        ;;
+    esac
+  fi
+  case "${bin}" in
+    target/host/release/*|*/target/host/release/*) printf 'release\n' ;;
+    target/host/dev/*|*/target/host/dev/*)         printf 'dev\n' ;;
+    *)                                             printf '%s\n' "${fallback}" ;;
+  esac
+}
+
+# Validate baseline and threshold arguments before cleaning OUT_DIR or running
+# benchmarks, so misconfigurations fail fast and --clean cannot delete BASELINE_TSV.
+validate_baseline_args() {
+  local baseline_tsv="$1"
+  local out_dir="$2"
+  local clean_flag="$3"
+  local max_pct="$4"
+  local min_ms="$5"
+
+  node - "${baseline_tsv}" "${out_dir}" "${clean_flag}" "${max_pct}" "${min_ms}" <<'NODE'
+const fs = require('fs');
+const path = require('path');
+
+const [,, baselinePath, outDir, cleanFlag, maxPctRaw, minMsRaw] = process.argv;
+
+function parseNonNegFinite(name, raw) {
+  if (raw === undefined || raw.trim() === '' || !Number.isFinite(Number(raw)) || Number(raw) < 0) {
+    console.error(`ERROR: ${name} must be a non-negative number (got '${raw}')`);
+    process.exit(2);
+  }
+  return Number(raw);
+}
+
+// Resolve symlinks on the deepest existing ancestor so paths compare cleanly
+// on platforms where /tmp or /var is a symlink even before OUT_DIR exists.
+function resolveReal(p) {
+  const abs = path.resolve(p);
+  const tail = [];
+  let cur = abs;
+  while (!fs.existsSync(cur)) {
+    const parent = path.dirname(cur);
+    if (parent === cur) return abs;
+    tail.unshift(path.basename(cur));
+    cur = parent;
+  }
+  return path.join(fs.realpathSync(cur), ...tail);
+}
+
+parseNonNegFinite('MAX_REGRESSION_PCT', maxPctRaw);
+parseNonNegFinite('MIN_REGRESSION_MS', minMsRaw);
+
+if (!baselinePath) process.exit(0);
+
+let st;
+try {
+  st = fs.statSync(baselinePath);
+} catch {
+  console.error(`ERROR: BASELINE_TSV does not exist: ${baselinePath}`);
+  process.exit(2);
+}
+if (!st.isFile()) {
+  console.error(`ERROR: BASELINE_TSV is not a regular file: ${baselinePath}`);
+  process.exit(2);
+}
+
+const realBaseline = fs.realpathSync(baselinePath);
+const realOut = resolveReal(outDir);
+const realSummary = path.join(realOut, 'summary.tsv');
+
+if (realBaseline === realSummary) {
+  console.error(`ERROR: BASELINE_TSV points to the output summary.tsv (${realSummary}); copy it elsewhere or set a different OUT_DIR.`);
+  process.exit(2);
+}
+if (cleanFlag === '1' && (realBaseline === realOut || realBaseline.startsWith(realOut + path.sep))) {
+  console.error(`ERROR: refusing to --clean OUT_DIR (${realOut}) because BASELINE_TSV (${realBaseline}) is inside it.`);
+  process.exit(2);
+}
+
+const firstLine = fs.readFileSync(realBaseline, 'utf8').split(/\r?\n/, 1)[0] || '';
+const hdr = firstLine.split('\t');
+if (!hdr.includes('project') || !hdr.includes('skjs_ms')) {
+  console.error(`ERROR: BASELINE_TSV is missing required columns ('project', 'skjs_ms'): ${baselinePath}`);
+  process.exit(2);
+}
+NODE
+}
+
+# Compare current summary.tsv against a baseline summary.tsv.
+# Exit codes: 0 = pass, 1 = perf regression or tool failure, 2 = invalid inputs / 0 compared.
+compare_baseline_tsv() {
+  local baseline_tsv="$1"
+  local current_tsv="$2"
+  local max_pct="$3"
+  local min_ms="$4"
+
+  node - "${baseline_tsv}" "${current_tsv}" "${max_pct}" "${min_ms}" <<'NODE'
+const fs = require('fs');
+const [,, baselinePath, currentPath, maxPctRaw, minMsRaw] = process.argv;
+
+function parseNonNegFinite(name, raw) {
+  if (raw === undefined || raw.trim() === '' || !Number.isFinite(Number(raw)) || Number(raw) < 0) {
+    console.error(`ERROR: ${name} must be a non-negative number (got '${raw}')`);
+    process.exit(2);
+  }
+  return Number(raw);
+}
+
+const maxPct = parseNonNegFinite('MAX_REGRESSION_PCT', maxPctRaw);
+const minMs = parseNonNegFinite('MIN_REGRESSION_MS', minMsRaw);
+
+function readTsv(p, label) {
+  const text = fs.readFileSync(p, 'utf8').trimEnd();
+  const lines = text ? text.split(/\r?\n/) : [];
+  if (lines.length === 0) {
+    console.error(`ERROR: ${label} is empty: ${p}`);
+    process.exit(2);
+  }
+  const hdr = lines[0].split('\t');
+  if (!hdr.includes('project') || !hdr.includes('skjs_ms')) {
+    console.error(`ERROR: ${label} is missing required columns ('project', 'skjs_ms'): ${p}`);
+    process.exit(2);
+  }
+  const map = new Map();
+  for (let idx = 1; idx < lines.length; idx++) {
+    const line = lines[idx];
+    if (!line.trim()) continue;
+    const cols = line.split('\t');
+    const obj = {};
+    for (let i = 0; i < hdr.length; i++) obj[hdr[i]] = cols[i];
+    if (!obj.project) {
+      console.error(`ERROR: ${label} line ${idx + 1} has empty project column: ${p}`);
+      process.exit(2);
+    }
+    const skjsMs = Number(obj.skjs_ms);
+    if (obj.skjs_ms === undefined || obj.skjs_ms === '' || !Number.isFinite(skjsMs) || skjsMs < 0) {
+      console.error(`ERROR: ${label} line ${idx + 1} has invalid skjs_ms '${obj.skjs_ms}' for ${obj.project}: ${p}`);
+      process.exit(2);
+    }
+    const errRaw = obj.skjs_error_count;
+    const errCount = errRaw === undefined || errRaw === '' ? 0 : Number(errRaw);
+    map.set(obj.project, {
+      skjs_ms: skjsMs,
+      skjs_profile: obj.skjs_profile || 'unknown',
+      skjs_error_count: Number.isFinite(errCount) ? errCount : 0,
+    });
+  }
+  return map;
+}
+
+const base = readTsv(baselinePath, 'BASELINE_TSV');
+const cur = readTsv(currentPath, 'summary.tsv');
+const regressions = [];
+const toolFailures = [];
+const profileWarnings = new Map();
+let compared = 0;
+
+for (const [proj, curRow] of cur.entries()) {
+  const baseRow = base.get(proj);
+  if (!baseRow) continue;
+  if (curRow.skjs_error_count < 0) {
+    toolFailures.push(proj);
+    continue;
+  }
+  if (baseRow.skjs_error_count < 0) {
+    console.warn(`WARN: skipping ${proj} (baseline had skjs tool failure)`);
+    continue;
+  }
+  compared++;
+  if (baseRow.skjs_profile === 'unknown') {
+    const key = `unknown->${curRow.skjs_profile}`;
+    profileWarnings.set(key, (profileWarnings.get(key) || 0) + 1);
+  } else if (curRow.skjs_profile !== baseRow.skjs_profile) {
+    const key = `${baseRow.skjs_profile}->${curRow.skjs_profile}`;
+    profileWarnings.set(key, (profileWarnings.get(key) || 0) + 1);
+  }
+  const deltaMs = curRow.skjs_ms - baseRow.skjs_ms;
+  const pct = baseRow.skjs_ms > 0
+    ? (deltaMs * 100) / baseRow.skjs_ms
+    : (deltaMs > 0 ? Infinity : 0);
+  if (deltaMs >= minMs && pct > maxPct) {
+    regressions.push({ proj, baseMs: baseRow.skjs_ms, curMs: curRow.skjs_ms, deltaMs, pct });
+  }
+}
+
+for (const [pair, count] of profileWarnings.entries()) {
+  const [bp, cp] = pair.split('->');
+  if (bp === 'unknown') {
+    console.warn(`WARN: ${count} project(s) compared against legacy baseline without skjs_profile (current=${cp})`);
+  } else {
+    console.warn(`WARN: ${count} project(s) have profile mismatch: baseline=${bp}, current=${cp}`);
+  }
+}
+
+if (toolFailures.length > 0) {
+  console.error(`PERF GATE FAILED: ${toolFailures.length} project(s) had skjs tool failures in current run (missing binary or crash): ${toolFailures.join(', ')}`);
+  process.exit(1);
+}
+
+if (compared === 0) {
+  console.error(`ERROR: no overlapping valid projects between ${currentPath} and BASELINE_TSV (${baselinePath})`);
+  process.exit(2);
+}
+
+if (regressions.length > 0) {
+  console.error(`PERF REGRESSION: ${regressions.length}/${compared} project(s) exceeded +${maxPct}% (and >= +${minMs}ms) vs ${baselinePath}:`);
+  for (const r of regressions) {
+    const pctStr = Number.isFinite(r.pct) ? `+${r.pct.toFixed(1)}%` : '+inf%';
+    console.error(`  ${r.proj}: ${r.baseMs}ms -> ${r.curMs}ms (+${r.deltaMs}ms, ${pctStr})`);
+  }
+  process.exit(1);
+}
+
+console.log(`Perf baseline check passed (${compared} project(s) compared against ${baselinePath}; threshold +${maxPct}% / +${minMs}ms).`);
+NODE
+}
+
+run_selftest() {
+  local td fails=0
+  td="$(mktemp -d)"
+  # shellcheck disable=SC2064
+  trap "rm -rf '${td}'" RETURN
+
+  assert_eq() {
+    local name="$1" expected="$2" actual="$3"
+    if [[ "${actual}" == "${expected}" ]]; then
+      echo "ok - ${name}"
+    else
+      echo "FAIL - ${name}: expected [${expected}] got [${actual}]"
+      fails=$((fails + 1))
+    fi
+  }
+
+  assert_rc() {
+    local name="$1" expected_rc="$2"
+    shift 2
+    local out rc=0
+    out="$("$@" 2>&1)" || rc=$?
+    if [[ "${rc}" -eq "${expected_rc}" ]]; then
+      echo "ok - ${name}"
+    else
+      echo "FAIL - ${name}: expected exit ${expected_rc}, got ${rc}"
+      printf '%s\n' "${out}" | sed 's/^/  /'
+      fails=$((fails + 1))
+    fi
+  }
+
+  assert_rc_and_grep() {
+    local name="$1" expected_rc="$2" pattern="$3"
+    shift 3
+    local out rc=0
+    out="$("$@" 2>&1)" || rc=$?
+    if [[ "${rc}" -eq "${expected_rc}" ]] && printf '%s\n' "${out}" | grep -qE -- "${pattern}"; then
+      echo "ok - ${name}"
+    else
+      echo "FAIL - ${name}: expected exit ${expected_rc} matching /${pattern}/, got exit ${rc}"
+      printf '%s\n' "${out}" | sed 's/^/  /'
+      fails=$((fails + 1))
+    fi
+  }
+
+  # 1. Profile detection (relative path, absolute path, custom path via --version --verbose)
+  assert_eq "detect relative release path" "release" \
+    "$(detect_skjs_profile "target/host/release/skjs" "custom")"
+  assert_eq "detect relative dev path" "dev" \
+    "$(detect_skjs_profile "target/host/dev/skjs" "custom")"
+  assert_eq "detect absolute release path" "release" \
+    "$(detect_skjs_profile "/work/skjs/target/host/release/skjs" "custom")"
+  assert_eq "detect unknown non-executable fallback" "custom" \
+    "$(detect_skjs_profile "${td}/missing-bin" "custom")"
+
+  local fake_rel="${td}/skjs-copied"
+  cat > "${fake_rel}" <<'SH'
+#!/usr/bin/env bash
+printf 'skjs 1.0.0 (abc)\nprofile: release\nhost: linux\n'
+SH
+  chmod +x "${fake_rel}"
+  assert_eq "detect profile from --version --verbose on copied binary" "release" \
+    "$(detect_skjs_profile "${fake_rel}" "custom")"
+
+  local fake_dev="${td}/skjs-other"
+  cat > "${fake_dev}" <<'SH'
+#!/usr/bin/env bash
+printf 'skjs 1.0.0 (abc)\nprofile: dev\nhost: linux\n'
+SH
+  chmod +x "${fake_dev}"
+  assert_eq "detect dev profile from --version --verbose" "dev" \
+    "$(detect_skjs_profile "${fake_dev}" "custom")"
+
+  # 2. Upfront baseline & threshold validation
+  mkdir -p "${td}/out"
+  printf 'project\ttsc_ms\ttsc_error_count\tskjs_profile\tskjs_ms\tskjs_error_count\n' > "${td}/base.tsv"
+  printf 'generated-examples/a\t1000\t0\trelease\t400\t0\n' >> "${td}/base.tsv"
+  cp "${td}/base.tsv" "${td}/out/summary.tsv"
+  cp "${td}/base.tsv" "${td}/out/other.tsv"
+  printf 'col1\tcol2\nfoo\tbar\n' > "${td}/bad-hdr.tsv"
+
+  assert_rc "validate valid baseline" 0 \
+    validate_baseline_args "${td}/base.tsv" "${td}/out" 0 50 200
+  assert_rc "validate rejects missing baseline" 2 \
+    validate_baseline_args "${td}/nope.tsv" "${td}/out" 0 50 200
+  assert_rc "validate rejects self-overwrite summary.tsv" 2 \
+    validate_baseline_args "${td}/out/summary.tsv" "${td}/out" 0 50 200
+  assert_rc "validate rejects --clean deleting BASELINE_TSV inside OUT_DIR" 2 \
+    validate_baseline_args "${td}/out/other.tsv" "${td}/out" 1 50 200
+  assert_rc "validate rejects non-numeric MAX_REGRESSION_PCT" 2 \
+    validate_baseline_args "${td}/base.tsv" "${td}/out" 0 "50%" 200
+  assert_rc "validate rejects negative MIN_REGRESSION_MS" 2 \
+    validate_baseline_args "${td}/base.tsv" "${td}/out" 0 50 -10
+  assert_rc "validate rejects missing required columns" 2 \
+    validate_baseline_args "${td}/bad-hdr.tsv" "${td}/out" 0 50 200
+
+  # 3. Baseline comparison cases
+  printf 'project\ttsc_ms\ttsc_error_count\tskjs_profile\tskjs_ms\tskjs_error_count\n' > "${td}/cur-ok.tsv"
+  printf 'generated-examples/a\t1000\t0\trelease\t550\t0\n' >> "${td}/cur-ok.tsv"
+  assert_rc "compare passes within threshold (+37.5%, +150ms)" 0 \
+    compare_baseline_tsv "${td}/base.tsv" "${td}/cur-ok.tsv" 50 200
+
+  printf 'project\ttsc_ms\ttsc_error_count\tskjs_profile\tskjs_ms\tskjs_error_count\n' > "${td}/cur-small-ms.tsv"
+  printf 'generated-examples/a\t1000\t0\trelease\t590\t0\n' >> "${td}/cur-small-ms.tsv"
+  assert_rc "compare passes when delta < MIN_REGRESSION_MS" 0 \
+    compare_baseline_tsv "${td}/base.tsv" "${td}/cur-small-ms.tsv" 10 200
+
+  printf 'project\ttsc_ms\ttsc_error_count\tskjs_profile\tskjs_ms\tskjs_error_count\n' > "${td}/cur-reg.tsv"
+  printf 'generated-examples/a\t1000\t0\trelease\t700\t0\n' >> "${td}/cur-reg.tsv"
+  assert_rc_and_grep "compare fails on regression (+75%, +300ms)" 1 "PERF REGRESSION" \
+    compare_baseline_tsv "${td}/base.tsv" "${td}/cur-reg.tsv" 50 200
+
+  printf 'project\ttsc_ms\ttsc_error_count\tskjs_profile\tskjs_ms\tskjs_error_count\n' > "${td}/cur-crash.tsv"
+  printf 'generated-examples/a\t1000\t0\trelease\t0\t-1\n' >> "${td}/cur-crash.tsv"
+  assert_rc_and_grep "compare fails on skjs tool failure (error_count=-1, ms=0)" 1 "PERF GATE FAILED" \
+    compare_baseline_tsv "${td}/base.tsv" "${td}/cur-crash.tsv" 50 200
+
+  printf 'project\ttsc_ms\ttsc_error_count\tskjs_profile\tskjs_ms\tskjs_error_count\n' > "${td}/base-zero.tsv"
+  printf 'generated-examples/a\t1000\t0\trelease\t0\t0\n' >> "${td}/base-zero.tsv"
+  printf 'project\ttsc_ms\ttsc_error_count\tskjs_profile\tskjs_ms\tskjs_error_count\n' > "${td}/cur-from-zero.tsv"
+  printf 'generated-examples/a\t1000\t0\trelease\t300\t0\n' >> "${td}/cur-from-zero.tsv"
+  assert_rc_and_grep "compare catches 0ms -> 300ms regression (+inf%)" 1 '\+inf%' \
+    compare_baseline_tsv "${td}/base-zero.tsv" "${td}/cur-from-zero.tsv" 50 200
+
+  printf 'project\ttsc_ms\ttsc_error_count\tskjs_profile\tskjs_ms\tskjs_error_count\n' > "${td}/cur-disjoint.tsv"
+  printf 'generated-examples/other\t1000\t0\trelease\t400\t0\n' >> "${td}/cur-disjoint.tsv"
+  assert_rc "compare fails when 0 projects overlap" 2 \
+    compare_baseline_tsv "${td}/base.tsv" "${td}/cur-disjoint.tsv" 50 200
+
+  printf 'project\ttsc_ms\ttsc_error_count\tskjs_ms\tskjs_error_count\n' > "${td}/base-legacy.tsv"
+  printf 'generated-examples/a\t1000\t0\t400\t0\n' >> "${td}/base-legacy.tsv"
+  assert_rc_and_grep "compare warns on legacy 5-column baseline" 0 "WARN:.*legacy baseline" \
+    compare_baseline_tsv "${td}/base-legacy.tsv" "${td}/cur-ok.tsv" 50 200
+
+  printf 'project\ttsc_ms\ttsc_error_count\tskjs_profile\tskjs_ms\tskjs_error_count\n' > "${td}/cur-dev.tsv"
+  printf 'generated-examples/a\t1000\t0\tdev\t450\t0\n' >> "${td}/cur-dev.tsv"
+  assert_rc_and_grep "compare warns on profile mismatch" 0 "WARN:.*profile mismatch: baseline=release, current=dev" \
+    compare_baseline_tsv "${td}/base.tsv" "${td}/cur-dev.tsv" 50 200
+
+  printf 'project\ttsc_ms\ttsc_error_count\tskjs_profile\tskjs_ms\tskjs_error_count\n' > "${td}/cur-bad-ms.tsv"
+  printf 'generated-examples/a\t1000\t0\trelease\tNaN\t0\n' >> "${td}/cur-bad-ms.tsv"
+  assert_rc "compare rejects corrupted non-numeric skjs_ms" 2 \
+    compare_baseline_tsv "${td}/base.tsv" "${td}/cur-bad-ms.tsv" 50 200
+
+  printf 'project\ttsc_ms\ttsc_error_count\tskjs_profile\tskjs_ms\tskjs_error_count\n' > "${td}/base-fail.tsv"
+  printf 'generated-examples/a\t1000\t0\trelease\t0\t-1\n' >> "${td}/base-fail.tsv"
+  printf 'generated-examples/b\t1000\t0\trelease\t400\t0\n' >> "${td}/base-fail.tsv"
+  printf 'project\ttsc_ms\ttsc_error_count\tskjs_profile\tskjs_ms\tskjs_error_count\n' > "${td}/cur-two.tsv"
+  printf 'generated-examples/a\t1000\t0\trelease\t400\t0\n' >> "${td}/cur-two.tsv"
+  printf 'generated-examples/b\t1000\t0\trelease\t450\t0\n' >> "${td}/cur-two.tsv"
+  assert_rc_and_grep "compare skips baseline tool failure and compares remaining" 0 "WARN: skipping generated-examples/a" \
+    compare_baseline_tsv "${td}/base-fail.tsv" "${td}/cur-two.tsv" 50 200
+
+  if [[ "${fails}" -eq 0 ]]; then
+    echo "selftest: all passed"
+    return 0
+  fi
+  echo "selftest: ${fails} failure(s)"
+  return 1
+}
+
 if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
   usage
   exit 0
+fi
+
+if [[ "${1:-}" == "--selftest" ]]; then
+  run_selftest
+  exit $?
 fi
 
 CLEAN="${CLEAN:-0}"
@@ -64,12 +463,10 @@ MIN_REGRESSION_MS="${MIN_REGRESSION_MS:-200}"
 # Default to the release binary (what users run), not dev (issue #1034).
 # SKJS_BIN overrides everything; otherwise SKJS_PROFILE selects release|dev.
 SKJS_PROFILE="${SKJS_PROFILE:-release}"
+skjs_bin_explicit=0
 if [[ -n "${SKJS_BIN:-}" ]]; then
-  case "${SKJS_BIN}" in
-    */target/host/release/*) SKJS_PROFILE="release" ;;
-    */target/host/dev/*)     SKJS_PROFILE="dev" ;;
-    *)                       SKJS_PROFILE="custom" ;;
-  esac
+  skjs_bin_explicit=1
+  SKJS_PROFILE="$(detect_skjs_profile "${SKJS_BIN}" "custom")"
 else
   case "${SKJS_PROFILE}" in
     release) SKJS_BIN="${PROJECT_ROOT}/target/host/release/skjs" ;;
@@ -93,6 +490,9 @@ if [[ ! -d "${IMPORT_STUBS_DIR}" ]]; then
   echo "ERROR: ${IMPORT_STUBS_DIR} does not exist"
   exit 2
 fi
+
+# Validate thresholds and BASELINE_TSV before --clean or running benchmarks.
+validate_baseline_args "${BASELINE_TSV}" "${OUT_DIR}" "${CLEAN}" "${MAX_REGRESSION_PCT}" "${MIN_REGRESSION_MS}" || exit $?
 
 summary_tsv="${OUT_DIR}/summary.tsv"
 summary_json="${OUT_DIR}/summary.json"
@@ -143,18 +543,19 @@ else
   cat "${tsc_version_file}"
 fi
 
-if [[ ! -x "${SKJS_BIN}" ]]; then
+if [[ ! -x "${SKJS_BIN}" && "${skjs_bin_explicit}" -eq 0 ]]; then
   # Common case inside the Docker image: build outputs are not present yet.
   if command -v skargo >/dev/null 2>&1; then
     if [[ "${SKJS_PROFILE}" == "release" ]]; then
       echo "SKJS release binary missing; attempting build with skargo build --release --bin skjs..."
-      skargo build --release --bin skjs || true
+      (cd "${PROJECT_ROOT}" && skargo build --release --bin skjs) || true
     elif [[ "${SKJS_PROFILE}" == "dev" ]]; then
       echo "SKJS dev binary missing; attempting build with skargo build --bin skjs..."
-      skargo build --bin skjs || true
+      (cd "${PROJECT_ROOT}" && skargo build --bin skjs) || true
     fi
   fi
 fi
+SKJS_PROFILE="$(detect_skjs_profile "${SKJS_BIN}" "${SKJS_PROFILE}")"
 echo "skjs binary: ${SKJS_BIN} (profile: ${SKJS_PROFILE})"
 
 tmpdir="$(mktemp -d)"
@@ -471,9 +872,7 @@ while IFS= read -r project_rel; do
 done <<< "${projects}"
 
 # Produce a JSON summary (requires node, which is available in skiplabs/skip image).
-SKJS_BIN="${SKJS_BIN}" SKJS_PROFILE="${SKJS_PROFILE}" OUT_DIR="${OUT_DIR}" \
-  BASELINE_TSV="${BASELINE_TSV}" MAX_REGRESSION_PCT="${MAX_REGRESSION_PCT}" \
-  MIN_REGRESSION_MS="${MIN_REGRESSION_MS}" node - <<'NODE'
+SKJS_BIN="${SKJS_BIN}" SKJS_PROFILE="${SKJS_PROFILE}" OUT_DIR="${OUT_DIR}" node - <<'NODE'
 const fs = require('fs');
 const path = require('path');
 
@@ -635,61 +1034,7 @@ echo "  - ${OUT_DIR}/<project>/tsc.txt"
 echo "  - ${OUT_DIR}/<project>/skjs.txt"
 
 if [[ -n "${BASELINE_TSV}" ]]; then
-  if [[ ! -f "${BASELINE_TSV}" ]]; then
-    echo "ERROR: BASELINE_TSV does not exist: ${BASELINE_TSV}" >&2
-    exit 2
-  fi
-  node - "${BASELINE_TSV}" "${summary_tsv}" "${MAX_REGRESSION_PCT}" "${MIN_REGRESSION_MS}" <<'NODE'
-const fs = require('fs');
-const [,, baselinePath, currentPath, maxPctRaw, minMsRaw] = process.argv;
-const maxPct = Number(maxPctRaw);
-const minMs = Number(minMsRaw);
-
-function readTsv(p) {
-  const lines = fs.readFileSync(p, 'utf8').trimEnd().split(/\r?\n/);
-  const hdr = lines[0].split('\t');
-  const map = new Map();
-  for (const line of lines.slice(1)) {
-    if (!line.trim()) continue;
-    const cols = line.split('\t');
-    const obj = {};
-    for (let i = 0; i < hdr.length; i++) obj[hdr[i]] = cols[i];
-    map.set(obj.project, {
-      skjs_ms: Number(obj.skjs_ms),
-      skjs_profile: obj.skjs_profile || 'unknown',
-    });
-  }
-  return map;
-}
-
-const base = readTsv(baselinePath);
-const cur = readTsv(currentPath);
-const regressions = [];
-let compared = 0;
-
-for (const [proj, curRow] of cur.entries()) {
-  const baseRow = base.get(proj);
-  if (!baseRow) continue;
-  compared++;
-  const deltaMs = curRow.skjs_ms - baseRow.skjs_ms;
-  const pct = baseRow.skjs_ms > 0 ? (deltaMs * 100) / baseRow.skjs_ms : 0;
-  if (baseRow.skjs_profile !== 'unknown' && curRow.skjs_profile !== baseRow.skjs_profile) {
-    console.warn(`WARN: ${proj} profile mismatch: baseline=${baseRow.skjs_profile}, current=${curRow.skjs_profile}`);
-  }
-  if (deltaMs >= minMs && pct > maxPct) {
-    regressions.push({ proj, baseMs: baseRow.skjs_ms, curMs: curRow.skjs_ms, deltaMs, pct });
-  }
-}
-
-if (regressions.length > 0) {
-  console.error(`PERF REGRESSION: ${regressions.length}/${compared} project(s) exceeded +${maxPct}% (and >= +${minMs}ms) vs ${baselinePath}:`);
-  for (const r of regressions) {
-    console.error(`  ${r.proj}: ${r.baseMs}ms -> ${r.curMs}ms (+${r.deltaMs}ms, +${r.pct.toFixed(1)}%)`);
-  }
-  process.exit(1);
-}
-console.log(`Perf baseline check passed (${compared} project(s) compared against ${baselinePath}; threshold +${maxPct}% / +${minMs}ms).`);
-NODE
+  compare_baseline_tsv "${BASELINE_TSV}" "${summary_tsv}" "${MAX_REGRESSION_PCT}" "${MIN_REGRESSION_MS}" || exit $?
 fi
 
 
