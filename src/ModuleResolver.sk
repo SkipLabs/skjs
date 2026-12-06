@@ -912,7 +912,6 @@ private fun resolveStubsDirect(
   importStubs: Array<DAbsolute>,
   moduleName: String,
 ): StubResolveResult {
-  res: ?FPath = None();
   firstErr: ?String = None();
   for (i => importStub in importStubs) {
     resolvePackageInDir(
@@ -922,15 +921,7 @@ private fun resolveStubsDirect(
       importStub,
       moduleName,
     ) match {
-    | StubFound(fpath) ->
-      res match {
-      | Some(existing) ->
-        print_error(
-          `Found more than one import stub for module '${moduleName}': ${existing} and ${fpath}`,
-        );
-        throw Exit(2)
-      | None() -> !res = Some(fpath)
-      }
+    | found @ StubFound _ -> return found
     | StubError(msg) ->
       if (firstErr.isNone()) {
         !firstErr = Some(msg)
@@ -938,13 +929,9 @@ private fun resolveStubsDirect(
     | StubNotFound() -> void
     }
   };
-  res match {
-  | Some(fpath) -> StubFound(fpath)
-  | None() ->
-    firstErr match {
-    | Some(msg) -> StubError(msg)
-    | None() -> StubNotFound()
-    }
+  firstErr match {
+  | Some(msg) -> StubError(msg)
+  | None() -> StubNotFound()
   }
 }
 

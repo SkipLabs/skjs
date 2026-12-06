@@ -992,4 +992,34 @@ fun testFilesCreateTypeRootsInsideNodeModulesStub(): void {
   );
 }
 
+@test
+fun testResolveStubsLayeredFirstMatchWins(): void {
+  fs = mkStubMem(
+    Array[
+      ("/override/shared/index.d.ts", `export declare const v: "override";`),
+      ("/base/shared/index.d.ts", `export declare const v: "base";`),
+      ("/override/@types/typed/index.d.ts", `export declare const t: "dt";`),
+      ("/base/typed/index.d.ts", `export declare const t: "own";`),
+    ],
+  );
+  stubs = Array[
+    SKJS.DAbsolute::create("/override"),
+    SKJS.DAbsolute::create("/base"),
+  ];
+  SKTest.expectEq(
+    SKJS.resolveStubs(fs, stubs, "shared"),
+    SKJS.StubFound(
+      SKJS.FPath::create(SKJS.RootId::stub(0), "shared/index.d.ts"),
+    ),
+    "first --import-stubs directory wins on overlapping package",
+  );
+  SKTest.expectEq(
+    SKJS.resolveStubs(fs, stubs, "typed"),
+    SKJS.StubFound(
+      SKJS.FPath::create(SKJS.RootId::stub(1), "typed/index.d.ts"),
+    ),
+    "own types in later stub root still beat @types in earlier stub root",
+  );
+}
+
 module end;
