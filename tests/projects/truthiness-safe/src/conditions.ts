@@ -18,6 +18,7 @@ function acceptObjUndef(o: { a: number } | undefined): void {
 }
 
 function acceptString(s: string): void {
+  // @skjs-expect-warning Invalid loop: its body allows only one iteration
   while (s) {
     break;
   }

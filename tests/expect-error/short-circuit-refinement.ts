@@ -118,6 +118,7 @@ function discriminatedUnionOrFalseBranch(s: Shape): boolean {
 }
 
 function whileAndFalseExit(x: 1 | 2 | 3): 1 | 2 {
+  // @skjs-expect-warning Invalid loop: its body allows only one iteration
   while (x !== 1 && x !== 2) {
     return 1;
   }
@@ -192,6 +193,7 @@ function negatedAndLiteralTrue(x: 1 | 2): 2 {
 }
 
 function whileAndLiteralTrueExit(x: 1 | 2): 2 {
+  // @skjs-expect-warning Invalid loop: its body allows only one iteration
   while (x === 1 && true) {
     return 2;
   }

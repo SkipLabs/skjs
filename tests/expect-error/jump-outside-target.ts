@@ -50,6 +50,7 @@ function continueInLambdaInLoop(c: boolean): void {
 function loopInLambdaInLoop(c: boolean): void {
   while (c) {
     const f = (): void => {
+      // @skjs-expect-warning Invalid loop: its body allows only one iteration
       while (c) {
         break;
       }

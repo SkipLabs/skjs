@@ -1,8 +1,6 @@
 // Test for `no-unreachable-loop`: loops (`while`, `for`, `for...of`, `for...in`)
 // whose body never loops back (no reachable fallthrough and no reachable
 // `continue` targeting that loop) emit a `no-unreachable-loop` warning.
-//
-// Pinning test: currently SKJS does not warn on unreachable loops.
 
 function mayThrow(): void {
   throw new Error("boom");
@@ -10,9 +8,10 @@ function mayThrow(): void {
 
 function cleanup(): void {}
 
-// --- Useless `while` loops (will warn once implemented) ---
+// --- Useless `while` loops (must warn) ---
 
 function whileReturn(cond: boolean): number {
+  // @skjs-expect-warning Invalid loop: its body allows only one iteration
   while (cond) {
     return 1;
   }
@@ -20,18 +19,21 @@ function whileReturn(cond: boolean): number {
 }
 
 function whileThrow(cond: boolean): void {
+  // @skjs-expect-warning Invalid loop: its body allows only one iteration
   while (cond) {
     throw new Error("stop");
   }
 }
 
 function whileBreak(cond: boolean): void {
+  // @skjs-expect-warning Invalid loop: its body allows only one iteration
   while (cond) {
     break;
   }
 }
 
 function whileIfReturnElseBreak(cond: boolean, flag: boolean): number {
+  // @skjs-expect-warning Invalid loop: its body allows only one iteration
   while (cond) {
     if (flag) {
       return 1;
@@ -43,6 +45,7 @@ function whileIfReturnElseBreak(cond: boolean, flag: boolean): number {
 }
 
 function whileSwitchBreakThenReturn(cond: boolean, x: number): number {
+  // @skjs-expect-warning Invalid loop: its body allows only one iteration
   while (cond) {
     switch (x) {
       case 1:
@@ -56,6 +59,7 @@ function whileSwitchBreakThenReturn(cond: boolean, x: number): number {
 }
 
 function whileTryReturnFinally(cond: boolean): number {
+  // @skjs-expect-warning Invalid loop: its body allows only one iteration
   while (cond) {
     try {
       return 1;
@@ -67,6 +71,7 @@ function whileTryReturnFinally(cond: boolean): number {
 }
 
 function whileTryCatchBothReturn(cond: boolean): number {
+  // @skjs-expect-warning Invalid loop: its body allows only one iteration
   while (cond) {
     try {
       mayThrow();
@@ -79,6 +84,7 @@ function whileTryCatchBothReturn(cond: boolean): number {
 }
 
 function whileNestedInnerContinueOuterReturn(a: boolean, b: boolean): number {
+  // @skjs-expect-warning Invalid loop: its body allows only one iteration
   while (a) {
     while (b) {
       continue;
@@ -89,7 +95,9 @@ function whileNestedInnerContinueOuterReturn(a: boolean, b: boolean): number {
 }
 
 function whileNestedBothUseless(a: boolean, b: boolean): number {
+  // @skjs-expect-warning Invalid loop: its body allows only one iteration
   while (a) {
+    // @skjs-expect-warning Invalid loop: its body allows only one iteration
     while (b) {
       break;
     }
@@ -98,9 +106,10 @@ function whileNestedBothUseless(a: boolean, b: boolean): number {
   return 0;
 }
 
-// --- Useless `for` loops (will warn once implemented) ---
+// --- Useless `for` loops (must warn) ---
 
 function forReturn(): number {
+  // @skjs-expect-warning Invalid loop: its body allows only one iteration
   for (let i = 0; i < 10; i++) {
     return i;
   }
@@ -108,20 +117,23 @@ function forReturn(): number {
 }
 
 function forBreak(): void {
+  // @skjs-expect-warning Invalid loop: its body allows only one iteration
   for (let i = 0; i < 10; i++) {
     break;
   }
 }
 
 function forThrow(): void {
+  // @skjs-expect-warning Invalid loop: its body allows only one iteration
   for (let i = 0; i < 10; i++) {
     throw new Error(String(i));
   }
 }
 
-// --- Useless `for...of` and `for...in` loops (will warn once implemented) ---
+// --- Useless `for...of` and `for...in` loops (must warn) ---
 
 function forOfReturn(xs: readonly number[]): number {
+  // @skjs-expect-warning Invalid loop: its body allows only one iteration
   for (const x of xs) {
     return x;
   }
@@ -129,6 +141,7 @@ function forOfReturn(xs: readonly number[]): number {
 }
 
 function forOfBreak(xs: readonly number[]): void {
+  // @skjs-expect-warning Invalid loop: its body allows only one iteration
   for (const x of xs) {
     void x;
     break;
@@ -136,6 +149,7 @@ function forOfBreak(xs: readonly number[]): void {
 }
 
 function forInReturn(obj: { [k: string]: number }): string {
+  // @skjs-expect-warning Invalid loop: its body allows only one iteration
   for (const k in obj) {
     return k;
   }
@@ -143,6 +157,7 @@ function forInReturn(obj: { [k: string]: number }): string {
 }
 
 function forInBreak(obj: { [k: string]: number }): void {
+  // @skjs-expect-warning Invalid loop: its body allows only one iteration
   for (const k in obj) {
     void k;
     break;

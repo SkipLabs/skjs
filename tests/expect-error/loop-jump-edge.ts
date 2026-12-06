@@ -154,6 +154,7 @@ function breakInLoopBindsToTheLoop(
   y = a;
   switch (x) {
     case 1:
+      // @skjs-expect-warning Invalid loop: its body allows only one iteration
       while (c) {
         y = b;
         break;

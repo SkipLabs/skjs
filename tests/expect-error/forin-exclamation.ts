@@ -293,6 +293,7 @@ function testForInNonNullishAtUndefinedTargetWarn(v: {
 function testForInReturnUnknownUnnecessaryWarn(v: {
   [k: string]: unknown;
 }): unknown {
+  // @skjs-expect-warning Invalid loop: its body allows only one iteration
   for (const k in v) {
     // @skjs-expect-warning This '!' is unnecessary here; remove '!'
     return v[k]!;
@@ -303,6 +304,7 @@ function testForInReturnUnknownUnnecessaryWarn(v: {
 function testForInReturnNullableWarn(v: {
   [k: string]: number | null;
 }): number | null {
+  // @skjs-expect-warning Invalid loop: its body allows only one iteration
   for (const k in v) {
     // @skjs-expect-warning The non-null assertion operator '!' may drop 'null', though the target type accepts it
     return v[k]!;
@@ -313,6 +315,7 @@ function testForInReturnNullableWarn(v: {
 function testForInReturnNullableUnsound(v: {
   [k: string]: number | null;
 }): number {
+  // @skjs-expect-warning Invalid loop: its body allows only one iteration
   for (const k in v) {
     // @skjs-expect-error The non-null assertion operator '!' is not allowed here because it may drop 'null'
     return v[k]!;

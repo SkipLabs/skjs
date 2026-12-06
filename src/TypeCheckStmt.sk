@@ -300,6 +300,9 @@ extension class TypeChecker {
       ((loopBody, bodyTerm), catcher) = tcenv.withJumpCatcher(true, () ->
         this.block(tcenv, block, Some((cond, true)))
       );
+      if (!(TautologyCheck::expr(cond) is TCAlwaysFalse())) {
+        this.checkUnreachableLoop(tcenv, st.pos, bodyTerm)
+      };
       // A `continue` runs the increment on its way back to the header, so its
       // edges are folded with reachable body fallthrough before the increment
       // is checked; a `break` skips it, so its edges join after.
@@ -523,6 +526,7 @@ extension class TypeChecker {
         )
       | None() -> tcenv.withJumpCatcher(true, () -> this.block(tcenv, block))
       };
+      this.checkUnreachableLoop(tcenv, st.pos, bodyTerm);
       loopExits = mutable Vector<readonly Scope>[];
       if (bodyTerm.mayFallthrough) {
         loopExits.push(loopBody)
@@ -606,6 +610,9 @@ extension class TypeChecker {
       ((loopBody, bodyTerm), catcher) = tcenv.withJumpCatcher(true, () ->
         this.block(tcenv, block, Some((cond, true)))
       );
+      if (!(TautologyCheck::expr(cond) is TCAlwaysFalse())) {
+        this.checkUnreachableLoop(tcenv, st.pos, bodyTerm)
+      };
       hasBackEdge = this.mergeLoopBackEdges(
         tcenv,
         loopBody,
@@ -1534,6 +1541,29 @@ extension class TypeChecker {
     };
     if (!exits.isEmpty()) {
       tcenv.mergeScopes(this, exits.toArray(), false)
+    }
+  }
+
+  // Warn when a loop body can never loop back (no reachable fallthrough and no
+  // reachable `continue` targeting this loop), so the loop executes at most
+  // once (`no-unreachable-loop`).
+  private fun checkUnreachableLoop(
+    tcenv: mutable TCEnv,
+    pos: PosRange,
+    bodyTerm: StmtTermination,
+  ): void {
+    if (
+      !bodyTerm.mayFallthrough &&
+      !bodyTerm.mayContinue &&
+      (bodyTerm.mayReturn ||
+        bodyTerm.mayBreak ||
+        bodyTerm.mayThrow ||
+        bodyTerm.mayLoop)
+    ) {
+      tcenv.warning(
+        Array[(pos, "Invalid loop: its body allows only one iteration")],
+        ESLintCode("no-unreachable-loop"),
+      )
     }
   }
 

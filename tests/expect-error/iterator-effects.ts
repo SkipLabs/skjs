@@ -5,6 +5,7 @@ function loopEffect(
   values: Iterable<number>,
 ): number {
   if (cell.value === null) return 0;
+  // @skjs-expect-warning Invalid loop: its body allows only one iteration
   for (const value of values) {
     // @skjs-expect-error Type of returned value is not assignable to the function's return type
     return cell.value;
@@ -38,6 +39,7 @@ function closeAfterGuard(
   values: Iterable<number>,
 ): number {
   if (cell.value === null) return 0;
+  // @skjs-expect-warning Invalid loop: its body allows only one iteration
   for (const value of values) {
     if (cell.value === null) return 0;
     break;

@@ -136,6 +136,7 @@ function testCallFunctionIntersection2(): boolean {
 function testForOfIntersectedReadonlyArrays(
   xs: readonly number[] & readonly unknown[],
 ): number {
+  // @skjs-expect-warning Invalid loop: its body allows only one iteration
   for (const x of xs) {
     return x;
   }
