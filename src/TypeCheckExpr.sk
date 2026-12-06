@@ -2840,6 +2840,9 @@ extension class TypeChecker {
         idxSType,
       )
     };
+    if (accessKind is AKLValue _) {
+      ArrayLitTyping::invalidateFreshForWrite(tcenv, this, objType2)
+    };
     baseStypes = if (objType2.isBottom() && tcenv.inOverloadTrial) {
       // Inside an overload trial, member access on a `never` receiver (a
       // parameter narrowed to never in a branch unreachable through this

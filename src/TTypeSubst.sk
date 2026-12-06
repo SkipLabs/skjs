@@ -108,6 +108,9 @@ mutable base class SubstState private {
   protected mutable semanticEpoch: Int,
   protected mutable values: SortedMap<TVarID, SubstValue>,
   protected mutable origins: SortedMap<TVarID, TVarOrigin>,
+  // ArrayLiteralSelector backing TVarIDs whose fresh literal elements were
+  // invalidated by an element-index write (`arr[0] = ...`) while uncommitted.
+  protected mutable freshInvalidated: SortedSet<TVarID>,
 } {
   // Immutable inspection only; mutation belongs to the owning substitution.
   readonly fun inferenceVersion(): Int {
@@ -132,6 +135,7 @@ mutable class SavedSubst private {} extends SubstState {
     semanticEpoch => 0,
     values => SortedMap[],
     origins => SortedMap[],
+    freshInvalidated => SortedSet[],
   };
 
   /* Forces frozen SavedSubst */
@@ -145,6 +149,7 @@ mutable class SavedSubst private {} extends SubstState {
       semanticEpoch => state.semanticEpoch,
       values => state.values,
       origins => state.origins,
+      freshInvalidated => state.freshInvalidated,
     }
   }
 }
@@ -377,6 +382,7 @@ mutable class Subst private {
       semanticEpoch => state.semanticEpoch,
       values => state.values,
       origins => state.origins,
+      freshInvalidated => state.freshInvalidated,
     }
   }
 
@@ -403,6 +409,7 @@ mutable class Subst private {
       semanticEpoch => state.semanticEpoch,
       values => state.values,
       origins => state.origins,
+      freshInvalidated => state.freshInvalidated,
       results => results.mclone(),
     }
   }
@@ -611,6 +618,7 @@ mutable class Subst private {
       semanticEpoch => this.semanticEpoch,
       values => this.values,
       origins => this.origins,
+      freshInvalidated => this.freshInvalidated,
       freezeCandidates => this.freezeCandidates,
       ppNames => this.ppNames,
     }
@@ -718,14 +726,22 @@ mutable class Subst private {
     | Some(frame) ->
       // Local cache rollback is harmless. Candidate-state replacement is not
       // a read, even if the caller plans to restore it again before returning.
-      if (state.version != this.version || state.values != this.values) {
+      if (
+        state.version != this.version ||
+        state.values != this.values ||
+        state.freshInvalidated != this.freshInvalidated
+      ) {
         frame.block()
       }
     | None() -> void
     };
     // Restoring caches alone does not change candidate state. A real state
     // transition advances the shared stamp even when it rewinds the version.
-    if (state.version != this.version || state.values != this.values) {
+    if (
+      state.version != this.version ||
+      state.values != this.values ||
+      state.freshInvalidated != this.freshInvalidated
+    ) {
       this.queryReads.!mutations = this.queryReads.mutations + 1
     };
     nextSemanticEpoch = this.semanticEpoch + 1;
@@ -733,6 +749,7 @@ mutable class Subst private {
     this.!semanticEpoch = nextSemanticEpoch;
     this.!values = state.values;
     this.!origins = state.origins;
+    this.!freshInvalidated = state.freshInvalidated;
     this.readObservation match {
     | Some(_) ->
       // Equal candidate bindings do not establish a saved cache's provenance.
@@ -773,6 +790,7 @@ mutable class Subst private {
       semanticEpoch => parent.semanticEpoch,
       values => parent.values,
       origins => parent.origins,
+      freshInvalidated => parent.freshInvalidated,
       freezeCandidates => parent.freezeCandidates,
       readObservation => Some(frame),
     }
@@ -981,6 +999,7 @@ mutable class Subst private {
     } else {
       bindings = this.values;
       origins = this.origins;
+      freshInvalidated = this.freshInvalidated;
       version = this.version;
       entryEpoch = this.semanticEpoch;
       entryFreeze = this.freezeCandidates;
@@ -1016,6 +1035,7 @@ mutable class Subst private {
           semanticEpoch => entryEpoch,
           values => bindings,
           origins => origins,
+          freshInvalidated => freshInvalidated,
           freezeCandidates => entryFreeze,
           readObservation => Some(observation),
         };
@@ -1383,6 +1403,17 @@ mutable class Subst private {
 
   readonly fun getOrigin(tvar: TVar): ?TVarOrigin {
     this.origins.maybeGet(tvar.identity())
+  }
+
+  mutable fun invalidateFresh(tvar: TVar): void {
+    if (!this.freshInvalidated.contains(tvar.identity())) {
+      _ = this.bumpVersion();
+      this.!freshInvalidated = this.freshInvalidated.set(tvar.identity())
+    }
+  }
+
+  readonly fun isFreshInvalidated(tvar: TVar): Bool {
+    this.freshInvalidated.contains(tvar.identity())
   }
 
   // Returns the raw bound value without applying constraints

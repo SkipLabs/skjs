@@ -609,37 +609,35 @@ function roAliasedMutationOutOfConstraint(): void {
 // invalidates its fresh literal elements (`freshElts`): subsequent tuple,
 // array, or readonly-tuple-constrained uses must not treat the mutated slot as
 // still holding its initial literal value.
-// FIXME: numeric literal index writes (`arr[0] = ...`) leave `arr` uncommitted
-// with stale `freshElts`, accepting `99` or `"oops"` at type `2`.
 function mutatedLetArrayLitToTuple(): void {
   let arr = [2, 3];
   arr[0] = 99;
-  // FIXME: should be rejected (arr[0] is 99 at runtime, typed 2).
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const bad: [2, 3] = arr;
 }
 function mutatedLetArrayLitWrongKind(): void {
   let arr = [2, 3];
   arr[0] = "oops";
-  // FIXME: should be rejected (arr[0] is "oops" at runtime, typed 2).
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const bad: [2, 3] = arr;
 }
 function mutatedLetArrayLitToArray(): void {
   let arr = [2, 3];
   arr[0] = 99;
-  // FIXME: should be rejected (arr[0] is 99 at runtime, typed 2 | 3).
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const bad: (2 | 3)[] = arr;
 }
 function mutatedLetArrayLitToReadonlyConstraint(): void {
   let arr = [2, 3];
   arr[0] = 99;
-  // FIXME: should be rejected (arr[0] is 99 at runtime, constraint is 0 | 2).
+  // @skjs-expect-error Argument is not assignable to the parameter's type
   const r: [2, 3] = roUnionLit(arr);
 }
 function mutatedLetArrayLitNestedAlias(): void {
   let arr = [2, 3];
   const outer = [arr];
   arr[0] = 99;
-  // FIXME: should be rejected (outer[0][0] is 99 at runtime, typed 2).
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const bad: [[2, 3]] = outer;
 }
 // Preservation: valid widened uses after a numeric-index write stay accepted.

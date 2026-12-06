@@ -322,8 +322,8 @@ class ArrayLitTyping() {
   }
 
   // The type to check element i against `target`: its precise fresh literal
-  // type when the target demands literal precision, the widened element type
-  // otherwise.
+  // type when the target demands literal precision and freshness has not been
+  // invalidated by an element write, the widened element type otherwise.
   static private fun effectiveElt(
     subst: mutable Subst,
     tenv: TEnv,
@@ -331,6 +331,9 @@ class ArrayLitTyping() {
     i: Int,
     target: TType,
   ): TType {
+    if (arrLit.selector.isFreshInvalidated(subst)) {
+      return arrLit.tupleElts[i]
+    };
     arrLit.freshElts[i] match {
     | Some(precise) ->
       if (ArrayLitTyping::targetExpectsLiteral(subst, tenv, target)) {
@@ -354,6 +357,7 @@ class ArrayLitTyping() {
     // target, which is expensive for large unions and wasted when nothing is
     // fresh.
     keepFresh =
+      !arrLit.selector.isFreshInvalidated(subst) &&
       arrLit.freshElts.any(f -> f.isSome()) &&
       ArrayLitTyping::targetExpectsLiteral(subst, tenv, target);
     eltType = TType::bottom(arrLit.selector.pos());
@@ -394,6 +398,32 @@ class ArrayLitTyping() {
       arrayTy = ArrayLitTyping::arrayLitToArrayTType(tcenv.subst, tenv, arrLit);
       ArrayLitTyping::arrayLitCommitType(tcenv.subst, tenv, arrLit, arrayTy);
       arrayTy
+    }
+  }
+
+  // Invalidates fresh literal element precision on any uncommitted array
+  // literal at the head of `ty` when writing through an element index
+  // (`arr[0] = ...`), so subsequent tuple/array checks read the actual
+  // mutated `tupleElts` rather than stale `freshElts`.
+  static fun invalidateFreshForWrite(
+    tcenv: mutable TCEnv,
+    tenv: TEnv,
+    ty: TType,
+  ): void {
+    for (inst in ty.insts) {
+      inst match {
+      | arrLit @ TArrayLit _ ->
+        if (
+          ArrayLitTyping::arrayLitCommittedType(
+            tcenv.subst,
+            tenv,
+            arrLit,
+          ) is None()
+        ) {
+          arrLit.selector.invalidateFresh(tcenv.subst)
+        }
+      | _ -> void
+      }
     }
   }
 

@@ -437,7 +437,11 @@ mutable class TypeReadContext private {
     // A later legal growth of the target preserves every established element.
     introduction = this with {allowTargetGrowth => true};
     for (i in Range(0, elements.size())) {
-      actual = literal.freshElts[i].default(literal.tupleElts[i]);
+      actual = if (literal.selector.isFreshInvalidated(this.scratch)) {
+        literal.tupleElts[i]
+      } else {
+        literal.freshElts[i].default(literal.tupleElts[i])
+      };
       introduction.subtype(actual, elements[i]) match {
       | STOk() -> void
       | err @ STErrorOnTType _ ->

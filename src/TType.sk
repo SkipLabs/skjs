@@ -5842,6 +5842,16 @@ class ArrayLiteralSelector private (
   fun commit(owner: mutable Subst, tenv: TEnv, type: TType): void {
     owner.grow(tenv, this.binding, type, Covariant())
   }
+
+  // Marks the literal's fresh primitive element types as stale after an
+  // element-index write (`arr[0] = ...`) while uncommitted.
+  fun invalidateFresh(owner: mutable Subst): void {
+    owner.invalidateFresh(this.binding)
+  }
+
+  fun isFreshInvalidated(owner: readonly Subst): Bool {
+    owner.isFreshInvalidated(this.binding)
+  }
 }
 
 /* Array literal with delayed typing.
