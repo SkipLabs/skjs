@@ -558,14 +558,24 @@ mutable class Scope{
   // A direct object alias shares its source's lasting contents contract, not
   // just the source's current field refinements. Scalar/callable snapshots
   // without fields copy stable values and retain their narrower type.
-  mutable fun inheritAliasContract(alias: Name, source: Name): void {
+  mutable fun inheritAliasContract(
+    alias: Name,
+    source: Name,
+  ){
+    widenFresh: Bool = false,
+  }: void {
     this.maybeGetRef(source.value) match {
     | Some(
       (_, sourceRef),
     ) if (sourceRef.hasDeclaredContract && !sourceRef.type.isFieldFree()) ->
       aliasRef = this.refs.get(alias.value);
+      declaredType = if (widenFresh) {
+        sourceRef.declaredType.widenFreshClassInstances()
+      } else {
+        sourceRef.declaredType
+      };
       this.!refs[alias.value] = aliasRef with {
-        declaredType => sourceRef.declaredType,
+        declaredType,
         hasDeclaredContract => true,
         hasFieldRefinement => sourceRef.hasFieldRefinement,
       }

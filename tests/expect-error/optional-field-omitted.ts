@@ -255,13 +255,13 @@ function closedWithPrivateToReadonlyIndex(x: Closed<WithPrivateField>): {
 // ============================================================================
 
 // --- Unannotated mutable `let` bindings initialized with `new C()` ---
-// Currently pinned pre-fix: `let x = new KnownClass()` keeps the closed fresh
-// instance type, so reassigning a subclass fails.
+// Unannotated mutable `let`/`var` bindings widen a fresh `new C()` back to open
+// `C` (mirroring literal widening on `let`), so reassigning a subclass succeeds
+// while keeping `let x` open for soundness.
 
 function mutableLetReassignSubclass(cond: boolean): KnownClass {
   let x = new KnownClass();
   if (cond) {
-    // @skjs-expect-error Type is not assignable to the variable's type
     x = new KnownChild();
   }
   return x;
@@ -269,7 +269,6 @@ function mutableLetReassignSubclass(cond: boolean): KnownClass {
 
 function mutableLetTernaryReassignSubclass(cond: boolean): KnownClass {
   let x = cond ? new KnownClass() : new KnownClass();
-  // @skjs-expect-error Type is not assignable to the variable's type
   x = new KnownChild();
   return x;
 }
@@ -277,7 +276,6 @@ function mutableLetTernaryReassignSubclass(cond: boolean): KnownClass {
 function mutableLetFromConstReassignSubclass(): KnownClass {
   const c = new KnownClass();
   let x = c;
-  // @skjs-expect-error Type is not assignable to the variable's type
   x = new KnownChild();
   return x;
 }
@@ -288,8 +286,13 @@ class GenericKnownChild<T> extends GenericKnown<T> {
 
 function mutableLetGenericReassignSubclass(): GenericKnown<number> {
   let x = new GenericKnown<number>(1);
-  // @skjs-expect-error Type is not assignable to the variable's type
   x = new GenericKnownChild<number>(2);
+  return x;
+}
+
+function mutableLetWidensToOpenRejectsReadonlyOpt(): FooReadonly {
+  let x = new KnownClass();
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return x;
 }
 

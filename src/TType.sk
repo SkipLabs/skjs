@@ -152,6 +152,42 @@ class TType private {
     )
   }
 
+  // Widen fresh closed class instances (produced by `TEnv::newFreshOf` for
+  // `new C(...)`) back to open `C` when inferring the type of an unannotated
+  // mutable binding (`let x = new Base(); x = new Sub();`). Leaves `this.insts`
+  // untouched so explicit `Closed<Base>` (`TClosed`) and named aliases are
+  // never expanded or widened, and leaves explicitly closed `TObject`s
+  // (`unexpandedType = Closed<...>`) and non-class closed objects (`as const`)
+  // intact.
+  fun widenFreshClassInstances(): TType {
+    if (this.clauses.isEmpty()) return this;
+    clauses = this.clauses.mapSTypes(stypesOpt ->
+      stypesOpt.map(stypes ->
+        stypes.mapSTypes(stype ->
+          stype match {
+          | obj @ TObject _ if (
+            !(obj.unexpandedType is Some(TSInst(Name(_, "Closed"), _))) &&
+            obj.getBranches().any(b ->
+              b.isClosedObject() && b.classIds is Some _
+            )
+          ) ->
+            obj.mapWithUnexpanded(
+              b ->
+                if (b.classIds is Some _) {
+                  b.withoutNeverIndexes()
+                } else {
+                  b
+                },
+              obj.unexpandedType,
+            )
+          | other -> other
+          }
+        )
+      )
+    );
+    TType::create(this.pos, this.insts, clauses)
+  }
+
   // Mark `this`'s prototype methods for construction of class `owner`
   // (blocking virtual dispatch on overridable methods, blocking private
   // methods during field initializers, and tracking own private methods in
@@ -4866,6 +4902,15 @@ class TFields protected {
     isNeverIdx(this.stringIndex) &&
       isNeverIdx(this.symbolIndex) &&
       !hasDeclaredNumberIdx
+  }
+
+  // Strip the closed-object never indexes back to an open object branch.
+  fun withoutNeverIndexes(): TFields {
+    if (this.isClosedObject()) {
+      this with {stringIndex => None(), symbolIndex => None()}
+    } else {
+      this
+    }
   }
 
   // SKJS_WritablePatch<T> support: project this object branch to a closed
