@@ -205,17 +205,13 @@ fun testTypeofValuesAcyclicCrossModuleSameName(): void {
     ),
   ];
   errors = checkVirtualProject(sources);
-  mainErrors = errors["main.ts"];
-  // Pre-fix pin: typeofValues keys on bare mention string "val", so resolving
-  // `check: typeof val` falsely reports TS2502 when reaching a.ts's `val`.
-  SKTest.expectTrue(
-    mainErrors.any(e ->
-      e.contains(
-        "'val' is referenced directly or indirectly in its own type annotation",
-      )
-    ),
-    `expected pre-fix TS2502 error in main.ts, got:\n${mainErrors.join("\n")}`,
-  )
+  for (relPath => fileErrors in errors) {
+    SKTest.expectEq(
+      0,
+      fileErrors.size(),
+      `expected no errors in ${relPath}, got:\n${fileErrors.join("\n")}`,
+    )
+  }
 }
 
 @test
@@ -242,15 +238,11 @@ fun testCircularTypeDefThroughCrossModuleSameNameTypeof(): void {
   ];
   errors = checkVirtualProject(sources);
   mainErrors = errors["main.ts"];
-  // Pre-fix pin: requiresTypeDef's typeofVisited keys on bare "v", so it stops
-  // before reaching a.ts's `v: R` and misses TS2456 on `R`.
-  SKTest.expectFalse(
+  SKTest.expectTrue(
     mainErrors.any(e ->
       e.contains("Type alias 'R' circularly references itself")
     ),
-    `expected pre-fix check to miss TS2456 on R, got:\n${mainErrors.join(
-      "\n",
-    )}`,
+    `expected TS2456 on R in main.ts, got:\n${mainErrors.join("\n")}`,
   )
 }
 
