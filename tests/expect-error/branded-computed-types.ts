@@ -86,3 +86,51 @@ export function testBrandedNumMapped(m: BrandedNumMapped): string | undefined {
   // @skjs-expect-error Property '0' does not exist on this type
   return m[0];
 }
+
+// 3. Branded primitives in template literal types currently strip
+// `clause.brands` in `TEnv::templateHoleFrom` and silently widen/collapse to
+// unbranded string literals, patterns, or `string`.
+type BrandedPat = `#${string}` & { readonly [brand]: "Pat" };
+type BrandedTemplate = `${UserId}`;
+type BrandedPrefixStrTemplate = `id_${UserId}`;
+type BrandedNumTemplate = `${NumId}`;
+type BrandedLitTemplate = `${BrandedLit}`;
+type BrandedPrefixLitTemplate = `id_${BrandedLit}`;
+type BrandedPatTemplate = `${BrandedPat}`;
+// Plain `string` absorbs a branded string sibling (`${string | UserId}` is `string` in tsc).
+type BrandedUnionWithString = `${string | UserId}`;
+// Non-stringifiable branded primitive (`symbol & Brand`) still gets TS2322.
+// @skjs-expect-error Type 'SymId' is not assignable to type 'string | number | bigint | boolean | null | undefined'
+type BrandedSymTemplate = `${SymId}`;
+
+export function testBrandedTemplate(): BrandedTemplate {
+  return "plain";
+}
+
+export function testBrandedPrefixStrTemplate(): BrandedPrefixStrTemplate {
+  return "id_plain";
+}
+
+export function testBrandedNumTemplate(): BrandedNumTemplate {
+  return "123";
+}
+
+export function testBrandedLitTemplate(): BrandedLitTemplate {
+  return "a";
+}
+
+export function testBrandedPrefixLitTemplate(): BrandedPrefixLitTemplate {
+  return "id_a";
+}
+
+export function testBrandedPatTemplate(): BrandedPatTemplate {
+  return "#abc";
+}
+
+export function testBrandedUnionWithString(): BrandedUnionWithString {
+  return "plain";
+}
+
+export function testBrandedSymTemplate(_x: BrandedSymTemplate): void {
+  void _x;
+}
