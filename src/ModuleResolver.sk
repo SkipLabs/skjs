@@ -306,6 +306,12 @@ fun hasTsExtension(name: String): Bool {
     name.endsWith(".cts")
 }
 
+fun isDtsFile(fileName: String): Bool {
+  fileName.endsWith(".d.ts") ||
+    fileName.endsWith(".d.mts") ||
+    fileName.endsWith(".d.cts")
+}
+
 fun resolveName(
   fs: Fs,
   cwd: DPath,
@@ -578,9 +584,11 @@ fun splitBarePackageSpecifier(moduleName: String): ?(String, String) {
 }
 
 // Extract a string target from a package.json `exports` target value.
-// Follows condition objects by checking `"types"` first, then `"default"`,
-// recursing into nested condition objects (e.g. `{ "import": { "types": ... } }`
-// is intentionally out of scope per #611, only `types` and `default`).
+// Follows condition objects in priority order (`types`, `import`, `node`,
+// `default`, `require`), recursing into nested condition objects (supporting
+// dual ESM/CJS packages such as `{ "import": { "types": "./esm.d.mts" } }`).
+// An active condition explicitly mapped to `null` blocks resolution instead
+// of falling through to lower-priority conditions.
 private fun resolveExportTarget(val: JSON.Value): ?String {
   val match {
   | JSON.String(s) -> Some(s)
@@ -594,8 +602,9 @@ private fun resolveExportTarget(val: JSON.Value): ?String {
     };
     None()
   | obj @ JSON.Object _ ->
-    for (cond in Array["types", "default"]) {
+    for (cond in Array["types", "import", "node", "default", "require"]) {
       obj.maybeGet(cond) match {
+      | Some(JSON.Null()) -> return None()
       | Some(v) ->
         resolveExportTarget(v) match {
         | some @ Some(_) -> return some
