@@ -1,5 +1,5 @@
-// Pinning tests for field-refinement tracking in `evalAssertIs` and
-// `evalTypePred` (`narrowedExistingField`).
+// Tests for field-refinement tracking in `evalAssertIs` and `evalTypePred`
+// (`narrowedExistingField`).
 
 interface User {
   readonly name: string;
@@ -7,15 +7,14 @@ interface User {
 declare function assertUser(x: unknown): asserts x is User;
 
 // 1. Narrowing `unknown` -> `User` does not refine an existing field on `x`,
-//    so returning `x` should not project it back to `{}`.
+//    so returning `x` preserves `User`.
 function getUser(x: unknown): User {
   assertUser(x);
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return x;
 }
 
 // 2. Narrowing a nominal base class to a subclass adds subclass fields without
-//    strengthening any existing field of `BaseNode`, so returning `x` should work.
+//    strengthening any existing field of `BaseNode`, so returning `x` works.
 class BaseNode {
   readonly kind: string = "base";
 }
@@ -29,7 +28,6 @@ function assertSubNode(x: BaseNode): asserts x is SubNode {
 }
 function getSubNode(x: BaseNode): SubNode {
   assertSubNode(x);
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return x;
 }
 
@@ -49,12 +47,11 @@ declare function sideEffect(): void;
 function getBranchAAfterCall(x: BranchA | BranchB): BranchA {
   assertBranchA(x);
   sideEffect();
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return x;
 }
 
 // 4. Soundness: narrowing a `readonly` interface field via a type predicate
-//    must STILL mark a transient field refinement, because a mutable alias
+//    marks a transient field refinement, because a mutable alias
 //    (`MutableBox <: ReadonlyBox`) can mutate that field afterwards.
 interface ReadonlyBox {
   readonly value: string | null;
@@ -73,6 +70,7 @@ function exploitReadonlyAliasTypePred(): string {
   const r: ReadonlyBox = m;
   if (isReadyReadonly(r)) {
     m.value = null;
+    // @skjs-expect-error Type of returned value is not assignable to the function's return type
     return r.value;
   }
   return "";
