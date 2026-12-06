@@ -1,0 +1,92 @@
+// Regression tests for cross-module declaration-identity guards in TEnv:
+//   - subtypingHeadDepth (TypeDefinitionIdentity pairs vs mention strings)
+module SKJSTests;
+
+private fun checkVirtualProject(
+  sources: Array<(String, String)>,
+): Map<String, Array<String>> {
+  virtualEntries = sources.map(kv -> (`/virtual/${kv.i0}`, kv.i1));
+  fs = SKJS.OverlayFs{
+    underlying => SKJS.DiskFs(),
+    overlay => mkMem(virtualEntries),
+  };
+  context = SKStore.Context::mcreate{};
+  files =
+    SKJS.Files::create(
+      context,
+      fs,
+      "/virtual",
+      virtualEntries.map(kv -> kv.i0),
+      Array[Path.resolve("./import-stubs")],
+    ) |> expectFilesSuccess;
+  SKJS.writeConfig(
+    context,
+    SKJS.CheckerConfig{
+      errorHandling => SKJS.EHDefault(),
+      errorDetailConfig => SKJS.ErrorDetailConfig::default(),
+    },
+  );
+  checker = SKJS.Checker::create{context, fs, files}.fromSuccess();
+  checked = checker.checkFiles(context);
+  out = mutable Map<String, Array<String>>[];
+  for ((relPath, _) in sources) {
+    filePath = SKJS.FPath::create(SKJS.RootId::project, relPath);
+    rendered = checked
+      .getArray(context, filePath)
+      .flatMap(f -> f.errors)
+      .map(err -> checker.errorToString(context, err));
+    out.set(relPath, rendered)
+  };
+  out.chill()
+}
+
+@test
+fun testSubtypingHeadDepthDistinctCrossModuleSameAlias(): void {
+  // A finite 14-level chain of distinct generic interfaces across modules,
+  // each importing the next under the same local alias `N`. No declaration is
+  // ever revisited, so tsc --strict accepts `Chain1<1> <: Chain1<number>`.
+  files = mutable Vector<(String, String)>[];
+  for (i in Range(1, 14)) {
+    files.push(
+      (
+        `chain${i}.ts`,
+        `import type { Box as N } from "./chain${i + 1}.js";\n` +
+          "export interface Box<T> {\n" +
+          "  readonly v: N<T>;\n" +
+          "}\n",
+      ),
+    )
+  };
+  files.push(
+    (
+      "chain14.ts",
+      "export interface Box<T> {\n" + "  readonly leaf: T;\n" + "}\n",
+    ),
+  );
+  files.push(
+    (
+      "main.ts",
+      "import type { Box as Chain1 } from \"./chain1.js\";\n" +
+        "export function deepFiniteSameAliasChain(x: Chain1<1>): Chain1<number> {\n" +
+        "  return x;\n" +
+        "}\n",
+    ),
+  );
+  errors = checkVirtualProject(files.toArray());
+  mainErrors = errors["main.ts"];
+  // Pre-fix pin: subtypingHeadDepth is keyed by mention string `(N, N)` so
+  // this finite 14-level chain falsely hits kMaxSubtypingHeadDepth (12).
+  SKTest.expectEq(
+    1,
+    mainErrors.size(),
+    `expected 1 pre-fix TS2589 error, got ${mainErrors.size()}`,
+  );
+  SKTest.expectTrue(
+    mainErrors[0].contains(
+      "Type instantiation is excessively deep and possibly infinite",
+    ),
+    `unexpected diagnostic:\n${mainErrors[0]}`,
+  )
+}
+
+module end;
