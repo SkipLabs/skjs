@@ -1100,16 +1100,26 @@ fun testResolveStubsAtTypesSubpaths(): void {
   );
   stubs = Array[SKJS.DAbsolute::create("/stubs")];
 
-  // Pre-fix: atTypesPackageName returns None() for subpath imports.
+  // atTypesPackageName preserves subpaths for both unscoped and scoped packages.
   SKTest.expectEq(
     SKJS.resolveStubs(fs, stubs, "sub-pkg/sub/helper"),
-    SKJS.StubNotFound(),
-    "pre-fix: unscoped @types subpath not resolved",
+    SKJS.StubFound(
+      SKJS.FPath::create(
+        SKJS.RootId::stub(0),
+        "@types/sub-pkg/sub/helper.d.ts",
+      ),
+    ),
+    "unscoped @types subpath resolves",
   );
   SKTest.expectEq(
     SKJS.resolveStubs(fs, stubs, "@acme/scoped/utils"),
-    SKJS.StubNotFound(),
-    "pre-fix: scoped @types subpath not resolved",
+    SKJS.StubFound(
+      SKJS.FPath::create(
+        SKJS.RootId::stub(0),
+        "@types/acme__scoped/utils.d.ts",
+      ),
+    ),
+    "scoped @types subpath resolves",
   );
 }
 
