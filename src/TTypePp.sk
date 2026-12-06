@@ -423,6 +423,14 @@ mutable class TypePp{
     | TPrimUnit(k, _) -> this.out(level, margin, k.toString())
     | TPrimBool(None(), _) -> this.out(level, margin, TBool().toString())
     | TPrimBool(Some(b), _) -> this.out(level, margin, b.toString())
+    | TPrimSymbol(None(), _) -> this.out(level, margin, TSymbol().toString())
+    | TPrimSymbol(Some(arr), _) ->
+      rendered = arr
+        .values()
+        .map(lit -> TypePp::renderPrimLiteral(TSymbol(), lit))
+        .collect(Array)
+        .join(" | ");
+      this.out(level, margin, rendered)
     | TPrimValue(k, None(), _) -> this.out(level, margin, k.toString())
     | TPrimString(PDFull(), _) -> this.out(level, margin, TString().toString())
     | TPrimValue(k, Some(arr), _) ->
@@ -1365,12 +1373,14 @@ mutable class TypePp{
       if (branches.size() != 1) true else {
         TypePp::bareSignature(branches[0]).isSome()
       }
+    | TPrimSymbol(Some(arr), _)
     | TPrimValue(_, Some(arr), _)
     | TPrimString(PDLits(arr), _) ->
       arr.size() > 1
     | TPrimString(PDMixed(lits, pats), _) ->
       lits.map(l -> l.size()).default(0) + pats.size() > 1
     | TPrimBool _
+    | TPrimSymbol(None(), _)
     | TPrimValue(_, None(), _)
     | TPrimString(PDFull(), _)
     | TPrimUnit _ ->

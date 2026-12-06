@@ -2633,7 +2633,7 @@ extension class TypeChecker {
         ty match {
         | p @ TPrimString(_, _)
         | p @ TPrimValue(TNum(), _, _)
-        | p @ TPrimValue(TSymbol(), _, _) ->
+        | p @ TPrimSymbol _ ->
           res.push(p)
         | _ ->
           fatalError(
@@ -2857,7 +2857,7 @@ extension class TypeChecker {
             )
           }
         });
-        if (idxSType is TPrimValue(TSymbol(), _, _)) {
+        if (idxSType is TPrimSymbol _) {
           // Symbols mirror the string/number path below: a specific unique
           // symbol is a literal key (it names exactly one declared symbol
           // field, else falls back to the symbol index), while a general
@@ -3756,6 +3756,11 @@ extension class TypeChecker {
       | (TPrimUnit(TUndefined(), _), TPrimUnit(TUndefined(), _)) ->
         true
       | (TPrimBool(Some(b1), _), TPrimBool(Some(b2), _)) -> b1 == b2
+      | (TPrimSymbol(Some(lits1), _), TPrimSymbol(Some(lits2), _)) ->
+        (lits1.singleElt(), lits2.singleElt()) match {
+        | (Some(lit1), Some(lit2)) -> lit1.val == lit2.val
+        | _ -> false
+        }
       | (
         TPrimValue(kind1, Some(lits1), _),
         TPrimValue(kind2, Some(lits2), _),
@@ -4250,6 +4255,7 @@ extension class TypeChecker {
               | TPrimString(_, _) ->
                 !invalid = true
               | TPrimBool _
+              | TPrimSymbol _
               | TPrimValue _
               | TPrimUnit _ ->
                 !sawNoopPrimitive = true
@@ -4978,6 +4984,9 @@ extension class TypeChecker {
                 | TPrimBool(Some _, primPos) ->
                   !invalid = true;
                   TPrimBool::full(primPos)
+                | TPrimSymbol(Some _, primPos) ->
+                  !invalid = true;
+                  TPrimSymbol::full(primPos)
                 | TPrimString(PDLits _, primPos)
                 | TPrimString(PDMixed _, primPos) ->
                   !invalid = true;
@@ -7094,6 +7103,16 @@ extension class TypeChecker {
                 }
               } else {
                 indexBranch match {
+                | TPrimSymbol(None(), _) ->
+                  add(
+                    fields
+                      .nonSyntheticIndexForKeyKind(TSymbol())
+                      .map(field -> field.get)
+                      .default(TType::top(pos)),
+                  );
+                  for (field in fields.namedFieldsForKeyKind(TSymbol())) {
+                    add(field.get)
+                  }
                 | TPrimValue(kind, None(), _) ->
                   add(
                     fields
@@ -7170,7 +7189,8 @@ extension class TypeChecker {
             kind match {
             | TString() -> TPrimString::full(field.pos)
             | TBool() -> TPrimBool::full(field.pos)
-            | k @ TPrimValueOnlyKind _ -> TPrimValue::full(k, field.pos)
+            | TSymbol() -> TPrimSymbol::full(field.pos)
+            | k @ TPrimNumericKind _ -> TPrimValue::full(k, field.pos)
             },
           ),
         );
@@ -7751,6 +7771,7 @@ extension class TypeChecker {
                 stypes.mapSTypes(stype ->
                   stype match {
                   | TPrimBool(Some _, primPos) -> TPrimBool::full(primPos)
+                  | TPrimSymbol(Some _, primPos) -> TPrimSymbol::full(primPos)
                   | TPrimValue(k, Some _, primPos) ->
                     TPrimValue::full(k, primPos)
                   | TPrimString(_, primPos) -> TPrimString::full(primPos)
@@ -8325,7 +8346,7 @@ extension class TypeChecker {
           | Some(Some(_)) if (lits.isNone()) -> Some(None())
           | Some(Some(existing)) -> Some(lits.map(more -> existing.union(more)))
           }
-        | TPrimValue(TSymbol(), symLits, _) ->
+        | TPrimSymbol(symLits, _) ->
           !symLitsOpt = symLitsOpt match {
           | Some(None()) -> Some(None())
           | None() -> Some(symLits)

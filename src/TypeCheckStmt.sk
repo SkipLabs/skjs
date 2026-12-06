@@ -855,6 +855,7 @@ extension class TypeChecker {
     (cases, casesKnown) = condType
       .getSTypes(tcenv.subst, this, Covariant())
       .flatMap(stypes ~> stypes.singleElt()) match {
+    | Some(TPrimSymbol(Some(lits), _))
     | Some(TPrimValue(_, Some(lits), _))
     | Some(TPrimString(PDLits(lits), _)) ->
       (Map::mcreateFromIterator(lits.values().map(x -> (x.val, x.pos))), true)

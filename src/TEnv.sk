@@ -2940,7 +2940,7 @@ base class TEnv{
         uniqueId = `unique_symbol:${pos.fileName}:${pos.symbol}:${
           pos.relStart.value
         }:${displayName.default("")}`;
-        TType::single(TPrimValue::single(TSymbol(), uniqueId, pos))
+        TType::single(TPrimSymbol::single(uniqueId, pos))
       } else {
         fatalError(
           Array[
@@ -3092,7 +3092,7 @@ base class TEnv{
         | TPKNum() -> TPrimValue::number(pos)
         | TPKString() -> TPrimString::full(pos)
         | TPKBigInt() -> TPrimValue::bigint(pos)
-        | TPKSymbol() -> TPrimValue::symbol(pos)
+        | TPKSymbol() -> TPrimSymbol::full(pos)
         },
       )
     | TAObject(fields) ->
@@ -4327,8 +4327,7 @@ base class TEnv{
     symType.getSTypes(subst, this, Covariant()).flatMap(stypes ~>
       stypes.singleElt()
     ) match {
-    | Some(TPrimValue(TSymbol(), Some(lits), _)) ->
-      lits.singleElt().map(lit -> lit.val)
+    | Some(TPrimSymbol(Some(lits), _)) -> lits.singleElt().map(lit -> lit.val)
     | _ -> None()
     }
   }
@@ -4381,7 +4380,7 @@ base class TEnv{
             stype match {
             | TPrimString(PDFull(), _) -> !hasString = true
             | TPrimValue(TNum(), None(), _) -> !hasNumber = true
-            | TPrimValue(TSymbol(), None(), _) -> !hasSymbol = true
+            | TPrimSymbol(None(), _) -> !hasSymbol = true
             | _ -> !ok = false
             }
           }
@@ -4764,12 +4763,12 @@ base class TEnv{
             stype match {
             | TPrimString(PDFull(), _) -> !hasString = true
             | TPrimValue(TNum(), None(), _) -> !hasNumber = true
-            | TPrimValue(TSymbol(), None(), _) -> !hasSymbol = true
+            | TPrimSymbol(None(), _) -> !hasSymbol = true
             | TPrimString(PDLits(lits), _) ->
               for (lit in lits.values()) stringLiterals.push(lit.val)
             | TPrimValue(TNum(), Some(lits), _) ->
               for (lit in lits.values()) numberLiterals.push(lit.val)
-            | TPrimValue(TSymbol(), Some(lits), _) ->
+            | TPrimSymbol(Some(lits), _) ->
               for (lit in lits.values()) symbolLiterals.push(lit.val)
             // Any other primitive/object shape is unsupported, including
             // future additions until their key semantics are supplied here.
@@ -5146,9 +5145,13 @@ base class TEnv{
         | Some(stypes) ->
           for (stype in stypes) {
             stype match {
-            | TPrimValue(TBool(), None(), p) ->
-              emitSType(TPrimValue::single(TBool(), "false", p), clause.brands);
-              emitSType(TPrimValue::single(TBool(), "true", p), clause.brands)
+            | TPrimBool(None(), p) ->
+              emitSType(TPrimBool::single(false, p), clause.brands);
+              emitSType(TPrimBool::single(true, p), clause.brands)
+            | TPrimSymbol(Some(lits), p) ->
+              for (lit in lits.values()) {
+                emitSType(TPrimSymbol::single(lit.val, p), clause.brands)
+              }
             | TPrimValue(kind, Some(lits), p) ->
               for (lit in lits.values()) {
                 emitSType(
@@ -5329,7 +5332,7 @@ base class TEnv{
     if (shape.hasSymbol) {
       sourceKeys.push(
         (
-          TType::single(TPrimValue::symbol(boundName.pos)),
+          TType::single(TPrimSymbol::full(boundName.pos)),
           homMods.symbolIndexReadonly,
           false,
         ),
@@ -5365,7 +5368,7 @@ base class TEnv{
         .default(HomomorphicMemberModifiers(false, false));
       sourceKeys.push(
         (
-          TType::single(TPrimValue::single(TSymbol(), sym, boundName.pos)),
+          TType::single(TPrimSymbol::single(sym, boundName.pos)),
           mod.isReadonly,
           mod.isOptional,
         ),
@@ -5860,7 +5863,7 @@ base class TEnv{
                     valTy = this.canonicalizeNeverIndexValue(
                       tcenvb,
                       evalValueForKey(
-                        TType::single(TPrimValue::symbol(boundName.pos)),
+                        TType::single(TPrimSymbol::full(boundName.pos)),
                       ),
                     );
                     indexes.push(
@@ -5928,7 +5931,7 @@ base class TEnv{
                       .default(HomomorphicMemberModifiers(false, false));
                     valTy = evalValueForKey(
                       TType::single(
-                        TPrimValue::single(TSymbol(), uniqueId, boundName.pos),
+                        TPrimSymbol::single(uniqueId, boundName.pos),
                       ),
                     );
                     field = TField::create{
@@ -7403,7 +7406,7 @@ base class TEnv{
         Array[
           TType::single(TPrimString::full(pos)),
           TType::single(TPrimValue::number(pos)),
-          TType::single(TPrimValue::symbol(pos)),
+          TType::single(TPrimSymbol::full(pos)),
         ],
       )
     };
@@ -7423,10 +7426,10 @@ base class TEnv{
       )
     };
     if (memberAllSymbols) {
-      resultTys.push(TType::single(TPrimValue::symbol(pos)))
+      resultTys.push(TType::single(TPrimSymbol::full(pos)))
     } else {
       PrimLiterals::ofSet(memberSymbols, pos).each(symLits ->
-        resultTys.push(TType::single(TPrimValue(TSymbol(), Some(symLits), pos)))
+        resultTys.push(TType::single(TPrimSymbol(Some(symLits), pos)))
       )
     };
     TType::unionStructuralN(pos, resultTys)
@@ -7871,11 +7874,11 @@ base class TEnv{
         stype match {
         | TPrimString(PDFull(), _) -> !hasString = true
         | TPrimValue(TNum(), None(), _) -> !hasNumber = true
-        | TPrimValue(TSymbol(), None(), _) -> !hasSymbol = true
+        | TPrimSymbol(None(), _) -> !hasSymbol = true
         | TPrimString(PDLits(lits), _)
         | TPrimValue(TNum(), Some(lits), _) ->
           for (lit in lits.values()) litKeys.push(lit.val)
-        | TPrimValue(TSymbol(), Some(lits), _) ->
+        | TPrimSymbol(Some(lits), _) ->
           for (lit in lits.values()) symKeys.push(lit.val)
         | _ ->
           fatalError(

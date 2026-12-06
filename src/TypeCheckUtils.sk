@@ -320,7 +320,7 @@ extension class TypeChecker {
     pos: PosRange,
     msg: String,
     ty: TType,
-  ): TPrimValueOnlyKind {
+  ): TPrimNumericKind {
     ty.getSTypes(tcenv.subst, this, Covariant()).flatMap(stypes ~>
       stypes.singleElt()
     ) match {

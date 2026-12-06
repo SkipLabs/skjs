@@ -346,10 +346,7 @@ extension class TypeChecker {
     };
     typeStr match {
     | "symbol" ->
-      narrowPrim(
-        x -> x is TPrimValue(TSymbol(), _, _),
-        TPrimValue::symbol(typePos),
-      )
+      narrowPrim(x -> x is TPrimSymbol _, TPrimSymbol::full(typePos))
     | "string" ->
       narrowPrim(x -> x is TPrimString(_, _), TPrimString::full(typePos))
     | "number" ->
@@ -466,7 +463,7 @@ extension class TypeChecker {
       this.setLocalFlatMap(tcenv, local, default, filterMap);
       if (!target) {
         excludedOpt = typeStr match {
-        | "symbol" -> Some(TType::single(TPrimValue::symbol(typePos)))
+        | "symbol" -> Some(TType::single(TPrimSymbol::full(typePos)))
         | "string" -> Some(TType::single(TPrimString::full(typePos)))
         | "number" -> Some(TType::single(TPrimValue::number(typePos)))
         | "bigint" -> Some(TType::single(TPrimValue::bigint(typePos)))

@@ -598,6 +598,9 @@ extension class STypes {
 
             | (p1 @ TPrimBool _, p2 @ TPrimBool _) -> TPrimBool::inter(p1, p2)
 
+            | (p1 @ TPrimSymbol _, p2 @ TPrimSymbol _) ->
+              TPrimSymbol::inter(p1, p2)
+
             | (p1 @ TPrimValue _, p2 @ TPrimValue _) ->
               TPrimValue::inter(p1, p2)
 
@@ -749,6 +752,8 @@ extension base class SType {
       false
     | (prim1 @ TPrimBool _, prim2 @ TPrimBool _) ->
       TPrimBool::inter(prim1, prim2).isSome()
+    | (prim1 @ TPrimSymbol _, prim2 @ TPrimSymbol _) ->
+      TPrimSymbol::inter(prim1, prim2).isSome()
     | (prim1 @ TPrimValue _, prim2 @ TPrimValue _) ->
       TPrimValue::inter(prim1, prim2).isSome()
     | (prim1 @ TPrimString _, prim2 @ TPrimString _) ->
@@ -1044,6 +1049,17 @@ extension class TPrimBool {
     | (_, None()) -> Some(t1)
     | (Some(b1), Some(b2)) if (b1 == b2) -> Some(t1)
     | (Some _, Some _) -> None()
+    }
+  }
+}
+
+extension class TPrimSymbol {
+  static fun inter(t1: TPrimSymbol, t2: TPrimSymbol): ?TPrimSymbol {
+    (t1.literals, t2.literals) match {
+    | (None(), _) -> Some(t2)
+    | (_, None()) -> Some(t1)
+    | (Some(lits1), Some(lits2)) ->
+      lits1.inter(lits2).map(lits -> TPrimSymbol(Some(lits), t1.pos))
     }
   }
 }
