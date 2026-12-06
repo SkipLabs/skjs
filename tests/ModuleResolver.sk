@@ -1187,4 +1187,82 @@ fun testResolveStubsExportsNullPatternAndTieBreak(): void {
   );
 }
 
+@test
+fun testExportsNestedConditionsAndMtsLoading(): void {
+  stubs = Array[SKJS.DAbsolute::create("/stubs")];
+
+  fsCond = mkStubMem(
+    Array[
+      (
+        "/stubs/dual-esm/package.json",
+        `{
+          "exports": {
+            ".": {
+              "import": {
+                "types": "./lib/esm.d.mts",
+                "default": "./lib/esm.mjs"
+              },
+              "require": {
+                "types": "./lib/cjs.d.cts",
+                "default": "./lib/cjs.cjs"
+              }
+            }
+          }
+        }`,
+      ),
+      ("/stubs/dual-esm/lib/esm.d.mts", `export declare const m: "esm";`),
+      ("/stubs/dual-esm/lib/cjs.d.cts", `export declare const m: "cjs";`),
+      (
+        "/stubs/cjs-only/package.json",
+        `{"exports": {".": {"require": {"types": "./lib/cjs.d.cts"}}}}`,
+      ),
+      ("/stubs/cjs-only/lib/cjs.d.cts", `export declare const c: "cjs";`),
+      (
+        "/stubs/node-cond/package.json",
+        `{"exports": {".": {"node": {"types": "./lib/node.d.ts"}}}}`,
+      ),
+      ("/stubs/node-cond/lib/node.d.ts", `export declare const n: "node";`),
+    ],
+  );
+
+  // Pre-fix: only 'types' and 'default' conditions are checked.
+  SKJS.resolveStubs(fsCond, stubs, "dual-esm") match {
+  | SKJS.StubError(msg) ->
+    SKTest.expectTrue(
+      msg.contains("is not defined by 'exports'"),
+      `unexpected error: ${msg}`,
+    )
+  | other ->
+    SKTest.fail(`pre-fix: expected StubError for import cond, got ${other}`)
+  };
+  SKJS.resolveStubs(fsCond, stubs, "cjs-only") match {
+  | SKJS.StubError(msg) ->
+    SKTest.expectTrue(
+      msg.contains("is not defined by 'exports'"),
+      `unexpected error: ${msg}`,
+    )
+  | other ->
+    SKTest.fail(`pre-fix: expected StubError for require cond, got ${other}`)
+  };
+  SKJS.resolveStubs(fsCond, stubs, "node-cond") match {
+  | SKJS.StubError(msg) ->
+    SKTest.expectTrue(
+      msg.contains("is not defined by 'exports'"),
+      `unexpected error: ${msg}`,
+    )
+  | other ->
+    SKTest.fail(`pre-fix: expected StubError for node cond, got ${other}`)
+  };
+
+  // Pre-fix: isTsFile does not recognize .mts/.cts (or .d.mts/.d.cts).
+  SKTest.expectFalse(
+    SKJS.isTsFile("esm.d.mts"),
+    "pre-fix: .d.mts not recognized by isTsFile",
+  );
+  SKTest.expectFalse(
+    SKJS.isTsFile("cjs.d.cts"),
+    "pre-fix: .d.cts not recognized by isTsFile",
+  );
+}
+
 module end;
