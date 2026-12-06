@@ -769,21 +769,17 @@ declare function roIdxTuple<K extends readonly [{ [k: string]: number }]>(
 declare function mutIdxTuple<K extends [{ [k: string]: number }]>(x: K): K;
 
 function roIdxTupleFreshObjLit(): void {
-  // @skjs-expect-error Argument is not assignable to the parameter's type
-  // @skjs-expect-error-line2 Type '{ a: number; }'
-  // @skjs-expect-error-line3 is not assignable to type '{ get a(): number; set a(v: number); [k: string]: number; }'
-  // @skjs-expect-error-line4 Missing index signature 'k' in source type
   const r = roIdxTuple([{ a: 1 }]);
   const okIdx: [{ [k: string]: number }] = r;
-  const okProp: [{ a: number }] = r;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  const badLit: [{ a: 1 }] = r;
 }
 function mutIdxTupleFreshObjLit(): void {
-  // @skjs-expect-error Argument is not assignable to the parameter's type
-  // @skjs-expect-error-line2 Type '{ a: number; }'
-  // @skjs-expect-error-line3 is not assignable to type '{ [k: string]: number; }'
-  // @skjs-expect-error-line4 Missing index signature 'k' in source type
   const r = mutIdxTuple([{ a: 1 }]);
   const okIdx: [{ [k: string]: number }] = r;
+  // Mutable outer tuple allows `x[0] = { b: 2 }`, so `a` cannot be guaranteed.
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  const badProp: [{ a: number }] = r;
 }
 
 // Additional edge cases: explicit type arguments, null/undefined elements,

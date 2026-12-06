@@ -902,6 +902,11 @@ class ArrayLitTyping() {
           // commitment variables are not candidates, so they still commit
           // normally. The flag is push/popped so the binding of `tvar` below
           // -- and any enclosing check -- is unaffected.
+          // Snapshot bindings before checking the tuple arm so `subst.grow`
+          // seals synthetic object-literal index signatures freshly bound by
+          // the constraint check instead of stripping them (mirroring
+          // `TTypeSubtyping.sk`'s constrained-TVar check).
+          boundBeforeConstraint = Some(subst.bindingsForExport());
           wasFreezing = subst.freezeCandidates;
           subst.!freezeCandidates = true;
           // For covariant (readonly) tuple arms, first try inferring the
@@ -923,7 +928,13 @@ class ArrayLitTyping() {
           argTupleOpt match {
           | Some(argTuple) ->
             subst.!freezeCandidates = wasFreezing;
-            subst.grow(tenv, tvar, argTuple, Contravariant());
+            subst.grow(
+              tenv,
+              tvar,
+              argTuple,
+              Contravariant(),
+              boundBeforeConstraint,
+            );
             return Some(STOk())
           | None() -> void
           };
@@ -941,7 +952,23 @@ class ArrayLitTyping() {
               targetElts,
               false,
             );
-            subst.grow(tenv, tvar, committedTy, Contravariant());
+            // Seal synthetic object-literal index signatures freshly bound on
+            // `arrLit`'s elements by `checkTupleTarget` before they escape;
+            // `committedTy` carries `targetElts` rather than `arrLit.tupleElts`,
+            // so `subst.grow` below alone would not visit them.
+            _ = subst.stripEscapedSynthetics(
+              tenv,
+              tvar,
+              u1,
+              boundBeforeConstraint,
+            );
+            subst.grow(
+              tenv,
+              tvar,
+              committedTy,
+              Contravariant(),
+              boundBeforeConstraint,
+            );
             return Some(STOk())
           | STError _ ->
             // Not necessarily a rejection: the element check runs frozen, so
