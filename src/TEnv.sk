@@ -201,6 +201,11 @@ base class TEnv{
   // `[T[P]]`, `() => T[P]`, etc.).
   exactHomomorphicValue: Bool = false,
 
+  // When `Some(boundKey)`, `exactHomomorphicValue` only applies to `TAGet`
+  // whose key AST is that bare bound mapped-type key parameter (`K`), so
+  // unrelated literal-key lookups like `T["a"]` keep their `| undefined`.
+  exactHomomorphicKey: ?String = None(),
+
   // When expanding a type definition, we don't want to recursively
   // get all the type instances of a type, we only want to go one
   // level deep. Concretely, consider the following type:
@@ -3397,10 +3402,21 @@ base class TEnv{
         false,
       )
     | TAGet(tyObj, tyKey) ->
-      innerEnv = this with {exactHomomorphicValue => false};
+      innerEnv = this with {
+        exactHomomorphicValue => false,
+        exactHomomorphicKey => None(),
+      };
       objType = innerEnv.normalize(tcenvb, tyObj);
       keyType = innerEnv.normalize(tcenvb, tyKey);
-      omitOptionalUndefined = this.exactHomomorphicValue;
+      keyMatchesMapped = this.exactHomomorphicKey match {
+      | None() -> true
+      | Some(boundKey) ->
+        tyKey.value match {
+        | TAInst(n, targs) -> targs.isEmpty() && n.value == boundKey
+        | _ -> false
+        }
+      };
+      omitOptionalUndefined = this.exactHomomorphicValue && keyMatchesMapped;
       this.materializeReadContext<TType>(
         tcenvb,
         pos,
@@ -3438,7 +3454,11 @@ base class TEnv{
     types: Array<Type>,
   ): TType {
     invariant(strings.size() == types.size() + 1);
-    holeTypes = types.map(ty -> this.normalize(tcenvb, ty));
+    innerEnv = this with {
+      exactHomomorphicValue => false,
+      exactHomomorphicKey => None(),
+    };
+    holeTypes = types.map(ty -> innerEnv.normalize(tcenvb, ty));
     holes = this.materializeReadContext<Array<TemplateHole>>(
       tcenvb,
       pos,
@@ -5834,8 +5854,18 @@ base class TEnv{
                     | Some(FNRemove _) -> false
                     | None() -> srcIsOptional
                     };
-                  evalValueForKey = (keyTy: TType) -> {
-                    keyEnv = this with {exactHomomorphicValue => isHomomorphic};
+                  evalValueForKey = (keyTy: TType, srcIsOptional: Bool) -> {
+                    useExact =
+                      isHomomorphic &&
+                      (srcIsOptional || resolveOptional(srcIsOptional));
+                    keyEnv = this with {
+                      exactHomomorphicValue => useExact,
+                      exactHomomorphicKey => if (useExact) {
+                        Some(boundName.value)
+                      } else {
+                        None()
+                      },
+                    };
                     !keyEnv.bindings[boundName.value] = keyTy;
                     !keyEnv.tparamKeyOfTargets = keyEnv.tparamKeyOfTargets.remove(
                       boundName.value,
@@ -5850,6 +5880,7 @@ base class TEnv{
                       tcenvb,
                       evalValueForKey(
                         TType::single(TPrimString::full(boundName.pos)),
+                        true,
                       ),
                     );
                     indexes.push(
@@ -5879,6 +5910,7 @@ base class TEnv{
                       tcenvb,
                       evalValueForKey(
                         TType::single(TPrimNum::full(boundName.pos)),
+                        true,
                       ),
                     );
                     indexes.push(
@@ -5908,6 +5940,7 @@ base class TEnv{
                       tcenvb,
                       evalValueForKey(
                         TType::single(TPrimSymbol::full(boundName.pos)),
+                        true,
                       ),
                     );
                     indexes.push(
@@ -5937,6 +5970,7 @@ base class TEnv{
                       .default(HomomorphicMemberModifiers(false, false));
                     valTy = evalValueForKey(
                       TType::single(TPrimString::single(litVal, boundName.pos)),
+                      srcMod.isOptional,
                     );
                     key = FieldNameString(litVal);
                     fieldsMap![key] = static::mergeMappedField(
@@ -5956,6 +5990,7 @@ base class TEnv{
                       .default(HomomorphicMemberModifiers(false, false));
                     valTy = evalValueForKey(
                       TType::single(TPrimNum::single(litVal, boundName.pos)),
+                      srcMod.isOptional,
                     );
                     key = FieldNameString(litVal);
                     fieldsMap![key] = static::mergeMappedField(
@@ -5975,6 +6010,7 @@ base class TEnv{
                       TType::single(
                         TPrimSymbol::single(uniqueId, boundName.pos),
                       ),
+                      srcMod.isOptional,
                     );
                     field = TField::create{
                       pos => boundName.pos,
