@@ -207,16 +207,15 @@ function mapConstraintMismatch(a: Map<string, 5>): void {
 
 // #672 follow-up edge cases in arrayShorthand / tupleShorthand:
 
-// Well-known Symbol.* other than Symbol.iterator (e.g. Symbol.toStringTag)
-// shares the same `constant(Symbol)` prefix as Symbol.iterator; currently
-// hasOnlyArrayProtocolExtras accepts it, so both sides print identically.
+// Extra well-known Symbol.* (e.g. Symbol.toStringTag) must keep the object
+// form instead of being hidden alongside Symbol.iterator.
 declare function arrExtraWellKnownSym<
   K extends Array<0 | 1> & { [Symbol.toStringTag]: string },
 >(x: K): K;
 function arrayExtraWellKnownSymbol(arg: Array<0 | 1>): void {
   // @skjs-expect-error Argument is not assignable to the parameter's type
   // @skjs-expect-error-line2 Type '(0 | 1)[]'
-  // @skjs-expect-error-line3 is not assignable to type '(0 | 1)[]'
+  // @skjs-expect-error-line3 is not assignable to type {
   const r = arrExtraWellKnownSym(arg);
 }
 
@@ -226,63 +225,60 @@ declare function tupleExtraWellKnownSym<
 function tupleExtraWellKnownSymbol(arg: [0, 1]): void {
   // @skjs-expect-error Argument is not assignable to the parameter's type
   // @skjs-expect-error-line2 Type '[0, 1]'
-  // @skjs-expect-error-line3 is not assignable to type '[0, 1]'
+  // @skjs-expect-error-line3 is not assignable to type {
   const r = tupleExtraWellKnownSym(arg);
 }
 
-// ReadonlyArray intersected with a mutable-only Array method name (`push`):
-// currently arrayShorthand allows all mutable Array method names even when
-// isReadonly is true, hiding `push: string`.
+// ReadonlyArray intersected with a mutable-only Array method name (`push`)
+// keeps the object form so `push: string` is not hidden.
 declare function roArrExtraPush<
   K extends ReadonlyArray<0 | 1> & { push: string },
 >(x: K): K;
 function readonlyArrayExtraPush(arg: ReadonlyArray<0 | 1>): void {
   // @skjs-expect-error Argument is not assignable to the parameter's type
   // @skjs-expect-error-line2 Type 'readonly (0 | 1)[]'
-  // @skjs-expect-error-line3 is not assignable to type 'readonly (0 | 1)[]'
+  // @skjs-expect-error-line3 is not assignable to type {
   const r = roArrExtraPush(arg);
 }
 
-// Readonly tuple intersected with a mutable-tuple-only method name (`concat`):
-// currently tupleShorthand allows SKJS_ArrayAndTupleBase methods even on
-// readonly tuples, hiding `concat: string`.
+// Readonly tuple intersected with a mutable-tuple-only method name (`concat`)
+// keeps the object form so `concat: string` is not hidden.
 declare function roTupleExtraConcat<
   K extends readonly [0, 1] & { concat: string },
 >(x: K): K;
 function readonlyTupleExtraConcat(arg: readonly [0, 1]): void {
   // @skjs-expect-error Argument is not assignable to the parameter's type
   // @skjs-expect-error-line2 Type 'readonly [0, 1]'
-  // @skjs-expect-error-line3 is not assignable to type 'readonly [0, 1]'
+  // @skjs-expect-error-line3 is not assignable to type {
   const r = roTupleExtraConcat(arg);
 }
 
-// Empty readonly tuple constraint: currently tupleShorthand returns
-// isReadonly=false when arity is 0, printing `'[]'` instead of `'readonly []'`.
+// Empty readonly tuple constraint renders as `'readonly []'`.
 declare function roEmptyTuple<K extends readonly []>(x: K): K;
 function readonlyEmptyTupleConstraint(): void {
   // @skjs-expect-error Argument is not assignable to the parameter's type
   // @skjs-expect-error-line2 Type '5'
-  // @skjs-expect-error-line3 is not assignable to type '[]'
+  // @skjs-expect-error-line3 is not assignable to type 'readonly []'
   const r = roEmptyTuple(5);
 }
 
-// Tuple with asymmetric positional setter (`get 0(): 0; set 0(v: number)`):
-// currently tupleShorthand ignores `field.set` and prints `'[... & ..., 1]'`.
+// Tuple with asymmetric positional setter (`get 0(): 0; set 0(v: number)`)
+// keeps the object form rather than hiding the setter mismatch.
 declare function tupleAsymmetricPos<K extends [0, 1] & { 0: number }>(x: K): K;
 function tupleAsymmetricPositional(arg: [0, 1]): void {
   // @skjs-expect-error Argument is not assignable to the parameter's type
   // @skjs-expect-error-line2 Type '[0, 1]'
-  // @skjs-expect-error-line3 is not assignable to type '[... & ..., 1]'
+  // @skjs-expect-error-line3 is not assignable to type {
   const r = tupleAsymmetricPos(arg);
 }
 
-// Tuple with mutable `length: 2` or mutable number index: currently
-// tupleShorthand ignores `length`'s mutability and `fields.numberIndex`.
+// Tuple with mutable `length: 2` or mutable number index keeps the object
+// form rather than hiding the mutability difference.
 declare function tupleMutableLength<K extends [0, 1] & { length: 2 }>(x: K): K;
 function tupleMutableLengthMember(arg: [0, 1]): void {
   // @skjs-expect-error Argument is not assignable to the parameter's type
   // @skjs-expect-error-line2 Type '[0, 1]'
-  // @skjs-expect-error-line3 is not assignable to type '[0, 1]'
+  // @skjs-expect-error-line3 is not assignable to type {
   const r = tupleMutableLength(arg);
 }
 
@@ -292,18 +288,18 @@ declare function tupleMutableNumIdx<K extends [0, 1] & { [n: number]: 0 | 1 }>(
 function tupleMutableNumberIndex(arg: [0, 1]): void {
   // @skjs-expect-error Argument is not assignable to the parameter's type
   // @skjs-expect-error-line2 Type '[0, 1]'
-  // @skjs-expect-error-line3 is not assignable to type '[0, 1]'
+  // @skjs-expect-error-line3 is not assignable to type {
   const r = tupleMutableNumIdx(arg);
 }
 
-// Mutable Array with a mutable protocol method (`push` is readonly on Array):
-// currently arrayShorthand does not check that protocol methods stay readonly.
+// Mutable Array with a mutable protocol method (`push` is readonly on Array)
+// keeps the object form.
 declare function arrMutablePush<
   K extends Array<0 | 1> & { push: (elt: 0 | 1) => void },
 >(x: K): K;
 function arrayMutablePushMember(arg: Array<0 | 1>): void {
   // @skjs-expect-error Argument is not assignable to the parameter's type
   // @skjs-expect-error-line2 Type '(0 | 1)[]'
-  // @skjs-expect-error-line3 is not assignable to type '(0 | 1)[]'
+  // @skjs-expect-error-line3 is not assignable to type {
   const r = arrMutablePush(arg);
 }
