@@ -3746,7 +3746,9 @@ base class TEnv{
             | TPrimBigInt(Some(lits), _) ->
               // Exact at any magnitude, unlike a number.
               if (clause.brands.isEmpty()) {
-                for (lit in lits.values()) values.push(lit.val.toDecimalString())
+                for (lit in lits.values()) {
+                  values.push(lit.val.toDecimalString())
+                }
               }
             | TPrimBool(None(), _) ->
               if (clause.brands.isEmpty()) {
@@ -4310,6 +4312,7 @@ base class TEnv{
       propertyName,
       baseType.getSTypes(subst, this, Covariant()),
       obj -> obj.getType(subst, this, propertyName.value, pos),
+      name -> this.newObject(subst, name, Array[]),
       type -> this.extractedMethodType(subst, type),
       () -> quoteRenderedType(prettyPrintType(false, baseType, subst, this)),
     )
@@ -4319,12 +4322,31 @@ base class TEnv{
     propertyName: Name,
     types: ?STypes,
     member: TObject -> TType,
+    boxedClass: Name -> TObject,
     extractMethod: TType -> TType,
     describeBase: () -> String,
   ): TType {
-    types.flatMap(sTypes -> sTypes.singleElt()) match {
-    | Some(obj @ TObject _) -> extractMethod(member(obj))
-    | _ ->
+    objsOpt = types match {
+    | Some(sTypes) if (!sTypes.isEmpty()) ->
+      objs = mutable Vector<TObject>[];
+      ok = true;
+      for (stype in sTypes) {
+        stype match {
+        | obj @ TObject _ -> objs.push(obj)
+        | prim @ TPrimBoxable _ -> objs.push(boxedClass(prim.asClassName()))
+        | TPrimUnit _ ->
+          !ok = false;
+          break void
+        }
+      };
+      if (ok) Some(objs) else None()
+    | _ -> None()
+    };
+    objsOpt match {
+    | Some(objs) ->
+      resultTys = objs.map(obj -> extractMethod(member(obj)));
+      TType::unionStructuralN(propertyName.pos, resultTys)
+    | None() ->
       fatalError(
         Array[
           (
