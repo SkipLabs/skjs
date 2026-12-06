@@ -73,13 +73,43 @@ fun testSubtypingHeadDepthDistinctCrossModuleSameAlias(): void {
     ),
   );
   errors = checkVirtualProject(files.toArray());
+  for (relPath => fileErrors in errors) {
+    SKTest.expectEq(
+      0,
+      fileErrors.size(),
+      `expected no errors in ${relPath}, got:\n${fileErrors.join("\n")}`,
+    )
+  }
+}
+
+@test
+fun testSubtypingHeadDepthGrowingCycleThroughReexportAliases(): void {
+  // Growing mutually-recursive aliases still trip TS2589 when referenced
+  // through renamed re-export aliases across modules.
+  sources = Array[
+    (
+      "defs.ts",
+      "export type MutualA<T> = { v: MutualA<MutualB<T>>; w: T };\n" +
+        "export type MutualB<T> = { v: MutualB<MutualA<T>>; w: T };\n",
+    ),
+    (
+      "reexport.ts",
+      "export type { MutualA as AliasA, MutualB as AliasB } from \"./defs.js\";\n",
+    ),
+    (
+      "main.ts",
+      "import type { AliasA, AliasB } from \"./reexport.js\";\n" +
+        "export function useMutual(x: AliasA<string>): AliasB<string> {\n" +
+        "  return x;\n" +
+        "}\n",
+    ),
+  ];
+  errors = checkVirtualProject(sources);
   mainErrors = errors["main.ts"];
-  // Pre-fix pin: subtypingHeadDepth is keyed by mention string `(N, N)` so
-  // this finite 14-level chain falsely hits kMaxSubtypingHeadDepth (12).
   SKTest.expectEq(
     1,
     mainErrors.size(),
-    `expected 1 pre-fix TS2589 error, got ${mainErrors.size()}`,
+    `expected 1 TS2589 error in main.ts, got ${mainErrors.size()}`,
   );
   SKTest.expectTrue(
     mainErrors[0].contains(
