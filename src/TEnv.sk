@@ -5498,6 +5498,7 @@ base class TEnv{
       (srcKeyTy, srcRo, srcOpt) = entry;
       envForKey = this with {
         bindings => this.bindings.set(boundName.value, srcKeyTy),
+        tparamKeyOfTargets => this.tparamKeyOfTargets.remove(boundName.value),
       };
       asEnv = envForKey with {allowConcreteConditional => true};
       remappedTy = asEnv.normalize(tcenvb, asType);

@@ -44,9 +44,9 @@ export function testSelfExtKey(): keyof EmptyFromSelfExt {
 }
 
 // 3. Shadowing an outer `K extends keyof T` as the mapped key of a mapped type
-// with an `as` clause currently leaves `K` in `tparamKeyOfTargets` while
-// normalizing `asType`, causing `{ [Q in K]: number }` inside `as` to inherit
-// `Outer.a?: number` and silently drop `"kept"`.
+// with an `as` clause clears `K` from `tparamKeyOfTargets` before evaluating
+// `asType`, so `{ [Q in K]: number }` inside `as` does not inherit `Outer`'s
+// optionality and preserves `"kept"`.
 type OuterWithOpt = { readonly a?: number; b: string };
 type ShadowInAs<T, K extends keyof T> = {
   [K in "a" as { [Q in K]: number } extends { a: number }
@@ -55,12 +55,15 @@ type ShadowInAs<T, K extends keyof T> = {
 };
 type ShadowedRes = ShadowInAs<OuterWithOpt, keyof OuterWithOpt>;
 
+export function testShadowInAsOk(): ShadowedRes {
+  return { kept: 1 };
+}
+
 export function testShadowInAsMissing(): ShadowedRes {
-  // Currently accepted because `ShadowedRes` silently collapsed to `{}`.
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return {};
 }
 
 export function testShadowInAsKey(): keyof ShadowedRes {
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return "kept";
 }
