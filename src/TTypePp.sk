@@ -411,10 +411,29 @@ mutable class TypePp{
       // A distributed spread or union can legitimately carry thousands of
       // branches (up to kMaxObjectBranches); render only the first few so a
       // failing subtype check doesn't produce a megabyte-scale diagnostic.
+      // Sort branches by their compact display string so branch order does not
+      // depend on `TFields`'s hash-derived `ArraySet` ordering; cap before
+      // sorting only when huge so large unions stay cheap.
       branches = obj.getBranches();
-      for (i => fields in branches) {
+      orderedBranches = if (
+        branches.size() > 1 &&
+        branches.size() <= kMaxPrintedObjectBranches
+      ) {
+        this.sortByDisplay(
+          branches.values(),
+          (pp, probeMargin, fields) -> pp.object(0, probeMargin, fields),
+          margin.max_depth,
+        )
+      } else {
+        branches
+      };
+      for (i => fields in orderedBranches) {
         if (i == kMaxPrintedObjectBranches) {
-          this.out(level, margin, ` | ... ${branches.size() - i} more ...`);
+          this.out(
+            level,
+            margin,
+            ` | ... ${orderedBranches.size() - i} more ...`,
+          );
           break void
         };
         if (i != 0) this.out(level, margin, " | ");
@@ -1166,76 +1185,88 @@ mutable class TypePp{
     this.insts(level, margin, ty.insts, clausesNonEmpty)
   }
 
+  private mutable fun sortByDisplay<T, I: mutable Iterator<T>>(
+    items: I,
+    renderItem: (mutable TypePp, Margin, T) -> void,
+    maxDepth: Int = kDefaultMaxDepth,
+  ): Array<T> {
+    probeMargin = Margin{max_depth => maxDepth};
+    keyed = mutable Vector<(String, T)>[];
+    for (item in items) {
+      probe = mutable TypePp{
+        compact => true,
+        names => this.names,
+        verbose => this.verbose,
+        substValues => this.substValues,
+        applyType => this.applyType,
+        expandingTVars => this.expandingTVars,
+      };
+      key = probe.render(pp -> renderItem(pp, probeMargin, item));
+      keyed.push((key, item))
+    };
+    keyed.sortedBy(pair ~> pair.i0).map(pair -> pair.i1).toArray()
+  }
+
+  private mutable fun instItem(level: Int, margin: Margin, inst: TInst): void {
+    inst match {
+    | tsinst @ TSInst _ -> this.inst(level, margin, tsinst)
+    | TArrayLit(_tvar, tupleElts, _) ->
+      this.out(level, margin, "ArrayLit<");
+      for (j => eltTy in tupleElts) {
+        if (j != 0) this.out(level, margin, ", ");
+        this.type(level, margin, eltTy);
+      };
+      this.out(level, margin, ">")
+    | TInter(tys) -> this.inter(level, margin, tys)
+    | TClosed(_, inner) ->
+      this.out(level, margin, "Closed<");
+      this.type(level, margin, inner);
+      this.out(level, margin, ">")
+    | TAwaited(_, inner) ->
+      this.out(level, margin, "Awaited<");
+      this.type(level, margin, inner);
+      this.out(level, margin, ">")
+    | TWritablePatch(_, inner) ->
+      this.out(level, margin, "SKJS_WritablePatch<");
+      this.type(level, margin, inner);
+      this.out(level, margin, ">")
+    | tvar @ TVar _ -> this.tvar(level, margin, tvar)
+    }
+  }
+
   mutable fun insts(
     level: Int,
     margin: Margin,
     insts: TInsts,
     leadingSep: Bool = false,
   ): void {
+    ordered = if (insts.size() > 1) {
+      this.sortByDisplay(
+        insts.values(),
+        (pp, probeMargin, inst) -> pp.instItem(0, probeMargin, inst),
+        margin.max_depth,
+      )
+    } else {
+      insts.collect(Array)
+    };
     this.branch(
       level,
       margin,
       (pp, level, margin) ~> {
-        for (i => inst in insts) {
+        for (i => inst in ordered) {
           if (i != 0 || leadingSep) pp.out(level, margin, " | ");
-          inst match {
-          | tsinst @ TSInst _ -> pp.inst(level, margin, tsinst)
-          | TArrayLit(_tvar, tupleElts, _) ->
-            pp.out(level, margin, "ArrayLit<");
-            for (j => eltTy in tupleElts) {
-              if (j != 0) pp.out(level, margin, ", ");
-              pp.type(level, margin, eltTy);
-            };
-            pp.out(level, margin, ">")
-          | TInter(tys) -> pp.inter(level, margin, tys)
-          | TClosed(_, inner) ->
-            pp.out(level, margin, "Closed<");
-            pp.type(level, margin, inner);
-            pp.out(level, margin, ">")
-          | TAwaited(_, inner) ->
-            pp.out(level, margin, "Awaited<");
-            pp.type(level, margin, inner);
-            pp.out(level, margin, ">")
-          | TWritablePatch(_, inner) ->
-            pp.out(level, margin, "SKJS_WritablePatch<");
-            pp.type(level, margin, inner);
-            pp.out(level, margin, ">")
-          | tvar @ TVar _ -> pp.tvar(level, margin, tvar)
-          }
+          pp.instItem(level, margin, inst)
         }
       },
       (pp, level, _prevMargin, margin) ~> {
-        for (inst in insts) {
+        for (inst in ordered) {
           pp.buffer match {
           | List.Nil()
           | List.Cons("\n", _) ->
             void
           | _ -> pp.newLine()
           };
-          inst match {
-          | tsinst @ TSInst _ -> pp.inst(level, margin, tsinst)
-          | TArrayLit(_tvar, tupleElts, _) ->
-            pp.out(level, margin, "ArrayLit<");
-            for (i => eltTy in tupleElts) {
-              if (i != 0) pp.out(level, margin, ", ");
-              pp.type(level, margin, eltTy);
-            };
-            pp.out(level, margin, ">")
-          | TInter(tys) -> pp.inter(level, margin, tys)
-          | TClosed(_, inner) ->
-            pp.out(level, margin, "Closed<");
-            pp.type(level, margin, inner);
-            pp.out(level, margin, ">")
-          | TAwaited(_, inner) ->
-            pp.out(level, margin, "Awaited<");
-            pp.type(level, margin, inner);
-            pp.out(level, margin, ">")
-          | TWritablePatch(_, inner) ->
-            pp.out(level, margin, "SKJS_WritablePatch<");
-            pp.type(level, margin, inner);
-            pp.out(level, margin, ">")
-          | tvar @ TVar _ -> pp.tvar(level, margin, tvar)
-          }
+          pp.instItem(level, margin, inst)
         }
       },
     );
@@ -1254,28 +1285,17 @@ mutable class TypePp{
     margin: Margin,
     tys: ArraySet<TType>,
   ): void {
-    probeMargin = Margin{max_depth => margin.max_depth};
-    keyed = mutable Vector<(String, TType)>[];
-    for (ity in tys) {
-      probe = mutable TypePp{
-        compact => true,
-        names => this.names,
-        verbose => this.verbose,
-        substValues => this.substValues,
-        applyType => this.applyType,
-        expandingTVars => this.expandingTVars,
-      };
-      key = probe.render(pp -> {
+    sorted = this.sortByDisplay(
+      tys.values(),
+      (pp, probeMargin, ity) -> {
         needsParens = pp.compositeNeedsParens(ity);
         if (needsParens) pp.out(0, probeMargin, "(");
         pp.type(0, probeMargin, ity);
         if (needsParens) pp.out(0, probeMargin, ")");
-      });
-      keyed.push((key, ity))
-    };
-    sorted = keyed.sortedBy(pair ~> pair.i0);
-    for (i => pair in sorted) {
-      ity = pair.i1;
+      },
+      margin.max_depth,
+    );
+    for (i => ity in sorted) {
       needsParens = this.compositeNeedsParens(ity);
       if (needsParens) this.out(level, margin, "(");
       this.type(level, margin, ity);
@@ -1405,13 +1425,17 @@ mutable class TypePp{
     this.out(level, margin, `'${tvar.identity()}`);
     if (!tvar.constraints.isEmpty()) {
       this.out(level, margin, " extends ");
-      first = true;
-      for (c in tvar.constraints) {
-        if (first) {
-          !first = false;
-        } else {
-          this.out(level, margin, " & ");
-        };
+      ordered = if (tvar.constraints.size() > 1) {
+        this.sortByDisplay(
+          tvar.constraints.values(),
+          (pp, probeMargin, c) -> pp.type(0, probeMargin, c),
+          margin.max_depth,
+        )
+      } else {
+        tvar.constraints.collect(Array)
+      };
+      for (i => c in ordered) {
+        if (i != 0) this.out(level, margin, " & ");
         this.type(level, margin, c)
       }
     };
