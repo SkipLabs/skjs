@@ -164,9 +164,9 @@ function tupleExtraSymbolShown(arg: [0, 1]): void {
   const r = tupleExtraSym(arg);
 }
 
-declare function tupleExtraIndex<K extends [0, 1] & { [k: string]: unknown }>(
-  x: K,
-): K;
+declare function tupleExtraIndex<
+  K extends [0, 1] & { readonly [k: string]: number | object },
+>(x: K): K;
 function tupleExtraIndexShown(arg: [0, 1]): void {
   // @skjs-expect-error Argument is not assignable to the parameter's type
   // @skjs-expect-error-line2 Type '[0, 1]'

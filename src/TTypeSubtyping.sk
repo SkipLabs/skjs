@@ -1435,6 +1435,29 @@ extension class TFields {
       !fields1.acceptsAnyClosedNamedField ||
       fields2.acceptsAnyClosedNamedField
     ) ->
+      // A synthetic object-literal index uses separate get/set TVars, which
+      // would otherwise let `{}` inhabit an inconsistent writable target slot
+      // (`!(index2.set <: index2.get)`). A real data bag can only inhabit
+      // `(get, set)` when every writable value is also readable (`set <: get`).
+      if (
+        index1.isSynthetic() &&
+        !index2.isSynthetic() &&
+        !index2.set.isBottom() &&
+        index2.set != index2.get
+      ) {
+        typeSub(index2.set, index2.get) match {
+        | err @ STErrorOnTType _ ->
+          return STRecFieldsIndexValue(
+            err,
+            index1,
+            index2,
+            FMKSetter(),
+            fields1,
+            fields2,
+          )
+        | STOk() -> void
+        }
+      };
       typeSub(index1.get, index2.get) match {
       | err @ STErrorOnTType _ ->
         STRecFieldsIndexValue(
@@ -1621,7 +1644,25 @@ extension class TFields {
           // whose excess keys could hide an incompatible f2) is still checked.
           indexFor(fields1, f2.name) match {
           | None() -> return STRecFieldsMissingField(f2, fields1, fields2)
-          | Some(idx1) if (idx1.isSynthetic()) -> void
+          | Some(idx1) if (idx1.isSynthetic()) ->
+            // Omitting an optional field is only sound when the target slot is
+            // itself self-consistent (`f2.set <: f2.get`); otherwise `{}` could
+            // inhabit `{ a?: number | string } & { a?: number | boolean }` and
+            // accept writes that violate its own getter.
+            if (!f2.set.isBottom() && f2.set != f2.get) {
+              typeSub(f2.set, f2.get) match {
+              | err @ STErrorOnTType _ ->
+                return STRecFieldsIndexField(
+                  err,
+                  idx1,
+                  f2,
+                  FMKSetter(),
+                  fields1,
+                  fields2,
+                )
+              | STOk() -> void
+              }
+            }
           | Some(idx1) ->
             memberGetterSub(idx1.get, f2.get) match {
             | err @ STErrorOnTType _ ->

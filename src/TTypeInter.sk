@@ -550,15 +550,16 @@ extension class TField {
     y: TField,
   ): TField {
     get = TType::interForTypeConstruction(subst, tenv, x.get, y.get);
-    set = if (get.isBottom()) {
-      TType::bottom(x.pos)
-    } else {
-      TType::union(subst, tenv, x.set, y.set)
-    };
+    set = TType::union(subst, tenv, x.set, y.set);
     TField::interContracts(x, y, get, set)
   }
 
   // Assemble already-normalized read/write contracts without solver access.
+  // Keep the exact product-lattice meet (`get = x.get & y.get`,
+  // `set = x.set | y.set`): shrinking `set` while keeping a branch alive would
+  // violate `expand(A & B) <: A, B` and let the `TInter` shortcut launder
+  // readonly/closed values into mutable views. Uninhabited branches where
+  // `!(set <: get)` are dropped to `None()` in `TFields::interWith` instead.
   static fun interContracts(
     x: TField,
     y: TField,
@@ -566,16 +567,12 @@ extension class TField {
     set: TType,
   ): TField {
     isOptional = x.isOptional && y.isOptional;
-    // A bottom getter proves the slot can never hold a value; keeping a live
-    // setter on it would produce a self-inconsistent slot (get = never,
-    // set != never) that still satisfies mutable views in subtyping (#800).
-    consistentSet = if (get.isBottom()) TType::bottom(x.pos) else set;
     TField{
       pos => x.pos,
       name => x.name,
       isOptional,
       get,
-      set => consistentSet,
+      set,
       access => x.access.combine(y.access),
       // Either conjunct can establish that the present property is copied.
       mayBeOmittedByCopy => x.mayBeOmittedByCopy && y.mayBeOmittedByCopy,
@@ -585,6 +582,22 @@ extension class TField {
         CopyOmission::none
       },
     }
+  }
+
+  // True when this non-synthetic data slot cannot be inhabited by any runtime
+  // object (SKJS forbids get/set accessors, so every runtime slot satisfies
+  // `set <: get`). Only concludes uninhabitation when no inference growth or
+  // generic instantiation can reconcile `set` with `get`.
+  fun isProvablyUninhabited(checkSub: (TType, TType) -> Bool): Bool {
+    if (this.isSynthetic() || this.set.isBottom() || this.set == this.get) {
+      return false
+    };
+    if (this.get.isBottom() && this.set.hasConcreteClause()) {
+      return true
+    };
+    !typeContainsTVarOrTParam(this.set) &&
+      !typeContainsTVarOrTParam(this.get) &&
+      !checkSub(this.set, this.get)
   }
 }
 
@@ -872,21 +885,34 @@ extension class TIndexes {
       indexes2.stringIndex,
       meetIndex,
     );
-    numberIndex = TFields::interOptIndexWith(
-      indexes1.numberIndex,
-      indexes2.numberIndex,
-      meetIndex,
-    );
+    // In SKJS index signatures are residual: a branch's own `stringIndex`
+    // covers numeric keys only when that branch has no `numberIndex`. Meet a
+    // side's `numberIndex` only with the OTHER side's `stringIndex` when that
+    // other side lacks a `numberIndex`, never with its own residual
+    // `stringIndex`.
+    numberIndex = (indexes1.numberIndex, indexes2.numberIndex) match {
+    | (None(), None()) -> None()
+    | (Some(n1), Some(n2)) -> Some(meetIndex(n1, n2))
+    | (Some(n1), None()) ->
+      Some(
+        indexes2.stringIndex match {
+        | Some(s2) -> meetIndex(n1, s2)
+        | None() -> n1
+        },
+      )
+    | (None(), Some(n2)) ->
+      Some(
+        indexes1.stringIndex match {
+        | Some(s1) -> meetIndex(s1, n2)
+        | None() -> n2
+        },
+      )
+    };
     symbolIndex = TFields::interOptIndexWith(
       indexes1.symbolIndex,
       indexes2.symbolIndex,
       meetIndex,
     );
-    (stringIndex, numberIndex) match {
-    | (Some(strIdx), Some(numIdx)) ->
-      !numberIndex = Some(meetIndex(strIdx, numIdx))
-    | _ -> void
-    };
     TIndexes{stringIndex, numberIndex, symbolIndex}
   }
 }
@@ -899,22 +925,40 @@ extension class TFields {
     indexFor2: (FieldNameString) -> ?TField,
     meetField: (TField, TField) -> TField,
     meetIndex: (TField, TField) -> TField,
-  ): InternalKeyedArrayMap<FieldNameString, TField> {
-    namedFields1.merge(namedFields2, ior ->
+    isSub: (TType, TType) -> Bool,
+  ): ?InternalKeyedArrayMap<FieldNameString, TField> {
+    uninhabited = false;
+    merged = namedFields1.merge(namedFields2, ior ->
       ior match {
       | Left(f1) ->
         indexFor2(f1.name) match {
         | None() -> f1
-        | Some(idx) -> meetIndex(f1, idx)
+        | Some(idx) ->
+          slot = meetIndex(f1, idx);
+          if (!idx.isSynthetic() && slot.isProvablyUninhabited(isSub)) {
+            !uninhabited = true
+          };
+          slot
         }
       | Right(f2) ->
         indexFor1(f2.name) match {
         | None() -> f2
-        | Some(idx) -> meetIndex(f2, idx)
+        | Some(idx) ->
+          slot = meetIndex(f2, idx);
+          if (!idx.isSynthetic() && slot.isProvablyUninhabited(isSub)) {
+            !uninhabited = true
+          };
+          slot
         }
-      | Both(x, y) -> meetField(x, y)
+      | Both(x, y) ->
+        slot = meetField(x, y);
+        if (slot.get.isBottom() && slot.isProvablyUninhabited(isSub)) {
+          !uninhabited = true
+        };
+        slot
       }
-    )
+    );
+    if (uninhabited) None() else Some(merged)
   }
 
   // Meet of two callability modes (shared by the call and new arms of
@@ -969,6 +1013,12 @@ extension class TFields {
       (left, right) -> TField::inter(subst, tenv, left, right),
       (left, right) -> TField::interIndex(subst, tenv, left, right),
       (left, right) -> TFuns::inter(subst, tenv, left, right),
+      (a, b) -> {
+        saved = subst.save();
+        res = TType::isSub(subst, tenv, a, b) is STOk();
+        subst.restore(saved);
+        res
+      },
     )
   }
 
@@ -981,6 +1031,7 @@ extension class TFields {
     meetField: (TField, TField) -> TField,
     meetIndex: (TField, TField) -> TField,
     meetFunctions: (TFuns, TFuns) -> ?TFuns,
+    isSub: (TType, TType) -> Bool,
   ): ?TFields {
     isArray = (fields1.isArray, fields2.isArray) match {
     | (Some(true), Some(false))
@@ -1012,7 +1063,11 @@ extension class TFields {
         },
       meetField,
       meetIndex,
-    );
+      isSub,
+    ) match {
+    | None() -> return None()
+    | Some(fs) -> fs
+    };
     symbolFields = TFields::interNamedFieldsWith(
       fields1.symbolFields,
       fields2.symbolFields,
@@ -1026,8 +1081,24 @@ extension class TFields {
         },
       meetField,
       meetIndex,
-    );
+      isSub,
+    ) match {
+    | None() -> return None()
+    | Some(fs) -> fs
+    };
     indexes = TIndexes::interWith(fields1, fields2, meetIndex);
+    indexUninhabited = (idx: ?TField) ->
+      idx match {
+      | Some(f) -> f.isProvablyUninhabited(isSub)
+      | None() -> false
+      };
+    if (
+      indexUninhabited(indexes.stringIndex) ||
+      indexUninhabited(indexes.numberIndex) ||
+      indexUninhabited(indexes.symbolIndex)
+    ) {
+      return None()
+    };
     call = TFields::interCallabilityWith(
       fields1.call,
       fields2.call,

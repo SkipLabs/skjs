@@ -1699,6 +1699,13 @@ class TType private {
     }
   }
 
+  // True when `this` directly carries at least one concrete (non-TParam)
+  // structural clause, proving the type cannot become `never` under any
+  // type-parameter instantiation.
+  fun hasConcreteClause(): Bool {
+    this.clauses.any(c -> c.vars.isEmpty() && c.stypes.isSome())
+  }
+
   // True when `this` directly carries a method-syntax shape signature
   // (`ImplicitShape()`) on a top-level callable branch (including through an
   // unexpanded `TInter` produced by intersecting two method-syntax shapes).
@@ -6581,7 +6588,10 @@ class Clauses private (
 // and construct signatures), all covered below. Types are persistent DAGs
 // with heavy sharing, so the scan carries visited sets: without them a
 // highly shared type would be re-traversed exponentially.
-mutable class TVarScan{seen: mutable Set<XXHash> = mutable Set[]} {
+mutable class TVarScan{
+  seen: mutable Set<XXHash> = mutable Set[],
+  checkTParams: Bool = false,
+} {
   // Returns true if this node was not visited before (callers then scan it).
   mutable fun mark<T: XXHashable>(node: T): Bool {
     this.seen.maybeInsert(node.xxhash())
@@ -6617,7 +6627,8 @@ mutable class TVarScan{seen: mutable Set<XXHash> = mutable Set[]} {
   mutable fun scanClause(clause: Clause): Bool {
     if (!this.mark(clause)) return false;
     // Clause.vars are rigid TParams and carry no types.
-    clause.brands.any(brand -> this.scanType(brand.type)) ||
+    (this.checkTParams && !clause.vars.isEmpty()) ||
+      clause.brands.any(brand -> this.scanType(brand.type)) ||
       clause.stypes
         .map(stypes -> stypes.any(st -> this.scanSType(st)))
         .default(false)
@@ -6800,6 +6811,11 @@ mutable class AbstractTypeScan{
       }) ||
       fun_.typePred.map(tp -> sub.scanType(tp.target)).default(false)
   }
+}
+
+fun typeContainsTVarOrTParam(ty: TType): Bool {
+  scan = mutable TVarScan{checkTParams => true};
+  scan.scanType(ty)
 }
 
 module end;
