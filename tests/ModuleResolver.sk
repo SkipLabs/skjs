@@ -952,4 +952,46 @@ fun testExportsNullExclusionAndMultiWildcard(): void {
   );
 }
 
+@test
+fun testFilesCreateTypeRootsInsideNodeModulesStub(): void {
+  fs = mkStubMem(
+    Array[
+      ("/proj/src/app.ts", "export const x: number = AUTO_VAL;"),
+      (
+        "/proj/node_modules/@types/skjs/index.d.ts",
+        "declare const SKJS_BUILTIN: number;",
+      ),
+      (
+        "/proj/node_modules/@types/auto-lib/index.d.ts",
+        "declare const AUTO_VAL: number;",
+      ),
+    ],
+  );
+  context = SKStore.Context::mcreate{};
+  files = SKJS.Files::create(
+    context,
+    fs,
+    "/proj",
+    Array["/proj/src/app.ts"],
+    Array["/proj/node_modules"],
+  ).fromSuccess();
+
+  // Pre-fix: node_modules/@types is registered as a second stub root (stub(1)),
+  // so @types/skjs/index.d.ts is loaded a second time as an ambient file
+  // alongside builtinsFileName (stub(0)).
+  SKTest.expectEq(
+    files.rootMap.importStubs.size(),
+    2,
+    "pre-fix: registers node_modules/@types as a separate stub root",
+  );
+  SKTest.expectEq(
+    files.ambientFiles,
+    Array[
+      SKJS.FPath::create(SKJS.RootId::stub(1), "auto-lib/index.d.ts"),
+      SKJS.FPath::create(SKJS.RootId::stub(1), "skjs/index.d.ts"),
+    ],
+    "pre-fix: duplicates @types/skjs/index.d.ts in ambientFiles",
+  );
+}
+
 module end;
