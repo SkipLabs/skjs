@@ -1022,4 +1022,37 @@ fun testResolveStubsLayeredFirstMatchWins(): void {
   );
 }
 
+@test
+fun testFilesCreateBuiltinsInLaterStubDir(): void {
+  fs = mkStubMem(
+    Array[
+      ("/proj/src/app.ts", "export const x: number = 1;"),
+      ("/custom/foo/index.d.ts", "export declare const f: number;"),
+      (
+        "/skjs-stubs/@types/skjs/index.d.ts",
+        "declare const SKJS_BUILTIN: number;",
+      ),
+    ],
+  );
+  context = SKStore.Context::mcreate{};
+
+  // Pre-fix: builtins lookup only checks importStubs[0], so placing
+  // custom overrides before skjs-stubs fails.
+  SKJS.Files::create(
+    context,
+    fs,
+    "/proj",
+    Array["/proj/src/app.ts"],
+    Array["/custom", "/skjs-stubs"],
+  ) match {
+  | Failure(msg) ->
+    SKTest.expectTrue(
+      msg.contains("Builtins not found"),
+      `expected Builtins not found, got: ${msg}`,
+    )
+  | Success(_) ->
+    SKTest.fail("pre-fix: expected Failure when builtins are in importStubs[1]")
+  };
+}
+
 module end;
