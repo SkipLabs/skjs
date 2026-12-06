@@ -281,18 +281,18 @@ function forIncrementWriteReRunsOnContinueEdge(
 
 // --- `for`-increment back-edge soundness after `continue` ---
 // A `continue` jumps straight to the `for` increment, skipping later writes or
-// narrowings in the body. Today SKJS (like tsc) unsoundly lets the body's
-// end-of-block state overwrite `loopScope` before folding `continue` edges, so
-// bindings untouched before `continue` falsely carry the post-write/narrowed
-// type into the increment.
+// narrowings in the body. Merging reachable back-edges onto `loopScope` via
+// `mergeScopes` preserves pre-body types for bindings untouched before
+// `continue`, closing a soundness hole that `tsc --strict` still accepts.
 
 function forIncrAfterContinueSkipsWrite(
   flag: boolean,
   needStr: (s: string) => void,
 ): void {
   let y: string | null = null;
-  // Currently unsoundly accepted (both SKJS and tsc); at runtime, flag=true
-  // calls needStr(null) on iteration 0.
+  // TypeScript unsoundly accepts this; at runtime, flag=true calls
+  // needStr(null) on iteration 0.
+  // @skjs-expect-error Argument is not assignable to the parameter's type
   for (let i = 0; i < 2; needStr(y)) {
     if (flag) {
       continue;
@@ -306,8 +306,9 @@ function forIncrAfterContinueSkipsNarrowing(
   flag: boolean,
   needStr: (s: string) => void,
 ): void {
-  // Currently unsoundly accepted (both SKJS and tsc); at runtime, x=null and
-  // flag=true calls needStr(null) on iteration 0.
+  // TypeScript unsoundly accepts this; at runtime, x=null and flag=true calls
+  // needStr(null) on iteration 0.
+  // @skjs-expect-error Argument is not assignable to the parameter's type
   for (let i = 0; i < 2; needStr(x)) {
     if (flag) {
       continue;
@@ -326,8 +327,9 @@ function forIncrAfterContinueSkipsLiteralWrite(
 ): void {
   let y: "a" | "b" = a;
   y = a;
-  // Currently unsoundly accepted (both SKJS and tsc); at runtime, flag=true
-  // calls needB("a") on iteration 0.
+  // TypeScript unsoundly accepts this; at runtime, flag=true calls
+  // needB("a") on iteration 0.
+  // @skjs-expect-error Argument is not assignable to the parameter's type
   for (let i = 0; i < 2; needB(y)) {
     if (flag) {
       continue;
@@ -348,7 +350,6 @@ function whileBodyAlwaysReturns(x: string | null, a: "a", b: "b"): "a" {
     return a;
   }
   const checkX: null = x;
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return y;
 }
 
@@ -370,7 +371,6 @@ function whileContinueAndReturn(
     y = c;
     return a;
   }
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return y;
 }
 
@@ -382,7 +382,6 @@ function forBodyAlwaysReturns(x: string | null, a: "a", b: "b"): "a" {
     return a;
   }
   const checkX: null = x;
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return y;
 }
 
@@ -402,7 +401,6 @@ function forContinueAndReturn(
     y = c;
     return a;
   }
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return y;
 }
 
@@ -413,7 +411,6 @@ function forOfBodyAlwaysReturns(xs: number[], a: "a", b: "b"): "a" {
     y = b;
     return a;
   }
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return y;
 }
 
@@ -428,7 +425,6 @@ function forOfBreakAndReturn(xs: number[], a: "a", b: "b", c: "c"): "a" | "b" {
     y = c;
     return a;
   }
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return y;
 }
 

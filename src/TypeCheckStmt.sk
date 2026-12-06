@@ -287,17 +287,28 @@ extension class TypeChecker {
       ((loopBody, bodyTerm), catcher) = tcenv.withJumpCatcher(true, () ->
         this.block(tcenv, block, Some((cond, true)))
       );
-      tcenv.popScopeReplace(loopBody);
       // A `continue` runs the increment on its way back to the header, so its
-      // edges are folded in before the increment is checked; a `break` skips
-      // it, so its edges join after.
-      for (snap in catcher.continues) {
-        loopScope.uniteSnapshot(tcenv.subst, this, snap)
+      // edges are folded with reachable body fallthrough before the increment
+      // is checked; a `break` skips it, so its edges join after.
+      hasBackEdge = this.mergeLoopBackEdges(
+        tcenv,
+        loopBody,
+        bodyTerm.mayFallthrough,
+        catcher.continues,
+      );
+      if (hasBackEdge) {
+        _ = this.expr(tcenv, incr, false);
+        // The increment runs before the condition on the way back, so the
+        // condition's writes are the last to land on the folded back edges.
+        loopScope.applyHeaderWrites(headerWrites)
+      } else {
+        // The increment is unreachable, but still check it for diagnostics in a
+        // throwaway subscope so its dead writes do not leak into the exit.
+        deadIncrScope = tcenv.mcreateSubScope{isLoop => false};
+        tcenv.!scope = deadIncrScope;
+        _ = this.expr(tcenv, incr, false);
+        tcenv.!scope = loopScope
       };
-      _ = this.expr(tcenv, incr, false);
-      // The increment runs before the condition on the way back, so the
-      // condition's writes are the last to land on the folded back edges.
-      loopScope.applyHeaderWrites(headerWrites);
       this.finishCondLoopExit(
         tcenv,
         st.pos,
@@ -308,6 +319,7 @@ extension class TypeChecker {
         guardEpoch,
         headerWrites,
         preBodyRefs,
+        hasBackEdge,
         catcher.breaks,
       );
       tcenv.!scope = scopeCopy;
@@ -491,17 +503,27 @@ extension class TypeChecker {
         )
       | None() -> tcenv.withJumpCatcher(true, () -> this.block(tcenv, block))
       };
-      tcenv.popScopeReplace(loopBody);
+      loopExits = mutable Vector<readonly Scope>[];
+      if (bodyTerm.mayFallthrough) {
+        loopExits.push(loopBody)
+      };
       for (snap in catcher.continues) {
-        loopScope.uniteSnapshot(tcenv.subst, this, snap)
+        loopExits.push(tcenv.snapshotScope(snap))
       };
       for (snap in catcher.breaks) {
-        loopScope.uniteSnapshot(tcenv.subst, this, snap)
+        loopExits.push(tcenv.snapshotScope(snap))
+      };
+      hasLoopExit = !loopExits.isEmpty();
+      if (hasLoopExit) {
+        tcenv.mergeScopes(this, loopExits.toArray(), false)
       };
       this.checkHiddenBindingEscape(tcenv, st.pos, firstLocalSkolem, scopeCopy);
-      loopScope.limitLoopExit(tcenv.subst, this, tcenv.loopWriteBounds.pop());
+      writeBounds = tcenv.loopWriteBounds.pop();
       tcenv.!scope = initScope;
-      tcenv.popScope(this, loopScope);
+      if (hasLoopExit) {
+        loopScope.limitLoopExit(tcenv.subst, this, writeBounds);
+        tcenv.popScope(this, loopScope)
+      };
       tcenv.!scope = scopeCopy;
       tcenv.popScopeReplace(initScope);
 
@@ -564,15 +586,19 @@ extension class TypeChecker {
       ((loopBody, bodyTerm), catcher) = tcenv.withJumpCatcher(true, () ->
         this.block(tcenv, block, Some((cond, true)))
       );
-      tcenv.popScopeReplace(loopBody);
-      for (snap in catcher.continues) {
-        loopScope.uniteSnapshot(tcenv.subst, this, snap)
-      };
+      hasBackEdge = this.mergeLoopBackEdges(
+        tcenv,
+        loopBody,
+        bodyTerm.mayFallthrough,
+        catcher.continues,
+      );
       // The folded back edges (the body's end and every `continue`) re-enter
       // the header before the loop can exit through them, so the header's
       // writes run again on the folded state. A `break` skips the header, so
       // its edges join after, unrewritten.
-      loopScope.applyHeaderWrites(headerWrites);
+      if (hasBackEdge) {
+        loopScope.applyHeaderWrites(headerWrites)
+      };
       this.finishCondLoopExit(
         tcenv,
         st.pos,
@@ -583,6 +609,7 @@ extension class TypeChecker {
         guardEpoch,
         headerWrites,
         preBodyRefs,
+        hasBackEdge,
         catcher.breaks,
       );
       StmtTermination::cond(cond).loop_(() -> bodyTerm)
@@ -1377,6 +1404,36 @@ extension class TypeChecker {
     result
   }
 
+  // Fold reachable loop back-edges (`loopBody` when it may fall through, plus
+  // every `continue` snapshot) into `tcenv.scope` (`loopScope`, which still
+  // holds the pre-body widened + header-write state). Returns true when at
+  // least one back-edge is reachable.
+  //
+  // Using `mergeScopes` instead of `popScopeReplace(loopBody)` + `uniteSnapshot`
+  // keeps bindings untouched before a `continue` at `loopScope`'s pre-body
+  // state (closing the `for`-increment soundness hole) and omits `loopBody`'s
+  // unreachable end-of-block state when `!bodyMayFallthrough`.
+  private fun mergeLoopBackEdges(
+    tcenv: mutable TCEnv,
+    loopBody: readonly Scope,
+    bodyMayFallthrough: Bool,
+    continues: readonly Vector<readonly Map<PosRange, (String, LocalRef)>>,
+  ): Bool {
+    edges = mutable Vector<readonly Scope>[];
+    if (bodyMayFallthrough) {
+      edges.push(loopBody)
+    };
+    for (snap in continues) {
+      edges.push(tcenv.snapshotScope(snap))
+    };
+    if (edges.isEmpty()) {
+      false
+    } else {
+      tcenv.mergeScopes(this, edges.toArray(), false);
+      true
+    }
+  }
+
   // Finalize the post-loop scope for condition-guarded loops (`while` and
   // `for`). Normal exits (0-iteration entry and back-edge re-entry) leave
   // directly after `cond` evaluates to false, so `evalCond(tcenv, cond, false)`
@@ -1393,19 +1450,23 @@ extension class TypeChecker {
     guardEpoch: Int,
     headerWrites: SortedMap<String, LocalRef>,
     preBodyRefs: SortedMap<String, LocalRef>,
+    hasBackEdge: Bool,
     breaks: readonly Vector<readonly Map<PosRange, (String, LocalRef)>>,
   ): void {
     this.checkHiddenBindingEscape(tcenv, loopPos, firstLocalSkolem, baseScope);
     writeBounds = tcenv.loopWriteBounds.pop();
-    loopScope.limitLoopExit(tcenv.subst, this, writeBounds);
+    if (hasBackEdge) {
+      loopScope.limitLoopExit(tcenv.subst, this, writeBounds)
+    };
     postLoopEpoch = tcenv.state.effectEpoch;
     // Build the normal-exit state: 0-iteration entry (baseScope + headerWrites)
-    // joined with the back-edge exit (`loopScope`, which already has body end,
-    // `continue` edges, any `for` increment, `headerWrites`, and `writeBounds`).
+    // joined with the back-edge exit (`loopScope`, when reachable).
     tcenv.!scope = baseScope;
     normalExit = tcenv.mcreateSubScope{isLoop => false};
     normalExit.applyHeaderWrites(headerWrites);
-    normalExit.uniteFallenInto(tcenv.subst, this, loopScope);
+    if (hasBackEdge) {
+      normalExit.uniteFallenInto(tcenv.subst, this, loopScope)
+    };
     // Apply `evalCond(cond, false)` against `guardEpoch` so calls inside the
     // loop body or `for` increment (which ran *before* the exiting header test)
     // do not make `cond`'s reads look stale, while calls *inside `cond` itself*
