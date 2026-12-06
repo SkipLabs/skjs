@@ -2201,6 +2201,7 @@ extension class TType {
     subst: mutable Subst,
     tenv: TEnv,
     insts: TInsts,
+    variance: Variance,
     tvarsToGrow: mutable Vector<TVar>,
     seen: mutable Set<TInst>,
   ): void {
@@ -2225,11 +2226,25 @@ extension class TType {
             subst,
             tenv,
             expandedType.insts,
+            variance,
             tvarsToGrow,
             seen,
           )
+        // Growing target `Closed<?0>` from source `boundTy` (Contravariant)
+        // works via idempotence, whereas sealing source `Closed<?0>` from a
+        // supertype like `{ readonly [k: string]: V }` (Covariant) would
+        // pollute `?0` with an indexed type that `Closed<T>` forbids.
         | TClosed(_, inner) ->
-          static::collectTVars(subst, tenv, inner.insts, tvarsToGrow, seen)
+          if (variance is Contravariant()) {
+            static::collectTVars(
+              subst,
+              tenv,
+              inner.insts,
+              variance,
+              tvarsToGrow,
+              seen,
+            )
+          }
         // Awaited<T>, WritablePatch<T>, and AssignMerge<T, S> are not
         // injective, so growing a TVar backwards through them would be unsound.
         | TAwaited _
@@ -2278,7 +2293,14 @@ extension class TType {
     // failure.
     constraintErr: ?STErrorOnTType = None();
     tvarsToGrow: mutable Vector<TVar> = mutable Vector[];
-    static::collectTVars(subst, tenv, openTy.insts, tvarsToGrow, mutable Set[]);
+    static::collectTVars(
+      subst,
+      tenv,
+      openTy.insts,
+      variance,
+      tvarsToGrow,
+      mutable Set[],
+    );
 
     expandedOpen = openTy.expand(subst, tenv, None());
 

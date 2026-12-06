@@ -651,10 +651,6 @@ function testDeepRightInterWrapperBad2(): void {
 // Follow-up edge cases: generic inference with Closed<T>.
 // ============================================================================
 
-// Pre-fix: growTVars calls `openTy.expand(subst, tenv, None())` before growing
-// TVars, and `TType::expandInstance` eagerly invokes `closeObjectType` on the
-// unbound TVar, failing with an observation error on the declaration line.
-// @skjs-expect-error A type projection or expansion could not be established without changing inference; add an explicit type annotation
 declare function acceptClosedGeneric<T>(x: Closed<T>): T;
 
 function testGenericAcceptClosedLiteral(): void {
@@ -662,10 +658,10 @@ function testGenericAcceptClosedLiteral(): void {
   const a: number = r.a;
 }
 
-// @skjs-expect-error A type projection or expansion could not be established without changing inference; add an explicit type annotation
 declare function acceptClosedRejectOpenGeneric<T>(x: Closed<T>): T;
 
 function testGenericAcceptClosedRejectOpen(openObj: { a: number }): void {
+  // @skjs-expect-error Argument is not assignable to the parameter's type
   const r = acceptClosedRejectOpenGeneric(openObj);
 }
 
@@ -673,4 +669,10 @@ declare function acceptClosedFieldGeneric<T>(x: Closed<{ readonly a: T }>): T;
 
 function testGenericAcceptClosedField(): void {
   const n: number = acceptClosedFieldGeneric({ a: 1 });
+}
+
+declare function withClosedCallback<T>(v: T, cb: (x: Closed<T>) => void): void;
+
+function testGenericClosedCallback(): void {
+  withClosedCallback({ a: 1 }, (x: { readonly [k: string]: number }) => {});
 }

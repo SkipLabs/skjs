@@ -1486,7 +1486,21 @@ class TType private {
       };
       Some(tInter.expand(subst, interEnv))
     | TClosed(closedPos, inner) ->
-      Some(tenv.closeObjectType(subst, useSitePos.default(closedPos), inner))
+      // During non-sealing expansion (e.g. `growTVars` before TVars are
+      // populated), leave `TClosed` symbolic when `inner` still exposes a
+      // top-level TVar; concrete wrappers like `Closed<{ a: ?0 }>` still
+      // expand so structural TVar growth can descend into their fields.
+      if (
+        expandTVars is None() &&
+        !subst.caches().isVarFree(inner) &&
+        inner.expand(subst, tenv, None()).insts.any(i ->
+          i is TVar _ || i is TClosed _
+        )
+      ) {
+        None()
+      } else {
+        Some(tenv.closeObjectType(subst, useSitePos.default(closedPos), inner))
+      }
     | TAwaited(awaitedPos, inner) ->
       Some(tenv.awaitedType(subst, useSitePos.default(awaitedPos), inner))
     | TWritablePatch(patchPos, inner) ->
