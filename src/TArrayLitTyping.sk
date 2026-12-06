@@ -465,6 +465,185 @@ class ArrayLitTyping() {
     }
   }
 
+  // Widens a concrete primitive literal type to its base primitive type (e.g.
+  // `5` -> `number`, `"a"` -> `string`, `true` -> `boolean`). Non-literal
+  // types are returned unchanged. Used when inferring argument-derived element
+  // types under a readonly tuple constraint whose position does not expect a
+  // literal type (e.g. `K extends readonly [0 | 2, number]` called with
+  // `[2, 5]` infers `[2, number]`, matching tsc).
+  static private fun widenConcretePrimitive(
+    subst: mutable Subst,
+    tenv: TEnv,
+    ty: TType,
+  ): TType {
+    ty.getSingleConstant() match {
+    | Some(TPrimSymbol _) -> ty
+    | Some _ -> ty.widenUnbrandedLiterals(subst, tenv)
+    | None() -> ty
+    }
+  }
+
+  // Attempts to infer the argument's own element types for `arrLit` checked
+  // against a tuple constraint `targetElts`, returning `Some(tupleTy)` when
+  // the literal's own inferred tuple satisfies `targets` (typically the
+  // readonly tuple constraint(s) of a generic type parameter) and `None()`
+  // otherwise (e.g. when any constraint is mutable and therefore invariant, or
+  // an element does not subtype its target position). On `None()`, the
+  // substitution is restored to its state on entry.
+  //
+  // Why this is separate from `checkTupleTarget`:
+  //   - `checkTupleTarget` commits `arrLit` to `targetElts` (contextual
+  //     widening) and lets contextual element TVars grow to `targetElts[i]`.
+  //     That is the only sound choice for a mutable tuple constraint
+  //     (`K extends [0 | 2, 1 | 3]`), because the callee may legally mutate
+  //     `x[0] = 0`.
+  //   - For a readonly tuple constraint (`K extends readonly [0 | 2, 1 | 3]`),
+  //     the callee cannot mutate `x` and readonly tuples are covariant, so
+  //     binding both `arrLit` and `K` to the argument's own element types
+  //     (`[2, 3]`) is sound and matches TypeScript (#934).
+  //   - Checking the candidate `argTuple` against every member of `targets`
+  //     (under frozen candidates) enforces soundness uniformly for mutable
+  //     constraints, mixed mutable/readonly nesting (`readonly [[0 | 2]]`,
+  //     `[readonly [0 | 2]]`), and readonly & mutable intersections: whenever
+  //     any constraint forbids covariant narrowing, the check fails cleanly
+  //     and the caller falls back to `checkTupleTarget`.
+  static private fun inferTupleFromArgument(
+    subst: mutable Subst,
+    tenv: TEnv,
+    arrLit: TArrayLit,
+    targetElts: Array<TType>,
+    targets: Array<TType>,
+  ): ?TType {
+    savedSubst = subst.save();
+    inferredElts = mutable Vector[];
+    for (i in Range(0, targetElts.size())) {
+      targetElt = targetElts[i];
+      eltTy = ArrayLitTyping::effectiveElt(subst, tenv, arrLit, i, targetElt);
+      inferredElt = ArrayLitTyping::getSingleArrayLitUncommitted(
+        subst,
+        tenv,
+        eltTy,
+      ) match {
+      | Some(innerLit) ->
+        // Nested uncommitted array literal: if `targetElt` is a single tuple
+        // of matching arity, try inferring the inner literal's own element
+        // types first when every tuple branch is readonly (for nested readonly
+        // tuples like `readonly [readonly [0 | 2, 1 | 3]]`), skipping directly
+        // to contextual widening (`checkTupleTarget`) when the inner position
+        // is mutable (avoiding wasted whole-tuple invariant checks under
+        // frozen candidates).
+        innerTargetOpt = targetElt
+          .getSTypes(subst, tenv, Covariant())
+          .flatMap(stypes ->
+            stypes.getSingleTuple(subst, tenv).flatMap(innerTargets ->
+              if (innerTargets.size() == innerLit.tupleElts.size()) {
+                isReadonly = stypes.all(stype ->
+                  stype match {
+                  | obj @ TObject _ ->
+                    obj.getBranches().all(fields -> fields.isReadonlyTuple())
+                  | _ -> false
+                  }
+                );
+                Some((innerTargets, isReadonly))
+              } else {
+                None()
+              }
+            )
+          );
+        innerTargetOpt match {
+        | Some((innerTargets, isReadonly)) ->
+          inferredOpt = if (isReadonly) {
+            ArrayLitTyping::inferTupleFromArgument(
+              subst,
+              tenv,
+              innerLit,
+              innerTargets,
+              Array[targetElt],
+            )
+          } else {
+            None()
+          };
+          inferredOpt match {
+          | Some(innerTuple) -> innerTuple
+          | None() ->
+            ArrayLitTyping::checkTupleTarget(
+              subst,
+              tenv,
+              innerLit,
+              innerTargets,
+            ) match {
+            | STOk() ->
+              TType::tuple(innerLit.selector.pos(), innerTargets, false)
+            | STError _ ->
+              subst.restore(savedSubst);
+              return None()
+            }
+          }
+        | None() ->
+          // Non-tuple nested target (e.g. `readonly number[]`): let ordinary
+          // subtyping commit the inner literal and read its committed form.
+          TType::isSub(subst, tenv, eltTy, targetElt) match {
+          | STOk() ->
+            ArrayLitTyping::arrayLitCommittedType(
+              subst,
+              tenv,
+              innerLit,
+            ).default(eltTy)
+          | STError _ ->
+            subst.restore(savedSubst);
+            return None()
+          }
+        }
+      | None() ->
+        // For a contextual-element wrapper TVar around a concrete primitive
+        // (created by TypeCheckExpr for concrete primitives in array literals),
+        // read its raw concrete value rather than letting `TType::isSub`
+        // covariantly grow/seal it to `targetElt`. Widen concrete primitives
+        // when the target position does not expect a literal (matching tsc:
+        // `readonly [0 | 2, number]` with `[2, 5]` infers `[2, number]`).
+        // Non-primitive wrappers (object literals with open `TVIDForField`
+        // fields) stay wrapped so contextual field typing and the literal's
+        // own commitment remain coherent.
+        rawElt = eltTy.getSingleVar() match {
+        | Some(eltVar) if (eltVar.isForContextualElement()) ->
+          subst.peekRaw(eltVar) match {
+          | Some(raw) if (raw.isConcretePrimitive()) ->
+            if (ArrayLitTyping::targetExpectsLiteral(subst, tenv, targetElt)) {
+              raw
+            } else {
+              ArrayLitTyping::widenConcretePrimitive(subst, tenv, raw)
+            }
+          | _ -> eltTy
+          }
+        | _ -> eltTy
+        };
+        if (!(TType::isSub(subst, tenv, rawElt, targetElt) is STOk())) {
+          subst.restore(savedSubst);
+          return None()
+        };
+        rawElt
+      };
+      inferredElts.push(inferredElt)
+    };
+    argTuple = TType::tuple(
+      arrLit.selector.pos(),
+      inferredElts.toArray(),
+      false,
+    );
+    // Verify the argument-derived tuple satisfies every target constraint
+    // (this rejects narrowing whenever any constraint is mutable/invariant).
+    if (
+      !targets.all(target ->
+        TType::isSub(subst, tenv, argTuple, target) is STOk()
+      )
+    ) {
+      subst.restore(savedSubst);
+      return None()
+    };
+    ArrayLitTyping::arrayLitCommitType(subst, tenv, arrLit, argTuple);
+    Some(argTuple)
+  }
+
   // Commits the literal to a concrete tuple target's element types
   // (contextual widening) and verifies each literal element subtypes its
   // target position, restoring the substitution on the first element that
@@ -542,7 +721,7 @@ class ArrayLitTyping() {
     constraints: SortedSet<TType>,
     arity: Int,
     pos: PosRange,
-  ): Array<Array<TType>> {
+  ): Array<(Array<TType>, Bool)> {
     candidates = mutable Vector[];
     constraints.values().each(cstr -> {
       cstr.getSTypes(subst, tenv, Covariant()).each(stypes -> {
@@ -552,7 +731,7 @@ class ArrayLitTyping() {
             for (fields in obj.getAllFields()) {
               fields.asTuple().each(elts -> {
                 if (elts.size() == arity) {
-                  candidates.push(elts)
+                  candidates.push((elts, fields.isReadonlyTuple()))
                 }
               })
             }
@@ -563,7 +742,8 @@ class ArrayLitTyping() {
     });
     allConstraints = constraints.collect(Array);
     arms = mutable Vector[];
-    for (elts in candidates.toArray()) {
+    for (cand in candidates.toArray()) {
+      (elts, isReadonly) = cand;
       if (
         ArrayLitTyping::projectionIsFaithful(
           subst,
@@ -573,7 +753,7 @@ class ArrayLitTyping() {
           allConstraints,
         )
       ) {
-        arms.push(elts)
+        arms.push((elts, isReadonly))
       }
     };
     arms.toArray()
@@ -673,13 +853,15 @@ class ArrayLitTyping() {
         // arms would admit cross-products matching no arm (#932). Arrays keep
         // the isSub path below: growing every element to the shared element
         // type is exactly the widening the array case needs.
-        for (targetElts in ArrayLitTyping::faithfulTupleConstraintArms(
+        allConstraints = tvar.constraints.collect(Array);
+        for (arm in ArrayLitTyping::faithfulTupleConstraintArms(
           subst,
           tenv,
           tvar.constraints,
           arrLit.tupleElts.size(),
           arrLit.selector.pos(),
         )) {
+          (targetElts, isReadonly) = arm;
           // Freeze the constraint's own inference candidates for the element
           // checks. A constraint can name a variable that is still open --
           // `<B, K extends [B]>` where B was inferred from another argument --
@@ -695,6 +877,29 @@ class ArrayLitTyping() {
           // -- and any enclosing check -- is unaffected.
           wasFreezing = subst.freezeCandidates;
           subst.!freezeCandidates = true;
+          // For covariant (readonly) tuple arms, first try inferring the
+          // argument's own element types (#934). Skip directly to contextual
+          // widening (`checkTupleTarget`) for invariant (mutable) arms: they
+          // can never narrow, and whole-tuple invariant checks against open
+          // frozen candidate variables (`[[B]]`) cannot memoize in `seenSub`.
+          argTupleOpt = if (isReadonly) {
+            ArrayLitTyping::inferTupleFromArgument(
+              subst,
+              tenv,
+              arrLit,
+              targetElts,
+              allConstraints,
+            )
+          } else {
+            None()
+          };
+          argTupleOpt match {
+          | Some(argTuple) ->
+            subst.!freezeCandidates = wasFreezing;
+            subst.grow(tenv, tvar, argTuple, Contravariant());
+            return Some(STOk())
+          | None() -> void
+          };
           eltResult = ArrayLitTyping::checkTupleTarget(
             subst,
             tenv,
@@ -740,7 +945,6 @@ class ArrayLitTyping() {
         // all constraints (e.g. covariant `readonly (number | string)[]`), and
         // widen to `Array<expectedEltType>` only when required (e.g. invariant
         // mutable `(2 | 3)[]`).
-        allConstraints = tvar.constraints.collect(Array);
         for (expectedEltType in ArrayLitTyping::faithfulArrayConstraintArgs(
           subst,
           tenv,

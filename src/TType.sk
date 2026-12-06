@@ -5266,6 +5266,18 @@ class TFields protected {
     )
   }
 
+  // True when this TFields is a tuple whose positional elements and numeric
+  // index (if any) are all readonly (`set.isBottom()`).
+  fun isReadonlyTuple(): Bool {
+    this.isTuple() match {
+    | Some(length) ->
+      Range(0, length).all(i ->
+        this.maybeGet(i.toString()).fromSome().set.isBottom()
+      ) && this.numberIndex.map(idx -> idx.set.isBottom()).default(true)
+    | None() -> false
+    }
+  }
+
   fun maybeGetSymbol(uniqueId: String): ?TField {
     this.symbolFields.maybeGet(FieldNameString(uniqueId))
   }
@@ -5684,6 +5696,12 @@ base class TVarID private final (
   | TVID _ ->
     false
 
+  fun isForContextualElement(): Bool
+  | TVIDForContextualElement _ -> true
+  | TVIDForField _
+  | TVID _ ->
+    false
+
   // Whether this is an ordinary inference candidate, as opposed to a
   // literal-form commitment (object field or array-literal element). A
   // candidate's value is determined by its defining expression, so a
@@ -5745,6 +5763,10 @@ class TVar private (
 
   fun isForField(): Bool {
     this.id.isForField()
+  }
+
+  fun isForContextualElement(): Bool {
+    this.id.isForContextualElement()
   }
 
   fun setConstraint(ty: TType): TVar {
