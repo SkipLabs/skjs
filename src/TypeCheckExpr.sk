@@ -3406,7 +3406,7 @@ extension class TypeChecker {
       tcenv.scope.maybeGet(name) is None() &&
         (this.defMap.isBuiltinValue(tcenv, name) ||
           this.defMap.getAll(tcenv, name).find(d -> d.hasValue()) match {
-          | Some(FDVar(_, _, _, None())) -> true
+          | Some(FDVar(_, _, _, None(), _)) -> true
           | _ -> false
           });
     expr.value match {
