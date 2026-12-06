@@ -1148,7 +1148,8 @@ extension class TypeChecker {
           ) match {
           | Some(TPrimValue(k, Some _, p)) ->
             TType::single(TPrimValue::full(k, p))
-          | Some(TPrimString(Some _, p)) -> TType::single(TPrimString::full(p))
+          | Some(TPrimString(PDLits _, p)) ->
+            TType::single(TPrimString::full(p))
           | _ -> type
           }
         | None() -> type
