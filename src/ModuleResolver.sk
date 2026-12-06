@@ -763,24 +763,29 @@ fun resolvePackageInDir(
   }
 }
 
-// Map a bare package name to its DefinitelyTyped `@types/` package name:
-//   - "foo"        -> Some("@types/foo")
-//   - "@scope/pkg" -> Some("@types/scope__pkg")
-//   - "@types/..." -> None() (already a @types package)
+// Map a bare package specifier (with optional subpath) to its DefinitelyTyped
+// `@types/` equivalent:
+//   - "foo"            -> Some("@types/foo")
+//   - "foo/sub"        -> Some("@types/foo/sub")
+//   - "@scope/pkg"     -> Some("@types/scope__pkg")
+//   - "@scope/pkg/sub" -> Some("@types/scope__pkg/sub")
+//   - "@types/..."     -> None() (already a @types package)
 fun atTypesPackageName(moduleName: String): ?String {
-  if (moduleName.startsWith("@types/")) return None();
-  if (moduleName.startsWith("@")) {
-    rest = moduleName.stripPrefix("@");
-    parts = rest.split("/");
-    if (parts.size() == 2 && parts[0] != "" && parts[1] != "") {
-      Some(`@types/${parts[0]}__${parts[1]}`)
-    } else {
-      None()
-    }
-  } else if (moduleName != "" && !moduleName.contains("/")) {
-    Some(`@types/${moduleName}`)
+  (pkgName, subpathKey) = splitBarePackageSpecifier(moduleName) match {
+  | Some(pair) -> pair
+  | None() -> return None()
+  };
+  if (pkgName.startsWith("@types/")) return None();
+  dtPkg = if (pkgName.startsWith("@")) {
+    parts = pkgName.stripPrefix("@").split("/");
+    `@types/${parts[0]}__${parts[1]}`
   } else {
-    None()
+    `@types/${pkgName}`
+  };
+  if (subpathKey == ".") {
+    Some(dtPkg)
+  } else {
+    Some(`${dtPkg}/${subpathKey.stripPrefix("./")}`)
   }
 }
 
@@ -846,6 +851,7 @@ fun resolveNodeModulesWalk(
   };
 
   nodeModulesRel = DRelative::create("node_modules");
+  dtModOpt = atTypesPackageName(moduleName);
   cur = absDir;
   loop {
     if (cur.basename() != "node_modules") {
@@ -855,7 +861,18 @@ fun resolveNodeModulesWalk(
         resolvePackageInDir(fs, rootId, rootDir, nmDir, moduleName) match {
         | found @ StubFound _ -> return found
         | err @ StubError _ -> return err
-        | StubNotFound() -> void
+        | StubNotFound() ->
+          // Probe @types/<pkg> at the same node_modules level before walking
+          // up to the parent ancestor (matches TypeScript's resolution order).
+          dtModOpt match {
+          | Some(dtMod) ->
+            resolvePackageInDir(fs, rootId, rootDir, nmDir, dtMod) match {
+            | found @ StubFound _ -> return found
+            | err @ StubError _ -> return err
+            | StubNotFound() -> void
+            }
+          | None() -> void
+          }
         }
       }
     };

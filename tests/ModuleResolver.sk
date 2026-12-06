@@ -738,30 +738,40 @@ fun testNodeModulesWalkAtTypes(): void {
     SKJS.DRelative::create("packages/b/src"),
   );
 
-  // Pre-fix: resolveNodeModulesWalk does not check @types/*, so flat
-  // resolveStubs hits root @types/untyped instead of nested @types/untyped.
+  // Nested @types/untyped shadows root @types/untyped for package A.
   SKTest.expectEq(
     SKJS.resolveBareModule(fs, dirA, rootMap, "untyped"),
     SKJS.StubFound(
-      SKJS.FPath::create(SKJS.RootId::stub(1), "@types/untyped/index.d.ts"),
+      SKJS.FPath::create(
+        SKJS.RootId::project,
+        "packages/a/node_modules/@types/untyped/index.d.ts",
+      ),
     ),
-    "pre-fix: nested @types does not shadow root @types",
+    "nested @types shadows root @types",
   );
 
-  // Pre-fix: nested-only @types package is not found.
+  // Nested-only @types package resolves from its own subtree.
   SKTest.expectEq(
     SKJS.resolveBareModule(fs, dirA, rootMap, "nested-dt"),
-    SKJS.StubNotFound(),
-    "pre-fix: nested-only @types package missed",
+    SKJS.StubFound(
+      SKJS.FPath::create(
+        SKJS.RootId::project,
+        "packages/a/node_modules/@types/nested-dt/index.d.ts",
+      ),
+    ),
+    "nested-only @types package resolves",
   );
 
-  // Pre-fix: closer @types/shadow-own does not beat ancestor own types.
+  // Closer @types/shadow-own beats ancestor own types (matches tsc).
   SKTest.expectEq(
     SKJS.resolveBareModule(fs, dirA, rootMap, "shadow-own"),
     SKJS.StubFound(
-      SKJS.FPath::create(SKJS.RootId::stub(1), "shadow-own/index.d.ts"),
+      SKJS.FPath::create(
+        SKJS.RootId::project,
+        "packages/a/node_modules/@types/shadow-own/index.d.ts",
+      ),
     ),
-    "pre-fix: closer @types does not beat ancestor own types",
+    "closer @types beats ancestor own types",
   );
 
   // Regression: at the same node_modules level, own types beats @types.
@@ -776,23 +786,32 @@ fun testNodeModulesWalkAtTypes(): void {
     "same-level own types beats @types",
   );
 
-  // Pre-fix: without --import-stubs ./node_modules, root @types is missed.
+  // Even without --import-stubs ./node_modules, walk finds root @types.
   SKTest.expectEq(
     SKJS.resolveBareModule(fs, dirB, rootMapNoNmStub, "untyped"),
-    SKJS.StubNotFound(),
-    "pre-fix: root @types missed when node_modules is not in importStubs",
+    SKJS.StubFound(
+      SKJS.FPath::create(
+        SKJS.RootId::project,
+        "node_modules/@types/untyped/index.d.ts",
+      ),
+    ),
+    "root @types resolves via walk when node_modules is not in importStubs",
   );
 
-  // Pre-fix: subpath imports do not fall back to @types/*/<subpath>.
+  // Subpath imports fall back to @types/*/<subpath>.
   SKTest.expectEq(
     SKJS.resolveBareModule(fs, dirB, rootMap, "untyped/sub"),
-    SKJS.StubNotFound(),
-    "pre-fix: unscoped @types subpath missed",
+    SKJS.StubFound(
+      SKJS.FPath::create(SKJS.RootId::stub(1), "@types/untyped/sub.d.ts"),
+    ),
+    "unscoped @types subpath resolves",
   );
   SKTest.expectEq(
     SKJS.resolveBareModule(fs, dirB, rootMap, "@acme/pkg/sub"),
-    SKJS.StubNotFound(),
-    "pre-fix: scoped @types subpath missed",
+    SKJS.StubFound(
+      SKJS.FPath::create(SKJS.RootId::stub(1), "@types/acme__pkg/sub.d.ts"),
+    ),
+    "scoped @types subpath resolves",
   );
 }
 
