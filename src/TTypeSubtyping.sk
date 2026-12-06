@@ -3267,7 +3267,7 @@ extension class TPrimNum {
     | (Some(lits1), Some(lits2)) ->
       for (elt in lits1.values()) {
         if (!lits2.contains(elt.val)) {
-          return STPrimMissingValue(elt, prim1, prim2)
+          return STPrimMissingValue(elt.asPrimLiteral(), prim1, prim2)
         }
       };
       STOk()

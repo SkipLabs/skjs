@@ -17,8 +17,9 @@ fun namedInst(name: String): SKJS.TType {
 
 fun numberLiteralUnion(): SKJS.TType {
   pos = SKJS.PosRange::none;
-  lits = SKJS.PrimLiterals::ofSet(SortedSet["1", "2"], pos).fromSome();
-  SKJS.TType::single(SKJS.TPrimNum(Some(lits), pos))
+  SKJS.TType::single(
+    SKJS.TPrimNum::ofStringSet(SortedSet["1", "2"], pos).fromSome(),
+  )
 }
 
 @test

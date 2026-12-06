@@ -91,7 +91,8 @@ private fun enumFloorDiv(a: Int, b: Int): Int {
 // The single canonical value string of a known numeric member, if any.
 private fun enumNumLiteralVal(v: EnumMemberValue): ?String {
   v match {
-  | EMVLiteral(TPrimNum(Some(lits), _)) -> lits.singleElt().map(lit -> lit.val)
+  | EMVLiteral(TPrimNum(Some(lits), _)) ->
+    lits.singleElt().map(lit -> lit.val.toString())
   | _ -> None()
   }
 }
@@ -100,11 +101,7 @@ private fun enumFoldOfMemberValue(v: EnumMemberValue): EnumFold {
   v match {
   | EMVLiteral(TPrimNum(Some(lits), _)) ->
     lits.singleElt() match {
-    | Some(lit) ->
-      jsNumberLiteralDouble(lit.val) match {
-      | Some(f) -> EFNum(f)
-      | None() -> EFNumUnknown()
-      }
+    | Some(lit) -> EFNum(lit.val.val)
     | None() -> EFNumUnknown()
     }
   | EMVLiteral(TPrimString(PDLits(lits), _)) ->
@@ -257,7 +254,7 @@ extension base class TEnv {
       | None() if (ambientOpaque) -> EMVNumber(ENRAmbient())
       | None() ->
         prev match {
-        | None() -> EMVLiteral(TPrimNum::single("0", name.pos))
+        | None() -> EMVLiteral(TPrimNum::singleVal(NumVal::zero, name.pos))
         | Some(prevValue) -> static::enumAutoIncrement(prevValue, name.pos)
         }
       };
@@ -287,7 +284,7 @@ extension base class TEnv {
       EMVLiteral(TPrimNum::single(n.val, e.pos, n.userVal))
     | _ ->
       this.enumFold(tcenvb, en, byName, visiting, e) match {
-      | EFNum(f) -> EMVLiteral(TPrimNum::single(jsNumberToString(f), e.pos))
+      | EFNum(f) -> EMVLiteral(TPrimNum::singleFloat(f, e.pos))
       | EFStr(s) -> EMVLiteral(TPrimString::single(s, e.pos))
       | EFNumUnknown() -> EMVNumber(ENRConstUnknown())
       | EFForwardRef() -> EMVNumber(ENRSelfForwardReference())
@@ -505,8 +502,7 @@ extension base class TEnv {
       jsNumberLiteralDouble(v) match {
       | Some(f) ->
         enumFoldNumericBinop(BOAddition(), f, 1.0) match {
-        | EFNum(next) ->
-          EMVLiteral(TPrimNum::single(jsNumberToString(next), pos))
+        | EFNum(next) -> EMVLiteral(TPrimNum::singleFloat(next, pos))
         | _ -> EMVNumber(ENRImprecise())
         }
       | None() -> EMVNumber(ENRImprecise())
@@ -549,7 +545,7 @@ extension base class TEnv {
   fun enumUnionType(tcenvb: mutable TCEnvBase, en: Enum): TType {
     pos = en.name.pos;
     numberFull = false;
-    nums: ?PrimLiterals = None();
+    nums: ?TypedLiterals<NumVal> = None();
     strings = SortedSet<String>[];
     for (m in this.enumMembers(tcenvb, en)) {
       static::enumMemberPrim(m) match {
@@ -689,7 +685,8 @@ extension class TypeChecker {
     | Var(name) ->
       keyOpt = this.directLiteralSType(idx).flatMap(stype ->
         stype match {
-        | TPrimNum(Some(lits), _) -> lits.singleElt().map(lit -> lit.val)
+        | TPrimNum(Some(lits), _) ->
+          lits.singleElt().map(lit -> lit.val.toString())
         | _ -> None()
         }
       );

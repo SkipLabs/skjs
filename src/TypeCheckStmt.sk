@@ -896,9 +896,15 @@ extension class TypeChecker {
       .getSTypes(tcenv.subst, this, Covariant())
       .flatMap(stypes ~> stypes.singleElt()) match {
     | Some(TPrimSymbol(Some(lits), _))
-    | Some(TPrimNum(Some(lits), _))
     | Some(TPrimString(PDLits(lits), _)) ->
       (Map::mcreateFromIterator(lits.values().map(x -> (x.val, x.pos))), true)
+    | Some(TPrimNum(Some(lits), _)) ->
+      (
+        Map::mcreateFromIterator(
+          lits.values().map(x -> (x.val.toString(), x.pos)),
+        ),
+        true,
+      )
     | Some(TPrimBigInt(Some(lits), _)) ->
       (
         Map::mcreateFromIterator(

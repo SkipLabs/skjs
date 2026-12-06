@@ -3014,7 +3014,7 @@ base class FieldKey {
     | TPrimString(PDLits(lits), _) ->
       lits.singleElt().map(lit -> FKName(Name(pos, lit.val), TString()))
     | TPrimNum(Some(lits), _) ->
-      lits.singleElt().map(lit -> FKName(Name(pos, lit.val), TNum()))
+      lits.singleElt().map(lit -> FKName(Name(pos, lit.val.toString()), TNum()))
     | TPrimSymbol(Some(lits), _) ->
       lits.singleElt().map(lit -> FKSymbol(pos, lit.val))
     | _ -> None()
@@ -3032,7 +3032,7 @@ base class FieldKey {
     | TPrimNum(Some(lits), _) ->
       lits
         .values()
-        .map(lit -> FKName(Name(pos, lit.val), TNum()))
+        .map(lit -> FKName(Name(pos, lit.val.toString()), TNum()))
         .collect(Array)
     | TPrimSymbol(Some(lits), _) ->
       lits.values().map(lit -> FKSymbol(pos, lit.val)).collect(Array)
@@ -3204,7 +3204,17 @@ base class SType private (
     | TPrimNum(None(), _) ->
       // number ranges over the falsy values 0, -0 and NaN (i.e. more than one).
       SFValues(FMany(), true)
-    | TPrimNum(Some(lits), _) -> this.litsFalsiness(TNum(), lits)
+    | TPrimNum(Some(lits), _) ->
+      falsyCount: FalsyCount = FZero();
+      hasTruthy = false;
+      for (lit in lits) {
+        if (lit.val.isZero()) {
+          !falsyCount = falsyCount.plus(FOne())
+        } else {
+          !hasTruthy = true
+        }
+      };
+      SFValues(falsyCount, hasTruthy)
     | TPrimString(PDLits(lits), _) -> this.litsFalsiness(TString(), lits)
     | TPrimString(PDMixed(lits, pats), _) ->
       // A pattern's language is infinite, so it always has a truthy value;
@@ -3292,13 +3302,9 @@ base class SType private (
         )
         .map(l -> TPrimBigInt(Some(l), pos))
     | TPrimNum(Some(lits), pos) ->
-      // Each side keeps the literals that may take it (a literal whose value
-      // cannot be determined is kept on both sides).
       lits
         .filterLiterals(lit ->
-          if (target) TNum().mayBeTruthy(lit.val) else {
-            TNum().mayBeFalsy(lit.val)
-          }
+          if (target) !lit.val.isZero() else lit.val.isZero()
         )
         .map(l -> TPrimNum(Some(l), pos))
     | TPrimString(PDLits(lits), pos) ->
@@ -3514,14 +3520,37 @@ class TPrimBigInt(literals: ?TypedLiterals<BigIntVal>) extends SType {
 }
 
 // The number primitive: either the full `number` (`literals == None()`) or a
-// finite set of number literals.
-class TPrimNum(literals: ?PrimLiterals) extends SType {
+// finite set of canonical IEEE-754 double literals.
+class TPrimNum(literals: ?TypedLiterals<NumVal>) extends SType {
+  static fun singleVal(
+    val: NumVal,
+    pos: PosRange,
+    userVal: ?String = None(),
+  ): TPrimNum {
+    TPrimNum(Some(TypedLiterals::single(TypedLiteral(pos, val, userVal))), pos)
+  }
+
+  static fun singleFloat(
+    val: Float,
+    pos: PosRange,
+    userVal: ?String = None(),
+  ): TPrimNum {
+    TPrimNum::singleVal(NumVal::make(val), pos, userVal)
+  }
+
   static fun single(
     value: String,
     pos: PosRange,
     userVal: ?String = None(),
   ): TPrimNum {
-    TPrimNum(Some(PrimLiterals::single(PrimLiteral(pos, value, userVal))), pos)
+    TPrimNum::singleVal(NumVal::fromString(value), pos, userVal)
+  }
+
+  static fun ofStringSet(set: SortedSet<String>, pos: PosRange): ?TPrimNum {
+    nums = SortedSet::createFromIterator(
+      set.values().map(s -> NumVal::fromString(s)),
+    );
+    TypedLiterals::ofSet(nums, pos).map(lits -> TPrimNum(Some(lits), pos))
   }
 
   static fun full(pos: PosRange): TPrimNum {
@@ -3541,7 +3570,11 @@ class TPrimNum(literals: ?PrimLiterals) extends SType {
   }
 
   fun primLiterals(): ?PrimLiterals {
-    this.literals
+    this.literals.flatMap(lits ->
+      PrimLiterals::ofUnsorted(
+        lits.values().map(lit -> lit.asPrimLiteral()).collect(Vector),
+      )
+    )
   }
 
   fun hasOnlyLits(): Bool {
@@ -3551,7 +3584,19 @@ class TPrimNum(literals: ?PrimLiterals) extends SType {
   fun withRemainingLiterals(literals: ?PrimLiterals): ?TPrimBoxable {
     this.literals match {
     | None() -> Some(this)
-    | Some _ -> literals.map(l -> this with {literals => Some(l)})
+    | Some _ ->
+      literals
+        .flatMap(l ->
+          TypedLiterals::ofUnsorted(
+            l
+              .values()
+              .map(lit ->
+                TypedLiteral(lit.pos, NumVal::fromString(lit.val), lit.userVal)
+              )
+              .collect(Vector),
+          )
+        )
+        .map(l -> this with {literals => Some(l)})
     }
   }
 }
@@ -5161,10 +5206,7 @@ class TFields protected {
     };
     length = lengthField.get.getSingleConstant() match {
     | Some(TPrimNum(Some(lits), _)) ->
-      lits.singleElt() match {
-      | Some(PrimLiteral(_, v, _)) -> v.toIntOption()
-      | None() -> None()
-      }
+      lits.singleElt().flatMap(lit -> lit.val.toIntOption())
     | _ -> None()
     } match {
     | Some(n) if (n >= 0) -> n
@@ -5545,7 +5587,8 @@ class STypes private (
     | Some(TPrimSymbol(Some(lits), _)) -> lits.singleElt().map(lit -> lit.val)
     | Some(TPrimBigInt(Some(lits), _)) ->
       lits.singleElt().map(lit -> lit.val.toString())
-    | Some(TPrimNum(Some(lits), _)) -> lits.singleElt().map(lit -> lit.val)
+    | Some(TPrimNum(Some(lits), _)) ->
+      lits.singleElt().map(lit -> lit.val.toString())
     | Some(TPrimString(PDLits(lits), _)) -> lits.singleElt().map(lit -> lit.val)
     | _ -> None()
     }

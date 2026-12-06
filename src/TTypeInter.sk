@@ -867,12 +867,7 @@ extension class TPrimNum {
     | (_, None()) -> Some(t1)
     | (None(), Some _) -> Some(t2)
     | (Some(lits1), Some(lits2)) ->
-      // Two number literal names can denote one double (beyond-precision
-      // spellings, issue #781), so number literals meet by value: an empty
-      // name intersection is not proof of disjointness.
-      lits1.interMayEqual(lits2, jsNumberLiteralsMayCollide).map(lits ->
-        TPrimNum(Some(lits), t1.pos)
-      )
+      lits1.inter(lits2).map(lits -> TPrimNum(Some(lits), t1.pos))
     }
   }
 }
