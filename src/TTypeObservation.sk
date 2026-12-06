@@ -1268,6 +1268,7 @@ mutable class TypeReadContext private {
     };
     a = context.expandClauses(left, Covariant());
     b = context.expandClauses(right, Covariant());
+    meetBrand = (l: TType, r: TType) -> context.intersection(l, r, narrowing);
     b.getObjectClause() match {
     | Some((vars, obj)) ->
       boxableOpt = obj.mapOpt(f ->
@@ -1292,6 +1293,8 @@ mutable class TypeReadContext private {
             )
           | None() -> false
           },
+        !narrowing,
+        meetBrand,
         !narrowing,
       ) match {
       | Some((_, true)) if (vars.isEmpty()) -> return left
@@ -1325,6 +1328,8 @@ mutable class TypeReadContext private {
           | None() -> false
           },
         !narrowing,
+        meetBrand,
+        !narrowing,
       ) match {
       | Some((_, true)) if (vars.isEmpty()) -> return right
       | Some((res, _)) -> return TType::ofClauses(right.pos, res.withVars(vars))
@@ -1336,7 +1341,12 @@ mutable class TypeReadContext private {
       expandPayload = (ty: TType) -> context.expandClauses(ty, Covariant());
       b.getUnbrandedObject() match {
       | Some(brandObj) ->
-        a.intersectObjectWithBrand(brandObj, expandPayload) match {
+        a.intersectObjectWithBrand(
+          brandObj,
+          expandPayload,
+          meetBrand,
+          true,
+        ) match {
         | Some(res) -> return TType::ofClauses(left.pos, res)
         | None() -> void
         }
@@ -1344,7 +1354,12 @@ mutable class TypeReadContext private {
       };
       a.getUnbrandedObject() match {
       | Some(brandObj) ->
-        b.intersectObjectWithBrand(brandObj, expandPayload) match {
+        b.intersectObjectWithBrand(
+          brandObj,
+          expandPayload,
+          meetBrand,
+          true,
+        ) match {
         | Some(res) -> return TType::ofClauses(right.pos, res)
         | None() -> void
         }
@@ -1358,6 +1373,8 @@ mutable class TypeReadContext private {
         b,
         (f, g) -> context.intersectFields(f, g, narrowing),
         (prim, obj) -> context.primSubtypeObject(prim, obj),
+        meetBrand,
+        !narrowing,
       ),
     )
   }

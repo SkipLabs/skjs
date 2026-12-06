@@ -102,3 +102,34 @@ export function testValuePositionConcreteValueRefs(): number {
   void _bad;
   return _a;
 }
+
+// Branded primitive literals on open object fields must NOT widen in `typeof`.
+type BrandedOne = 1 & { readonly __brand: "One" };
+type BrandedRole = "admin" & { readonly __brand: "Role" };
+declare const brandedOne: BrandedOne;
+declare const brandedRole: BrandedRole;
+let brandedNumBox = { v: brandedOne };
+let brandedStrBox = { r: brandedRole };
+type TBrandedNumBox = typeof brandedNumBox;
+type TBrandedStrBox = typeof brandedStrBox;
+
+export function testBrandedLiteralTypeofRejectsWidened(
+  twoBranded: number & { readonly __brand: "One" },
+): TBrandedNumBox {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return { v: twoBranded };
+}
+
+export function testBrandedStringTypeofRejectsWidened(
+  otherRole: string & { readonly __brand: "Role" },
+): TBrandedStrBox {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return { r: otherRole };
+}
+
+export function testBrandedLiteralTypeofAcceptsExact(): [
+  TBrandedNumBox,
+  TBrandedStrBox,
+] {
+  return [{ v: brandedOne }, { r: brandedRole }];
+}
