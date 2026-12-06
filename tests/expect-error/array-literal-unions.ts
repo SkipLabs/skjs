@@ -100,3 +100,45 @@ function unionNonLiteralBranchRejected(): void {
   // @skjs-expect-error Argument is not assignable to the parameter's type
   takePairOrPair(cond ? [0, 1] : null);
 }
+
+// Type aliases to Array<T> / ReadonlyArray<T> inside union targets must still
+// expose their element type for contextual array-literal widening.
+type NumLits = (0 | 1)[];
+type NumLitsOrNull = (0 | 1)[] | null;
+type ReadonlyNumLits = readonly (0 | 1)[];
+type Pairs = [0, 1][];
+
+declare function takeNumLitsOrNull(x: NumLits | null): void;
+declare function takeNumLitsOrNullAlias(x: NumLitsOrNull): void;
+declare function takeRoNumLitsOrNull(x: ReadonlyNumLits | null): void;
+declare function takePairsOrTuple(x: Pairs | [2, 3]): void;
+
+function aliasedArrayUnionArg(): void {
+  // @skjs-expect-error Argument is not assignable to the parameter's type
+  takeNumLitsOrNull([0, 1]);
+}
+
+function aliasedArrayUnionAliasArg(): void {
+  // @skjs-expect-error Argument is not assignable to the parameter's type
+  takeNumLitsOrNullAlias([0, 1]);
+}
+
+function aliasedReadonlyArrayUnionArg(): void {
+  // @skjs-expect-error Argument is not assignable to the parameter's type
+  takeRoNumLitsOrNull([0, 1]);
+}
+
+function aliasedPairsOrTupleArg(): void {
+  // @skjs-expect-error Argument is not assignable to the parameter's type
+  takePairsOrTuple([[0, 1]]);
+}
+
+function aliasedArrayUnionMismatchRejected(): void {
+  // @skjs-expect-error Argument is not assignable to the parameter's type
+  takeNumLitsOrNull([0, 2]);
+}
+
+function aliasedPairsOrTupleMismatchRejected(): void {
+  // @skjs-expect-error Argument is not assignable to the parameter's type
+  takePairsOrTuple([[0, 2]]);
+}
