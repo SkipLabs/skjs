@@ -3038,7 +3038,7 @@ base class TEnv{
           TSCode(2315),
         )
       };
-      TType::single(TObject::createEmpty(pos))
+      TType::single(TObject::createNonPrimitive(pos))
 
     | TAArray(ty) ->
       innerEnv = this with {exactHomomorphicValue => false};
