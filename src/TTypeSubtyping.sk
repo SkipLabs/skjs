@@ -260,27 +260,62 @@ base class STErrorOnObject(
   children =
   | STRecObject(List<(TFields, STErrorOnTFields)>, fields1: TFields)
 
+  private static fun narrowBranchErrors(
+    candidates: List<(TFields, STErrorOnTFields)>,
+    pred: ((TFields, STErrorOnTFields)) -> Bool,
+  ): List<(TFields, STErrorOnTFields)> {
+    if (candidates.size() <= 1) {
+      return candidates
+    };
+    matching = candidates.filter(pred);
+    if (matching.isEmpty()) candidates else matching
+  }
+
+  private static fun isCallableFields(fields: TFields): Bool {
+    fields.call is CPresent _ || fields.call is CFunction()
+  }
+
+  private static fun isConstructibleFields(fields: TFields): Bool {
+    fields.new is CPresent _ || fields.new is CFunction()
+  }
+
   // When checking a multi-branch object union (e.g. `Json` = `JsonObject |
-  // readonly (Json | null)[]`) at non-full detail, drop target branches whose
-  // array-ness disagrees with `fields1` whenever at least one matching branch
-  // exists. That way a non-array object failing against `Json` blames the
-  // object/index-signature branch instead of `readonly (null | Json)[]`'s
-  // missing `'every'` field, and an array failing against the union blames the
-  // array branch instead of the object index signature. Falls back to all
-  // branches when none match (or at `full` detail).
+  // readonly (Json | null)[]`) at non-full detail, narrow target branches to
+  // those matching `fields1`'s structural kind (array-ness, callability,
+  // constructibility, and nominal class identity), falling back whenever a
+  // filter would eliminate every branch.
   private static fun selectBranchErrors(
     errs: List<(TFields, STErrorOnTFields)>,
     fields1: TFields,
     detail: STErrorDetail,
   ): List<(TFields, STErrorOnTFields)> {
-    if (detail.isFullDetail()) {
+    if (detail.isFullDetail() || errs.size() <= 1) {
       return errs
     };
     srcIsArray = fields1.isArray == Some(true);
-    matching = errs.filter(entry ->
+    selected = STErrorOnObject::narrowBranchErrors(errs, entry ->
       (entry.i0.isArray == Some(true)) == srcIsArray
     );
-    if (matching.isEmpty()) errs else matching
+    srcIsCallable = STErrorOnObject::isCallableFields(fields1);
+    !selected = STErrorOnObject::narrowBranchErrors(selected, entry ->
+      STErrorOnObject::isCallableFields(entry.i0) == srcIsCallable
+    );
+    if (srcIsCallable) {
+      srcIsConstructible = STErrorOnObject::isConstructibleFields(fields1);
+      !selected = STErrorOnObject::narrowBranchErrors(selected, entry ->
+        STErrorOnObject::isConstructibleFields(entry.i0) == srcIsConstructible
+      );
+    };
+    if (fields1.classIds is Some _) {
+      !selected = STErrorOnObject::narrowBranchErrors(selected, entry ->
+        entry.i0.classIds is Some _ &&
+          TFields::missingClassIdentity(fields1, entry.i0) is None()
+      );
+      !selected = STErrorOnObject::narrowBranchErrors(selected, entry ->
+        TFields::missingClassIdentity(fields1, entry.i0) is None()
+      );
+    };
+    selected
   }
 
   fun toError(
