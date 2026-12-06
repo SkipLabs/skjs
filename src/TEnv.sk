@@ -2395,7 +2395,7 @@ base class TEnv{
           field = TField::create{
             pos => exprPos,
             name => uniqueId,
-            isOptional => false,
+            isOptional => fd.optional is Some _,
             isReadonly => Some(exprPos),
             type => metType,
             access => metAccess,
@@ -2408,7 +2408,7 @@ base class TEnv{
           field = TField::create{
             pos => name.pos,
             name => name.value,
-            isOptional => false,
+            isOptional => fd.optional is Some _,
             isReadonly => Some(name.pos),
             type => metType,
             access => metAccess,
