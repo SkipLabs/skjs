@@ -1,6 +1,6 @@
 ///////////////////////////////////////////////////////////////////////////////
-// Pinning tests for shadowing `tparamKeyOfTargets` inside tuple/array
-// homomorphic mapped types (`tryNormalizeHomomorphicSequence`).
+// Tests for shadowing `tparamKeyOfTargets` inside tuple/array homomorphic
+// mapped types (`tryNormalizeHomomorphicSequence`).
 //
 // When a tuple- or array-preserving homomorphic mapped type binds `[P in keyof T]`,
 // `P` shadows any enclosing type parameter `P extends keyof U`. An inner mapped
@@ -17,28 +17,25 @@ type UOptionalField = { 0?: boolean };
 type UReadonlyNumIdx = { readonly [n: number]: boolean };
 
 // 1. Tuple branch: `P` is bound to `"0"` (not `P extends keyof UReadonlyField`),
-//    so `{ [Q in P]: number }` should produce mutable `{ 0: number }`.
-//    Currently `tparamKeyOfTargets` is not cleared for `P`, leaking `readonly`.
+//    so `{ [Q in P]: number }` produces mutable `{ 0: number }`.
 function shadowTupleReadonly(x: ShadowKey<UReadonlyField, 0, [string]>): void {
-  // @skjs-expect-error Type is not assignable to the assignment target's type
   x[0][0] = 42;
 }
 
-// 2. Tuple branch: `P` should NOT inherit `?` optionality from `UOptionalField`.
-//    Currently `{}` is wrongly accepted for `{ 0: number }`.
+// 2. Tuple branch: `P` does NOT inherit `?` optionality from `UOptionalField`,
+//    so `{ 0: number }` requires property `0`.
 function shadowTupleOptional(): ShadowKey<UOptionalField, 0, [string]> {
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return [{}];
 }
 
 // 3. Array branch: `P` is bound to `number` (not `P extends keyof UReadonlyNumIdx`),
-//    so `{ [Q in P]: number }` should produce mutable `{ [Q: number]: number }`.
-//    Currently `tparamKeyOfTargets` is not cleared for `P`, leaking `readonly`.
+//    so `{ [Q in P]: number }` produces mutable `{ [Q: number]: number }`.
 function shadowArrayReadonly(
   x: ShadowKey<UReadonlyNumIdx, number, string[]>,
 ): void {
   const el = x[0];
   if (el !== undefined) {
-    // @skjs-expect-error Type is not assignable to the assignment target's type
     el[0] = 42;
   }
 }

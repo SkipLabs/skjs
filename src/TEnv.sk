@@ -7907,6 +7907,9 @@ base class TEnv{
       mapAsObjectBranch = (branchTy: TType) -> {
         branchEnv = this;
         !branchEnv.bindings[targetName.value] = branchTy;
+        !branchEnv.tparamKeyOfTargets = branchEnv.tparamKeyOfTargets.remove(
+          targetName.value,
+        );
         tFields = branchEnv.createTFields(tcenvb, fieldTypes, false);
         TType::single(TObject::createSingleBranch(tFields, None(), pos))
       };
@@ -7938,6 +7941,9 @@ base class TEnv{
             };
             branchEnv = this;
             !branchEnv.bindings[targetName.value] = branchTy;
+            !branchEnv.tparamKeyOfTargets = branchEnv.tparamKeyOfTargets
+              .remove(targetName.value)
+              .remove(boundName.value);
             mappedElts = Array::fillBy(elts.size(), i -> {
               eltEnv = branchEnv;
               !eltEnv.bindings[boundName.value] = TType::single(
@@ -7962,6 +7968,9 @@ base class TEnv{
             !branchEnv.bindings[boundName.value] = TType::single(
               TPrimNum::full(boundName.pos),
             );
+            !branchEnv.tparamKeyOfTargets = branchEnv.tparamKeyOfTargets
+              .remove(targetName.value)
+              .remove(boundName.value);
             mappedElem = branchEnv.normalize(tcenvb, fieldTy);
             !mappedElem = op match {
             | Some(FNQuestion _)
