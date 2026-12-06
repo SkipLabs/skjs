@@ -5251,10 +5251,15 @@ base class TEnv{
                   clause.brands,
                 )
               }
-            | TPrimString(Some(lits), p) ->
+            | TPrimString(PDLits(lits), p) ->
               for (lit in lits.values()) {
                 emitSType(TPrimString::single(lit.val, p), clause.brands)
               }
+            | TPrimString(PDMixed(Some(lits), pats), p) ->
+              for (lit in lits.values()) {
+                emitSType(TPrimString::single(lit.val, p), clause.brands)
+              };
+              emitSType(TPrimString(PDMixed(None(), pats), p), clause.brands)
             | obj @ TObject(_, _, p) ->
               branches = obj.getBranches();
               if (branches.size() == 1) {

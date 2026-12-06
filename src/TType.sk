@@ -6218,6 +6218,9 @@ mutable class AbstractTypeScan{
     | TInter(tys) -> tys.any(t -> this.scanType(t))
     | TClosed(_, inner) -> this.scanType(inner)
     | TAwaited(_, inner) -> this.scanType(inner)
+    | TWritablePatch(_, inner) -> this.scanType(inner)
+    | TAssignMerge(_, target, sources) ->
+      this.scanType(target) || this.scanType(sources)
     }
   }
 
