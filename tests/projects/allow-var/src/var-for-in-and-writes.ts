@@ -1,17 +1,15 @@
-// Pinning tests for `var` write tracking in `CaptureWrites` and `for..in`
+// Tests for `var` write tracking in `CaptureWrites` and `for..in`
 // soundness/precision (follow-up to SkipLabs/skjs#841).
 
 // === 1. `for..in` rebinding soundness via `var` ===
 
-// Currently UNSOUNDLY accepted: `CaptureWrites` calls `markUnknown` on
-// `Bind(BKVar(), ...)` without recording `obj` in `namePos`, so `ForInOf`'s
-// plain-identifier root check misses `var obj = other` across iterations.
 export function forInRootRebindAfterReadViaVar(
   obj: Record<string, number>,
   other: Record<string, number>,
 ): number {
   let sum = 0;
   for (const k in obj) {
+    // @skjs-expect-error The non-null assertion operator '!' is not allowed here
     const v = obj[k]!;
     sum += v;
     var obj = other;
@@ -19,8 +17,6 @@ export function forInRootRebindAfterReadViaVar(
   return sum;
 }
 
-// Currently UNSOUNDLY accepted: same-iteration `var obj = other` rebinds the
-// `for..in` collection without marking `forInContext` impure.
 export function forInRootRebindBeforeReadViaVar(
   obj: Record<string, number>,
   other: Record<string, number>,
@@ -28,32 +24,31 @@ export function forInRootRebindBeforeReadViaVar(
   let sum = 0;
   for (const k in obj) {
     var obj = other;
+    // @skjs-expect-error The non-null assertion operator '!' is not allowed here
     const v = obj[k]!;
     sum += v;
   }
   return sum;
 }
 
-// Currently UNSOUNDLY accepted: `var k = "missing"` overwrites the `for..in`
-// key variable without marking `forInContext` impure.
 export function forInKeyRebindViaVar(obj: Record<string, number>): number {
   let sum = 0;
   for (var k in obj) {
     var k = "missing";
+    // @skjs-expect-error The non-null assertion operator '!' is not allowed here
     const v = obj[k]!;
     sum += v;
   }
   return sum;
 }
 
-// Currently UNSOUNDLY accepted: destructuring `var { obj } = wrap` rebinds
-// the `for..in` root across iterations without recording `obj` in `namePos`.
 export function forInRootDestructureRebindViaVar(
   obj: Record<string, number>,
   wrap: { obj: Record<string, number> },
 ): number {
   let sum = 0;
   for (const k in obj) {
+    // @skjs-expect-error The non-null assertion operator '!' is not allowed here
     const v = obj[k]!;
     sum += v;
     var { obj } = wrap;
@@ -73,8 +68,6 @@ export function forInHarmlessVarAllowed(obj: Record<string, number>): number {
   return sum;
 }
 
-// Currently falsely rejected because `CaptureWrites` calls `markUnknown` on
-// `var tmp = i`, which triggers `forgetLoopObjectRefinements` on `o.a`.
 export function loopHarmlessVarPreservesRefinement(o: {
   a: number | null;
 }): number {
@@ -82,19 +75,15 @@ export function loopHarmlessVarPreservesRefinement(o: {
   for (let i = 0; i < 3; i++) {
     var tmp = i;
   }
-  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return o.a;
 }
 
-// Currently falsely rejected because `CaptureWrites` calls `markUnknown` on
-// `var tmp = 1`, making the outer captured binding `x` appear writable.
 export function closureHarmlessVarPreservesOuterNarrowing(
   x: number | string,
 ): number {
   if (typeof x !== "number") return 0;
   const readX = (): number => {
     var tmp = 1;
-    // @skjs-expect-error Type of returned value is not assignable to the function's return type
     return x + tmp;
   };
   return readX();

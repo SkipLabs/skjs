@@ -1223,6 +1223,10 @@ extension class TypeChecker {
         }
       };
       if (isVarInit) {
+        tcenv.markForInImpureForBinding(
+          tcenv.scope.bindingPos(local),
+          local.pos,
+        );
         tcenv.writeVar(this, local, type, (sub, sup) ->
           this.checkSubType(
             tcenv,

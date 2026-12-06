@@ -1026,6 +1026,52 @@ mutable class TCEnv private {
     })
   }
 
+  // Mark any active `for..in` context impure when a `var` initializer writes
+  // directly to its key variable or collection root binding.
+  mutable fun markForInImpureForBinding(
+    bindingPos: ?PosRange,
+    writePos: PosRange,
+  ): void {
+    bindingPos match {
+    | None() -> void
+    | Some _ ->
+      forInContext = static::markForInChainForBinding(
+        this.state.forInContext,
+        bindingPos,
+        writePos,
+      );
+      this.!state = this.state with {forInContext}
+    }
+  }
+
+  private static fun markForInChainForBinding(
+    ctxOpt: ?ForInContext,
+    bindingPos: ?PosRange,
+    writePos: PosRange,
+  ): ?ForInContext {
+    ctxOpt.map(ctx -> {
+      updatedOuter = static::markForInChainForBinding(
+        ctx.outer,
+        bindingPos,
+        writePos,
+      );
+      matchesKey = ctx.keyBindingPos == bindingPos;
+      matchesRoot = ctx.iterableRootPos == bindingPos;
+      if (matchesKey || matchesRoot) {
+        ctx with {
+          impureCall => ctx.impureCall match {
+          | Some _ -> ctx.impureCall
+          | None() -> Some(writePos)
+          },
+          iterableRebound => ctx.iterableRebound || matchesRoot,
+          outer => updatedOuter,
+        }
+      } else {
+        ctx with {outer => updatedOuter}
+      }
+    })
+  }
+
   mutable fun withForInExclTarget<T>(
     target: ?(PosRange, TType),
     f: () -> T,
