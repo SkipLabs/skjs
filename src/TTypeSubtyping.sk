@@ -2023,7 +2023,7 @@ extension class STypes {
         // configuration, and `void`'s only runtime value is `undefined`, so
         // the judgment is sound (issue #871). `null` stays rejected — SKJS's
         // strict-null semantics keep `void` and `null` disjoint.
-        // Non-nullish primitives (`TPrimValue`, `TPrimString`) are assignable
+        // Non-nullish primitives (`TPrimBoxable`) are assignable
         // to `{}` directly, and to structural object shapes whose members are
         // satisfied by the primitive's boxed prototype (issues #674, #982).
         matched = sty1 match {
@@ -3267,7 +3267,7 @@ extension class TPrimNum {
     | (Some(lits1), Some(lits2)) ->
       for (elt in lits1.values()) {
         if (!lits2.contains(elt.val)) {
-          return STPrimMissingValue(elt, prim1, prim2)
+          return STPrimMissingValue(elt.asPrimLiteral(), prim1, prim2)
         }
       };
       STOk()

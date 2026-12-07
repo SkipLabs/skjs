@@ -3703,17 +3703,7 @@ base class TEnv{
               for (lit in lits.values()) values.push(lit.val)
             | TPrimBool(Some(b), _) -> values.push(b.toString())
             | TPrimNum(Some(lits), _) ->
-              for (lit in lits.values()) {
-                // A number literal's name is the ECMAScript String() form of
-                // its double whenever it is exact: the normalizer names every
-                // literal it can parse that way (rule 30), including Infinity.
-                // A spelling it kept names no string a runtime value produces.
-                if (isExactJSNumberName(lit.val)) {
-                  values.push(lit.val)
-                } else {
-                  !irreducible = true
-                }
-              }
+              for (lit in lits.values()) values.push(lit.val.toString())
             | TPrimBigInt(Some(lits), _) ->
               // Exact at any magnitude, unlike a number.
               for (lit in lits.values()) values.push(lit.val.toDecimalString())
@@ -4765,7 +4755,7 @@ base class TEnv{
             | TPrimString(PDLits(lits), _) ->
               for (lit in lits.values()) stringLiterals.push(lit.val)
             | TPrimNum(Some(lits), _) ->
-              for (lit in lits.values()) numberLiterals.push(lit.val)
+              for (lit in lits.values()) numberLiterals.push(lit.val.toString())
             | TPrimSymbol(Some(lits), _) ->
               for (lit in lits.values()) symbolLiterals.push(lit.val)
             // Any other primitive/object shape is unsupported, including
@@ -5160,7 +5150,7 @@ base class TEnv{
             | TPrimNum(Some(lits), p) ->
               for (lit in lits.values()) {
                 emitSType(
-                  TPrimNum::single(lit.val, p, lit.userVal),
+                  TPrimNum::singleVal(lit.val, p, lit.userVal),
                   clause.brands,
                 )
               }
@@ -6989,10 +6979,7 @@ base class TEnv{
       };
       len = expandType(lenField.get).getSingleConstant() match {
       | Some(TPrimNum(Some(lits), _)) ->
-        lits.singleElt() match {
-        | Some(PrimLiteral(_, v, _)) -> v.toIntOption()
-        | None() -> None()
-        }
+        lits.singleElt().flatMap(lit -> lit.val.toIntOption())
       | _ -> None()
       } match {
       | Some(n) if (n >= 0) -> n
@@ -7428,8 +7415,8 @@ base class TEnv{
     if (memberAllNumbers) {
       resultTys.push(TType::single(TPrimNum::full(pos)))
     } else {
-      PrimLiterals::ofSet(memberNumbers, pos).each(nbrLits ->
-        resultTys.push(TType::single(TPrimNum(Some(nbrLits), pos)))
+      TPrimNum::ofStringSet(memberNumbers, pos).each(numPrim ->
+        resultTys.push(TType::single(numPrim))
       )
     };
     if (memberAllSymbols) {
@@ -7881,9 +7868,10 @@ base class TEnv{
         | TPrimString(PDFull(), _) -> !hasString = true
         | TPrimNum(None(), _) -> !hasNumber = true
         | TPrimSymbol(None(), _) -> !hasSymbol = true
-        | TPrimString(PDLits(lits), _)
-        | TPrimNum(Some(lits), _) ->
+        | TPrimString(PDLits(lits), _) ->
           for (lit in lits.values()) litKeys.push(lit.val)
+        | TPrimNum(Some(lits), _) ->
+          for (lit in lits.values()) litKeys.push(lit.val.toString())
         | TPrimSymbol(Some(lits), _) ->
           for (lit in lits.values()) symKeys.push(lit.val)
         | _ ->

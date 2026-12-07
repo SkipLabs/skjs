@@ -2952,7 +2952,8 @@ extension class TypeChecker {
             | None() -> true
             };
           oob = idxSType match {
-          | TPrimNum(Some(lits), _) -> lits.values().any(lit -> isOob(lit.val))
+          | TPrimNum(Some(lits), _) ->
+            lits.values().any(lit -> isOob(lit.val.toString()))
           | TPrimString(PDLits(lits), _) ->
             lits.values().any(lit ->
               isJSNumberKeyName(lit.val) && isOob(lit.val)
@@ -3671,15 +3672,6 @@ extension class TypeChecker {
           stypes2.any(sty2 -> SType::overlaps(subst, this, sty1, sty2))
         );
         if (!overlap) {
-          // Number literal names are the String() form of their double, so
-          // distinct names are distinct values; a spelling the normalizer
-          // kept may still denote another name's double: stay silent.
-          if (
-            this.hasImpreciseNumberLiteral(stypes1) ||
-            this.hasImpreciseNumberLiteral(stypes2)
-          ) {
-            return void
-          };
           alwaysResult = op_ match {
           | BOStrictEquality() -> "false"
           | BOStrictInequality() -> "true"
@@ -3838,19 +3830,6 @@ extension class TypeChecker {
       }
     | _ -> false
     }
-  }
-
-  // Whether any number literal in these types is inexact: a spelling the
-  // normalizer kept, which may denote the same double as another name (see
-  // SKJS.isExactJSNumberName).
-  private fun hasImpreciseNumberLiteral(stypes: STypes): Bool {
-    stypes.any(sty ->
-      sty match {
-      | TPrimNum(Some(lits), _) ->
-        lits.values().any(lit -> !isExactJSNumberName(lit.val))
-      | _ -> false
-      }
-    )
   }
 
   // Whether both operand types are the same singleton value type (a single
@@ -6783,9 +6762,7 @@ extension class TypeChecker {
               "asConstExpr should return literals with a single value",
             )
           | Some(lit) ->
-            bitwiseNotJSNumberLiteral(lit.val).map(res ->
-              TType::single(TPrimNum::single(res, pos))
-            )
+            Some(TType::single(TPrimNum::singleVal(lit.val.bitwiseNot(), pos)))
           }
         | Some(TPrimBigInt(valuesOpt, _)) ->
           valuesOpt.flatMap(v -> v.singleElt()) match {
@@ -6813,9 +6790,12 @@ extension class TypeChecker {
                   "asConstExpr should return literals with a single value",
                 )
               | Some(lit) ->
-                negated = NumLit(lit.val, lit.userVal).negated();
+                negatedUserVal = NumLit(
+                  lit.val.toString(),
+                  lit.userVal,
+                ).negated().userVal;
                 TType::single(
-                  TPrimNum::single(negated.val, pos, negated.userVal),
+                  TPrimNum::singleVal(lit.val.negated(), pos, negatedUserVal),
                 )
               }
             },
@@ -8537,7 +8517,8 @@ extension class TypeChecker {
       symLitsOpt: ??PrimLiterals = None();
       for (stype1 in stypes1) {
         stype1 match {
-        | TPrimNum(lits, _) ->
+        | prim @ TPrimNum _ ->
+          lits = prim.primLiterals();
           !fieldLitsOpt = fieldLitsOpt match {
           | Some(None()) -> Some(None())
           | None() -> Some(lits)

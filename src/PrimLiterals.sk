@@ -78,6 +78,17 @@ class PrimLiterals private (
     }
   }
 
+  static fun ofUnsorted(elts: readonly Vector<PrimLiteral>): ?PrimLiterals {
+    if (elts.isEmpty()) None() else {
+      sorted = elts.toArray().sortedBy(lit ~> lit.val);
+      Some(
+        PrimLiterals(
+          InternalKeyedArrayMap::createFromSortedIterator(sorted.values()),
+        ),
+      )
+    }
+  }
+
   fun xxhash(): XXHash {
     // Custom xxhash that excludes positions, only hashes the strings
     result = UInt64::zero;
@@ -107,19 +118,6 @@ class PrimLiterals private (
   fun inter(that: PrimLiterals): ?PrimLiterals {
     result = this.inner.inter(that.inner);
     if (result.isEmpty()) None() else Some(PrimLiterals(result))
-  }
-
-  // The literals of `this` that may denote the same runtime value as some
-  // literal of `that`, for literal kinds where distinct names can denote one
-  // value (beyond-precision numbers). Keeps `this`'s spellings.
-  fun interMayEqual(
-    that: PrimLiterals,
-    mayEqual: (String, String) -> Bool,
-  ): ?PrimLiterals {
-    this.filterLiterals(lit ->
-      that.inner.containsKey(lit.val) ||
-        that.inner.values().any(other -> mayEqual(lit.val, other.val))
-    )
   }
 
   fun diff(that: PrimLiterals): ?PrimLiterals {
@@ -182,6 +180,31 @@ class TypedLiterals<V: Orderable & XXHashable & Show> private (
 
   static fun single(elt: TypedLiteral<V>): TypedLiterals<V> {
     TypedLiterals(InternalKeyedArrayMap::single(elt))
+  }
+
+  static fun ofSet(set: SortedSet<V>, pos: PosRange): ?TypedLiterals<V> {
+    if (set.isEmpty()) None() else {
+      Some(
+        TypedLiterals(
+          InternalKeyedArrayMap::createFromSortedIterator(
+            set.values().map(v -> TypedLiteral(pos, v)),
+          ),
+        ),
+      )
+    }
+  }
+
+  static fun ofUnsorted(
+    elts: readonly Vector<TypedLiteral<V>>,
+  ): ?TypedLiterals<V> {
+    if (elts.isEmpty()) None() else {
+      sorted = elts.toArray().sortedBy(lit ~> lit.val);
+      Some(
+        TypedLiterals(
+          InternalKeyedArrayMap::createFromSortedIterator(sorted.values()),
+        ),
+      )
+    }
   }
 
   fun xxhash(): XXHash {
@@ -278,6 +301,55 @@ value class BigIntVal(val: SKBigInt.BigInt) uses XXHashable, Orderable, Show {
 
   fun bitwiseNot(): BigIntVal {
     BigIntVal(this.val.add(SKBigInt.BigInt::fromInt(1)).neg())
+  }
+}
+
+// Canonical IEEE-754 double value for `TPrimNum`:
+// - `-0.0` is canonicalized to `+0.0` on construction so `toBits()`, `xxhash()`,
+//   and `Orderable` agree with JavaScript `===` / TypeScript literal identity.
+// - `NaN` is never allowed (`NaN` has no literal type in TypeScript and breaks
+//   `Float.compare` reflexivity). `Infinity` and `-Infinity` are valid (rule 30).
+value class NumVal private (val: Float) uses XXHashable, Orderable, Show {
+  const zero: NumVal = NumVal(0.0);
+
+  static fun make(v: Float): NumVal {
+    invariant(!v.isNaN(), "NumVal cannot hold NaN");
+    NumVal(if (v == 0.0) 0.0 else v)
+  }
+
+  static fun fromString(s: String): NumVal {
+    jsNumberLiteralDouble(s) match {
+    | Some(f) -> NumVal::make(f)
+    | None() -> internal_error(`Invalid number literal: ${s}`)
+    }
+  }
+
+  fun compare(that: NumVal): Order {
+    this.val.compare(that.val)
+  }
+
+  fun xxhash(): XXHash {
+    this.val.toBits().xxhash()
+  }
+
+  fun toString(): String {
+    jsNumberToString(this.val)
+  }
+
+  fun isZero(): Bool {
+    this.val == 0.0
+  }
+
+  fun negated(): NumVal {
+    NumVal::make(-this.val)
+  }
+
+  fun bitwiseNot(): NumVal {
+    NumVal::make((-(jsToInt32(this.val) + 1)).toFloat())
+  }
+
+  fun toIntOption(): ?Int {
+    this.toString().toIntOption()
   }
 }
 

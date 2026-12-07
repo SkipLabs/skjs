@@ -444,7 +444,7 @@ mutable class TypePp{
     | TPrimNum(Some(arr), _) ->
       rendered = arr
         .values()
-        .map(lit -> TypePp::renderPrimLiteral(TNum(), lit))
+        .map(lit -> lit.displayVal())
         .collect(Array)
         .join(" | ");
       this.out(level, margin, rendered)
@@ -1382,9 +1382,9 @@ mutable class TypePp{
         TypePp::bareSignature(branches[0]).isSome()
       }
     | TPrimSymbol(Some(arr), _)
-    | TPrimNum(Some(arr), _)
     | TPrimString(PDLits(arr), _) ->
       arr.size() > 1
+    | TPrimNum(Some(arr), _) -> arr.size() > 1
     | TPrimBigInt(Some(arr), _) -> arr.size() > 1
     | TPrimString(PDMixed(lits, pats), _) ->
       lits.map(l -> l.size()).default(0) + pats.size() > 1

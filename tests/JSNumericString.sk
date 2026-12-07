@@ -324,56 +324,49 @@ fun testNormalizeJSBigInt(): void {
   SKTest.expectEq("255n", SKJS.normalizeJSBigInt("0xF_Fn"));
 }
 
-// --- bitwiseNotJSNumberLiteral / bitwiseNotJSBigIntLiteral tests -----------
+// --- NumVal / BigIntVal bitwiseNot tests -----------------------------------
 
 @test
-fun testBitwiseNotJSNumberLiteral(): void {
-  SKTest.expectEq(Some("-1"), SKJS.bitwiseNotJSNumberLiteral("0"));
-  SKTest.expectEq(Some("0"), SKJS.bitwiseNotJSNumberLiteral("-1"));
-  SKTest.expectEq(Some("-2"), SKJS.bitwiseNotJSNumberLiteral("1"));
-  SKTest.expectEq(Some("-2"), SKJS.bitwiseNotJSNumberLiteral("1.9"));
-  SKTest.expectEq(Some("0"), SKJS.bitwiseNotJSNumberLiteral("-1.9"));
-  SKTest.expectEq(
-    Some("-2147483648"),
-    SKJS.bitwiseNotJSNumberLiteral("2147483647"),
-  );
-  SKTest.expectEq(
-    Some("2147483647"),
-    SKJS.bitwiseNotJSNumberLiteral("-2147483648"),
-  );
-  SKTest.expectEq(Some("-1"), SKJS.bitwiseNotJSNumberLiteral("4294967296"));
-  SKTest.expectEq(Some("-1"), SKJS.bitwiseNotJSNumberLiteral("-4294967296"));
-  SKTest.expectEq(Some("0"), SKJS.bitwiseNotJSNumberLiteral("4294967295"));
-  SKTest.expectEq(
-    Some("0"),
-    SKJS.bitwiseNotJSNumberLiteral("9007199254740991"),
-  );
-  SKTest.expectEq(
-    Some("-2"),
-    SKJS.bitwiseNotJSNumberLiteral("-9007199254740991"),
-  );
-  SKTest.expectEq(Some("-1661992961"), SKJS.bitwiseNotJSNumberLiteral("1e+20"));
-  SKTest.expectEq(Some("-1"), SKJS.bitwiseNotJSNumberLiteral("Infinity"));
-  SKTest.expectEq(Some("-1"), SKJS.bitwiseNotJSNumberLiteral("-Infinity"));
-  SKTest.expectEq(None(), SKJS.bitwiseNotJSNumberLiteral("not-a-number"));
+fun testBitwiseNotNumVal(): void {
+  bnot = (s: String) -> SKJS.NumVal::fromString(s).bitwiseNot().toString();
+  SKTest.expectEq("-1", bnot("0"));
+  SKTest.expectEq("0", bnot("-1"));
+  SKTest.expectEq("-2", bnot("1"));
+  SKTest.expectEq("-2", bnot("1.9"));
+  SKTest.expectEq("0", bnot("-1.9"));
+  SKTest.expectEq("-2147483648", bnot("2147483647"));
+  SKTest.expectEq("2147483647", bnot("-2147483648"));
+  SKTest.expectEq("-1", bnot("4294967296"));
+  SKTest.expectEq("-1", bnot("-4294967296"));
+  SKTest.expectEq("0", bnot("4294967295"));
+  SKTest.expectEq("0", bnot("9007199254740991"));
+  SKTest.expectEq("-2", bnot("-9007199254740991"));
+  SKTest.expectEq("-1661992961", bnot("1e+20"));
+  SKTest.expectEq("-1", bnot("Infinity"));
+  SKTest.expectEq("-1", bnot("-Infinity"));
+  // -0.0 canonicalizes to +0.0 (same bits, hash, and ordering)
+  posZero = SKJS.NumVal::make(0.0);
+  negZero = SKJS.NumVal::make(-0.0);
+  SKTest.expectEq(posZero, negZero);
+  SKTest.expectEq(posZero.xxhash(), negZero.xxhash());
 }
 
 @test
-fun testBitwiseNotJSBigIntLiteral(): void {
-  SKTest.expectEq(Some("-1n"), SKJS.bitwiseNotJSBigIntLiteral("0n"));
-  SKTest.expectEq(Some("0n"), SKJS.bitwiseNotJSBigIntLiteral("-1n"));
-  SKTest.expectEq(Some("-2n"), SKJS.bitwiseNotJSBigIntLiteral("1n"));
-  SKTest.expectEq(Some("1n"), SKJS.bitwiseNotJSBigIntLiteral("-2n"));
+fun testBitwiseNotBigIntVal(): void {
+  bnot = (s: String) ->
+    SKJS.BigIntVal::fromNormalized(s).bitwiseNot().toString();
+  SKTest.expectEq("-1n", bnot("0n"));
+  SKTest.expectEq("0n", bnot("-1n"));
+  SKTest.expectEq("-2n", bnot("1n"));
+  SKTest.expectEq("1n", bnot("-2n"));
   SKTest.expectEq(
-    Some("-900719925474099200000000n"),
-    SKJS.bitwiseNotJSBigIntLiteral("900719925474099199999999n"),
+    "-900719925474099200000000n",
+    bnot("900719925474099199999999n"),
   );
   SKTest.expectEq(
-    Some("900719925474099199999998n"),
-    SKJS.bitwiseNotJSBigIntLiteral("-900719925474099199999999n"),
+    "900719925474099199999998n",
+    bnot("-900719925474099199999999n"),
   );
-  SKTest.expectEq(None(), SKJS.bitwiseNotJSBigIntLiteral("0"));
-  SKTest.expectEq(None(), SKJS.bitwiseNotJSBigIntLiteral("badn"));
 }
 
 // --- jsNumberLiteralDouble / isExactJSNumberName tests ---------------------
@@ -543,30 +536,48 @@ fun testNormalizeParserEdgeSpellings(): void {
     SKJS.normalizeJSNumber("7" + "0".repeat(260) + "e-262"),
   );
   long = "1." + "0".repeat(260) + "1";
-  SKTest.expectEq(long, SKJS.normalizeJSNumber(long));
+  SKTest.expectEq("1", SKJS.normalizeJSNumber(long));
+  veryLong = "1." + "0".repeat(800) + "1";
+  SKTest.expectEq("1", SKJS.normalizeJSNumber(veryLong));
+  // Halfway tie-breaking on a 260+ digit decimal: 2^53 + 1 = 9007199254740993
+  // rounds to even (9007199254740992), while 9007199254740993.000...001 is
+  // strictly above the midpoint so it rounds up to 9007199254740994.
+  aboveMid = "9007199254740993." + "0".repeat(260) + "1";
+  SKTest.expectEq("9007199254740994", SKJS.normalizeJSNumber(aboveMid));
+  // Subnormal boundary with >250 digits: 2^-1075 ≈ 2.4703282292062327e-324
+  SKTest.expectEq(
+    "0",
+    SKJS.normalizeJSNumber("2.4" + "0".repeat(260) + "1e-324"),
+  );
+  SKTest.expectEq(
+    "5e-324",
+    SKJS.normalizeJSNumber("2.5" + "0".repeat(260) + "1e-324"),
+  );
+  // Overflow / underflow with >250 digits
+  SKTest.expectEq(
+    "Infinity",
+    SKJS.normalizeJSNumber("1." + "0".repeat(260) + "1e309"),
+  );
+  SKTest.expectEq(
+    "0",
+    SKJS.normalizeJSNumber("1." + "0".repeat(260) + "1e-400"),
+  );
+  SKTest.expectEq(
+    "Infinity",
+    SKJS.normalizeJSNumber("1." + "0".repeat(260) + "1e9999999999"),
+  );
+  SKTest.expectEq(
+    "0",
+    SKJS.normalizeJSNumber("1." + "0".repeat(260) + "1e-9999999999"),
+  );
 }
 
-// Number names are compared by name, except a spelling the normalizer kept
-// (too long to parse), which may denote any double.
 @test
-fun testNumberNamesCompareByName(): void {
-  SKTest.expectFalse(
-    SKJS.jsNumberLiteralsMayCollide("9007199254740992", "9007199254740994"),
-  );
-  SKTest.expectFalse(SKJS.jsNumberLiteralsMayCollide("1e+308", "Infinity"));
-  SKTest.expectTrue(SKJS.jsNumberLiteralsMayCollide("1e+308", "1e+308"));
-  long = "1." + "0".repeat(260) + "1";
-  SKTest.expectTrue(SKJS.jsNumberLiteralsMayCollide(long, "1"));
-  SKTest.expectTrue(SKJS.jsNumberLiteralMayBeFalsy(long));
-  SKTest.expectTrue(SKJS.jsNumberLiteralMayBeTruthy(long));
-  SKTest.expectFalse(SKJS.jsNumberLiteralMayBeFalsy("5e-324"));
-  SKTest.expectTrue(SKJS.jsNumberLiteralMayBeFalsy("0"));
-  SKTest.expectFalse(SKJS.jsNumberLiteralMayBeTruthy("0"));
+fun testExactJSNumberNameEdgeCases(): void {
   SKTest.expectTrue(SKJS.isExactJSNumberName("-Infinity"));
   SKTest.expectTrue(SKJS.isExactJSNumberName("1.7976931348623157e+308"));
   SKTest.expectFalse(SKJS.isExactJSNumberName("NaN"));
   SKTest.expectFalse(SKJS.isExactJSNumberName("1e308"));
-  SKTest.expectFalse(SKJS.isExactJSNumberName(long));
 }
 
 // jsNumberToString is the ECMAScript String() form of a double: the digits
