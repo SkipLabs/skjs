@@ -185,4 +185,76 @@ fun serializeConstantProp(
   "\n".join(stanzas) + "\n"
 }
 
+@test
+fun testConstantPropBareVarRedecl(): void {
+  source =
+    "function bareAfterInit(): number {\n" +
+    "  var x: number = 1;\n" +
+    "  var x: number;\n" +
+    "  if (x === 1) {\n" +
+    "    return 42;\n" +
+    "  }\n" +
+    "  return 0;\n" +
+    "}\n" +
+    "function bareParam(x: number): number {\n" +
+    "  var x: number;\n" +
+    "  if (x === 1) {\n" +
+    "    return 42;\n" +
+    "  }\n" +
+    "  return 0;\n" +
+    "}\n" +
+    "const _r1: number = bareAfterInit();\n" +
+    "const _r2: number = bareParam(1);\n";
+  virtualPath = "/virtual/constprop-bare-var-test.ts";
+  fs = SKJS.OverlayFs{
+    underlying => SKJS.DiskFs(),
+    overlay => mkMem(Array[(virtualPath, source)]),
+  };
+  context = SKStore.Context::mcreate{};
+  files =
+    SKJS.Files::create(
+      context,
+      fs,
+      "/virtual",
+      Array[virtualPath],
+      Array[Path.resolve("./import-stubs")],
+    ) |> expectFilesSuccess;
+  SKJS.writeConfig(
+    context,
+    SKJS.CheckerConfig{
+      compilerOptions => SKJS.TsCompilerOptions{allowVar => Some(true)},
+      errorHandling => SKJS.EHDefault(),
+      errorDetailConfig => SKJS.ErrorDetailConfig::default(),
+      buildCfg => true,
+    },
+  );
+  checker = SKJS.Checker::create{context, fs, files}.fromSuccess();
+  checked = checker.checkFiles(context);
+  filePath = SKJS.FPath::create(
+    SKJS.RootId::project,
+    "constprop-bare-var-test.ts",
+  );
+  checkResult = checked.getArray(context, filePath)[0];
+  SKTest.expectEq(
+    0,
+    checkResult.errors.size(),
+    `unexpected errors: ${checker.errorsToString(context, checkResult.errors)}`,
+  );
+  cfgs = SortedMap[];
+  checkResult.cfgs.each((cgNode, cfg) -> {
+    !cfgs = cfgs.set(cgNode, cfg with {name => cgNode.id.descriptor()})
+  });
+  report = serializeConstantProp(cfgs, checkResult.callgraph);
+  // Bare `var x: number;` must not reset `x` to `undefined`; both branches of
+  // `if (x === 1)` remain reachable (`return: top`).
+  SKTest.expectTrue(
+    report.contains("fn:bareAfterInit:\n  return: top\n"),
+    `expected return: top for bareAfterInit, got:\n${report}`,
+  );
+  SKTest.expectTrue(
+    report.contains("fn:bareParam:\n  return: top\n"),
+    `expected return: top for bareParam, got:\n${report}`,
+  )
+}
+
 module end;

@@ -52,17 +52,19 @@ mutable class CaptureWrites{
     }
   }
 
+  private mutable fun recordNameWrite(n: Name, pos: PosRange): void {
+    this.!names = this.names.set(n.value);
+    if (!this.namePos.containsKey(n.value)) {
+      this.namePos.set(n.value, pos)
+    };
+    if (this.firstNameWritePos.isNone()) {
+      this.!firstNameWritePos = Some(pos)
+    }
+  }
+
   mutable fun target(e: Expr, writePos: ?PosRange = None()): void {
     e.value match {
-    | Var(n) ->
-      pos = writePos.default(e.pos);
-      this.!names = this.names.set(n.value);
-      if (!this.namePos.containsKey(n.value)) {
-        this.namePos.set(n.value, pos)
-      };
-      if (this.firstNameWritePos.isNone()) {
-        this.!firstNameWritePos = Some(pos)
-      }
+    | Var(n) -> this.recordNameWrite(n, writePos.default(e.pos))
     | EArray(elements) ->
       pos = writePos.default(e.pos);
       this.markCallEffect(pos);
@@ -72,6 +74,27 @@ mutable class CaptureWrites{
       elements.each(element -> this.target(element, writePos))
     | Spread(inner) -> this.target(inner, writePos)
     | _ -> this.markUnknown(writePos.default(e.pos))
+    }
+  }
+
+  mutable fun patternTarget(p: Pattern, writePos: PosRange): void {
+    p.value match {
+    | PVar(n) -> this.recordNameWrite(n, writePos)
+    | PArray(elements, rest) ->
+      this.markCallEffect(p.pos);
+      elements.each(element ->
+        element.each(item -> {
+          item.i1.each(e -> this.expr(e));
+          this.patternTarget(item.i0, writePos)
+        })
+      );
+      rest.each(n -> this.recordNameWrite(n, writePos))
+    | PObject{fields, rest} ->
+      for (field in fields) {
+        field.i2.each(e -> this.expr(e));
+        this.patternTarget(field.i1, writePos)
+      };
+      rest.each(n -> this.recordNameWrite(n, writePos))
     }
   }
 
@@ -134,11 +157,19 @@ mutable class CaptureWrites{
     | ForInOf(kind, init, e, body) ->
       if (kind is ForOf()) this.markCallEffect(s.pos);
       init.value match {
-      | StmtExpr(target) -> this.target(target)
-      | Bind _ -> void
-      | _ -> this.markUnknown(init.pos)
+      | StmtExpr(target) ->
+        this.target(target);
+        this.stmt(init)
+      | Bind(BKVar(), bindings) ->
+        for (b in bindings) {
+          this.patternTarget(b.pat, init.pos);
+          b.value.each(ex -> this.expr(ex))
+        }
+      | Bind _ -> this.stmt(init)
+      | _ ->
+        this.markUnknown(init.pos);
+        this.stmt(init)
       };
-      this.stmt(init);
       this.expr(e);
       this.stmts(body)
     | For(init, cond, step, body) ->
@@ -150,12 +181,15 @@ mutable class CaptureWrites{
       this.expr(e);
       this.stmts(body)
     | Bind(kind, bindings) ->
-      // A var initializer may assign a function-scoped binding repeatedly.
-      if (kind is BKVar()) {
-        this.markUnknown(s.pos)
-      };
+      // A `var` initializer writes to a function-scoped binding; record its
+      // exact target names (rather than marking all writes unknown) so loops,
+      // closures, and `for..in` root checks track it accurately.
       for (b in bindings) {
-        this.pattern(b.pat);
+        if (kind is BKVar() && b.value.isSome()) {
+          this.patternTarget(b.pat, s.pos)
+        } else {
+          this.pattern(b.pat)
+        };
         b.value.each(e -> this.expr(e))
       }
     | Switch(e, branches) ->

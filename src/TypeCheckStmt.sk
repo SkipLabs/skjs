@@ -415,7 +415,14 @@ extension class TypeChecker {
       // out, break and continue edges join at the same point.
       writes = mutable CaptureWrites{};
       if (isVarLoopInit) {
-        writes.stmt(initStmt)
+        initStmt.value match {
+        | Bind(BKVar(), bindings) ->
+          for (b in bindings) {
+            writes.patternTarget(b.pat, initStmt.pos);
+            b.value.each(ex -> writes.expr(ex))
+          }
+        | _ -> writes.stmt(initStmt)
+        }
       };
       writes.stmts(block);
       tcenv.beginLoopWrites(
