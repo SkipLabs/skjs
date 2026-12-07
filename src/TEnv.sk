@@ -3730,8 +3730,13 @@ base class TEnv{
         // An abstract type parameter, as in `type Wrap<T> = \`a${T}b\``.
         if (!clause.vars.isEmpty()) !irreducible = true;
         if (!clause.brands.isEmpty()) !branded = true;
+        // An unconstrained type parameter (or `T extends unknown`) has
+        // `clause.stypes is None()` and is not assignable to
+        // `string | number | bigint | boolean | null | undefined` (tsc TS2322).
+        // Mark `notStringifiable` rather than only `irreducible` so a sibling
+        // `string` arm in `${string | T}` cannot silently absorb it (#76).
         clause.stypes match {
-        | None() -> !irreducible = true
+        | None() -> !notStringifiable = true
         | Some(stypes) ->
           for (stype in stypes) {
             stype match {
