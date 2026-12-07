@@ -1867,10 +1867,7 @@ class TObject private (
   // object with at least one readonly named or unique-symbol field, and no
   // mutable fields, index signatures, call/construct signatures, or class/array
   // identity.
-  fun asBrandEntries(): ?ArraySet<TBrandEntry> {
-    branches = this.getBranches();
-    if (branches.size() != 1) return None();
-    fields = branches[0];
+  static fun fieldsAsBrandEntries(fields: TFields): ?ArraySet<TBrandEntry> {
     if (
       fields.isNonPrimitive ||
       fields.classIds.isSome() ||
@@ -1899,6 +1896,20 @@ class TObject private (
     if (entries.isEmpty()) None() else {
       Some(ArraySet::createFromMVector(entries))
     }
+  }
+
+  fun asBrandEntries(): ?ArraySet<TBrandEntry> {
+    branches = this.getBranches();
+    if (branches.size() != 1) return None();
+    TObject::fieldsAsBrandEntries(branches[0])
+  }
+
+  fun brandEntriesPerBranch(): Array<ArraySet<TBrandEntry>> {
+    res = mutable Vector<ArraySet<TBrandEntry>>[];
+    for (branch in this.getBranches()) {
+      TObject::fieldsAsBrandEntries(branch).each(entries -> res.push(entries))
+    };
+    res.toArray()
   }
 
   // Extract phantom brand entries when `this` is an uninhabited unique-symbol
@@ -6357,9 +6368,11 @@ class Clauses private (
   // `string`).
   // Returns `None()` if `this` is empty or contains any non-primitive stype.
   // Otherwise returns `Some((result, allUnchanged))` where `allUnchanged` is
-  // true when every stype was a non-unit primitive satisfying `isBoxedSub`.
+  // true when `objBrands` is empty and every stype was a non-unit primitive
+  // satisfying `isBoxedSub`.
   fun intersectPrimWithObject(
     obj: TObject,
+    objBrands: ArraySet<TBrandEntry>,
     isBoxedSub: Name -> Bool,
     allowBranding: Bool,
     meetType: (TType, TType) -> TType,
@@ -6380,7 +6393,7 @@ class Clauses private (
         }
       }
     };
-    brandEntriesOpt = if (allowBranding) obj.asBrandEntries() else None();
+    branchBrands = if (allowBranding) obj.brandEntriesPerBranch() else Array[];
     boxedCache = mutable UnorderedMap<String, Bool>[];
     checkBoxed = (prim: TPrimBoxable) -> {
       className = prim.asClassName();
@@ -6392,9 +6405,20 @@ class Clauses private (
         res
       }
     };
-    allUnchanged = true;
+    allUnchanged = objBrands.isEmpty();
     acc = Clauses::empty();
     for (clause in this.clauses) {
+      baseBrands = Clause::interBrands(
+        clause.brands,
+        objBrands,
+        meetType,
+        collapseContradiction,
+      ) match {
+      | Some(b) -> b
+      | None() ->
+        !allUnchanged = false;
+        continue
+      };
       stypes = clause.stypes.fromSome();
       unbranded = STypes::empty();
       branded = STypes::empty();
@@ -6413,27 +6437,27 @@ class Clauses private (
           !unbranded = STypes::union(unbranded, STypes::single(stype))
         } else {
           !allUnchanged = false;
-          if (brandEntriesOpt.isSome()) {
+          if (!branchBrands.isEmpty()) {
             !branded = STypes::union(branded, STypes::single(stype))
           }
         }
       };
-      Clause::create(clause.vars, Some(unbranded), clause.brands).each(c ->
+      Clause::create(clause.vars, Some(unbranded), baseBrands).each(c ->
         !acc = Clauses::union(acc, Clauses::singleClause(c))
       );
-      brandEntriesOpt match {
-      | Some(brands) ->
-        Clause::interBrands(
-          clause.brands,
-          brands,
-          meetType,
-          collapseContradiction,
-        ).each(mergedBrands ->
-          Clause::create(clause.vars, Some(branded), mergedBrands).each(c ->
-            !acc = Clauses::union(acc, Clauses::singleClause(c))
+      if (!branded.isEmpty()) {
+        for (brands in branchBrands) {
+          Clause::interBrands(
+            baseBrands,
+            brands,
+            meetType,
+            collapseContradiction,
+          ).each(mergedBrands ->
+            Clause::create(clause.vars, Some(branded), mergedBrands).each(c ->
+              !acc = Clauses::union(acc, Clauses::singleClause(c))
+            )
           )
-        )
-      | None() -> void
+        }
       }
     };
     Some((acc, allUnchanged))
@@ -6465,15 +6489,17 @@ class Clauses private (
     this.getObjectClause().map(pair -> pair.i1)
   }
 
-  // Returns the single object clause together with its type-parameter guards.
-  // Callers that collapse an intersection against this object must preserve
-  // `vars` — dropping non-empty `vars` turns `string & T` (for `T extends {}`)
-  // into bare `string`, an unsound over-approximation (SkipLabs/skjs#72).
-  fun getObjectClause(): ?(ArraySet<TParam>, TObject) {
+  // Returns the single object clause together with its type-parameter guards
+  // and phantom brands. Callers that collapse an intersection against this
+  // object must preserve both `vars` (dropping non-empty `vars` turns
+  // `string & T` for `T extends {}` into bare `string`, SkipLabs/skjs#72) and
+  // `brands` (dropping phantom brands turns `string & ({} & Brand)` into bare
+  // `string`).
+  fun getObjectClause(): ?(ArraySet<TParam>, TObject, ArraySet<TBrandEntry>) {
     this.clauses.singleElt().flatMap(clause ->
       clause.stypes.flatMap(stypes -> {
         stypes.singleElt() match {
-        | Some(obj @ TObject _) -> Some((clause.vars, obj))
+        | Some(obj @ TObject _) -> Some((clause.vars, obj, clause.brands))
         | _ -> None()
         }
       })
@@ -6504,14 +6530,17 @@ class Clauses private (
     })
   }
 
-  // Intersect an object-only `Clauses` (objects, interfaces, classes, arrays,
-  // tuples, or `T extends object`) with an uninhabited unique-symbol brand
-  // marker `brandObj` (issue #1259). Returns `None()` when `brandObj` is not
-  // a valid object-brand marker, when `this` itself is a standalone object-
-  // brand marker (so `BrandA & BrandB` merges into one combined marker), when
-  // `this` is empty or contains non-object stypes, or when any branch of
-  // `this` already declares one of the brand symbols or a non-synthetic
-  // symbol index signature.
+  // Intersect a concrete `Clauses` (objects, interfaces, classes, arrays,
+  // tuples, `T extends object`, or unions thereof with nullish units or
+  // boxable primitives) with an uninhabited unique-symbol brand marker
+  // `brandObj` (issue #1259). Nullish/void units drop cleanly out of the
+  // intersection; boxable primitives attach the brand unless `brandObj` is
+  // non-primitive. Returns `None()` when `brandObj` is not a valid object-brand
+  // marker, when `this` itself is a standalone object-brand marker (so
+  // `BrandA & BrandB` merges into one combined marker), when `this` is empty
+  // or contains an unconstrained clause (`unknown` / unconstrained `T`), or
+  // when any object branch of `this` already declares one of the brand symbols
+  // or a non-synthetic symbol index signature.
   fun intersectObjectWithBrand(
     brandObj: TObject,
     expand: TType -> Clauses,
@@ -6549,20 +6578,31 @@ class Clauses private (
                 }
               }
             }
-          | _ -> return None()
+          | TPrimUnit _
+          | TPrimBoxable _ ->
+            void
           }
         }
       }
     };
+    brandAllowPrims = !brandObj.getBranches()[0].isNonPrimitive;
     acc = Clauses::empty();
     for (clause in this.clauses) {
+      kept = clause.stypes.fromSome().filterSTypes(stype ->
+        stype match {
+        | TObject _ -> true
+        | TPrimBoxable _ -> brandAllowPrims
+        | TPrimUnit _ -> false
+        }
+      );
+      if (kept.isEmpty()) continue;
       Clause::interBrands(
         clause.brands,
         brands,
         meetType,
         collapseContradiction,
       ).each(mergedBrands ->
-        Clause::create(clause.vars, clause.stypes, mergedBrands).each(c ->
+        Clause::create(clause.vars, Some(kept), mergedBrands).each(c ->
           !acc = Clauses::union(acc, Clauses::singleClause(c))
         )
       )

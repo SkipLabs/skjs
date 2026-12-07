@@ -1307,12 +1307,13 @@ mutable class TypeReadContext private {
     b = context.expandClauses(right, Covariant());
     meetBrand = (l: TType, r: TType) -> context.intersection(l, r, narrowing);
     b.getObjectClause() match {
-    | Some((vars, obj)) ->
+    | Some((vars, obj, objBrands)) ->
       boxableOpt = obj.mapOpt(f ->
         if (f.mayBeInhabitedByPrimitive()) Some(f) else None()
       );
       a.intersectPrimWithObject(
         obj,
+        objBrands,
         name ->
           boxableOpt match {
           | Some(boxable) ->
@@ -1341,12 +1342,13 @@ mutable class TypeReadContext private {
     | None() -> void
     };
     a.getObjectClause() match {
-    | Some((vars, obj)) ->
+    | Some((vars, obj, objBrands)) ->
       boxableOpt = obj.mapOpt(f ->
         if (f.mayBeInhabitedByPrimitive()) Some(f) else None()
       );
       b.intersectPrimWithObject(
         obj,
+        objBrands,
         name ->
           boxableOpt match {
           | Some(boxable) ->
@@ -1411,6 +1413,7 @@ mutable class TypeReadContext private {
         (f, g) -> context.intersectFields(f, g, narrowing),
         (prim, obj) -> context.primSubtypeObject(prim, obj),
         meetBrand,
+        !narrowing,
         !narrowing,
       ),
     )

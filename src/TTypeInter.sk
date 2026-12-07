@@ -227,12 +227,13 @@ extension class TType {
     meetBrand = (l: TType, r: TType) ->
       TType::interWithMode(subst, tenv, l, r, narrowing);
     clauses2.getObjectClause() match {
-    | Some((vars, stype)) ->
+    | Some((vars, stype, objBrands)) ->
       boxableOpt = stype.mapOpt(b ->
         if (b.mayBeInhabitedByPrimitive()) Some(b) else None()
       );
       clauses1.intersectPrimWithObject(
         stype,
+        objBrands,
         primKind ->
           boxableOpt match {
           | Some(boxable) ->
@@ -260,12 +261,13 @@ extension class TType {
     | None() -> void
     };
     clauses1.getObjectClause() match {
-    | Some((vars, stype)) ->
+    | Some((vars, stype, objBrands)) ->
       boxableOpt = stype.mapOpt(b ->
         if (b.mayBeInhabitedByPrimitive()) Some(b) else None()
       );
       clauses2.intersectPrimWithObject(
         stype,
+        objBrands,
         primKind ->
           boxableOpt match {
           | Some(boxable) ->
@@ -328,6 +330,7 @@ extension class TType {
       (left, right) -> TFields::inter(subst, tenv, left, right),
       (prim, obj) -> obj.admitsPrimitiveKind(subst, tenv, prim.asClassName()),
       meetBrand,
+      !narrowing,
       !narrowing,
     );
     TType::fromClauses(ty1.pos, clauses);
@@ -707,18 +710,71 @@ extension class STypes {
     | _ -> None()
     }
   }
+  fun maybeGetObject(): ?TObject {
+    this.stypes.maybeGet(TagObject()) match {
+    | Some(obj @ TObject _) -> Some(obj)
+    | _ -> None()
+    }
+  }
 }
 
 extension class Clause {
-  // Returns None if the result is bottom
-  static fun interWith(
+  // Emit phantom-branded primitive clauses for boxable primitives in
+  // `primStypes` that do not structurally inhabit the object in `objStypes`,
+  // distributing across each brandable object branch.
+  private static fun emitPrimBrandCross(
+    vars: ArraySet<TParam>,
+    baseBrands: ArraySet<TBrandEntry>,
+    primStypes: STypes,
+    objStypes: STypes,
+    primInhabitsObj: (TPrimBoxable, TObject) -> Bool,
+    meetBrandType: (TType, TType) -> TType,
+    collapseBrandContradiction: Bool,
+    out: mutable Vector<Clause>,
+  ): void {
+    objStypes.maybeGetObject() match {
+    | Some(obj) ->
+      branchBrands = obj.brandEntriesPerBranch();
+      if (branchBrands.isEmpty()) return void;
+      brandedPrims = STypes::empty();
+      for (stype in primStypes) {
+        stype match {
+        | prim @ TPrimBoxable _ ->
+          if (!primInhabitsObj(prim, obj)) {
+            !brandedPrims = STypes::union(brandedPrims, STypes::single(stype))
+          }
+        | _ -> void
+        }
+      };
+      if (brandedPrims.isEmpty()) return void;
+      for (brands in branchBrands) {
+        Clause::interBrands(
+          baseBrands,
+          brands,
+          meetBrandType,
+          collapseBrandContradiction,
+        ).each(mergedBrands ->
+          Clause::create(vars, Some(brandedPrims), mergedBrands).each(c ->
+            out.push(c)
+          )
+        )
+      }
+    | _ -> void
+    }
+  }
+
+  // Returns all resulting clauses (empty when bottom). Usually 0 or 1 clause,
+  // or multiple clauses when primitive-object cross-branding distributes
+  // across brandable object branches.
+  static fun interWithClauses(
     clause1: Clause,
     clause2: Clause,
     meetFields: (TFields, TFields) -> ?TFields,
     primInhabitsObj: (TPrimBoxable, TObject) -> Bool,
     meetBrandType: (TType, TType) -> TType,
     collapseBrandContradiction: Bool,
-  ): ?Clause {
+    allowBranding: Bool,
+  ): Array<Clause> {
     vars = clause1.vars.union(clause2.vars);
     brands = Clause::interBrands(
       clause1.brands,
@@ -727,16 +783,40 @@ extension class Clause {
       collapseBrandContradiction,
     ) match {
     | Some(b) -> b
-    | None() -> return None()
+    | None() -> return Array[]
     };
     (clause1.stypes, clause2.stypes) match {
     | (None(), stypes)
     | (stypes, None()) ->
-      Some(Clause(vars, stypes, brands))
+      Array[Clause(vars, stypes, brands)]
     | (Some(stypes1), Some(stypes2)) ->
-      STypes::interWith(stypes1, stypes2, meetFields, primInhabitsObj).map(
-        stypes -> Clause(vars, Some(stypes), brands),
-      )
+      out = mutable Vector<Clause>[];
+      STypes::interWith(stypes1, stypes2, meetFields, primInhabitsObj).each(
+        stypes -> out.push(Clause(vars, Some(stypes), brands)),
+      );
+      if (allowBranding) {
+        Clause::emitPrimBrandCross(
+          vars,
+          brands,
+          stypes1,
+          stypes2,
+          primInhabitsObj,
+          meetBrandType,
+          collapseBrandContradiction,
+          out,
+        );
+        Clause::emitPrimBrandCross(
+          vars,
+          brands,
+          stypes2,
+          stypes1,
+          primInhabitsObj,
+          meetBrandType,
+          collapseBrandContradiction,
+          out,
+        )
+      };
+      out.toArray()
     }
   }
 }
@@ -750,20 +830,20 @@ extension class Clauses {
     primInhabitsObj: (TPrimBoxable, TObject) -> Bool,
     meetBrandType: (TType, TType) -> TType,
     collapseBrandContradiction: Bool,
+    allowBranding: Bool,
   ): Clauses {
     result = SortedMap[];
     for (clause1 in clauses1) {
       for (clause2 in clauses2) {
-        Clause::interWith(
+        for (inter in Clause::interWithClauses(
           clause1,
           clause2,
           meetFields,
           primInhabitsObj,
           meetBrandType,
           collapseBrandContradiction,
-        ) match {
-        | None() -> void
-        | Some(inter) ->
+          allowBranding,
+        )) {
           key = inter.project();
           if (!result.containsKey(key)) {
             !result[key] = inter;
