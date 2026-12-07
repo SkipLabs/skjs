@@ -376,11 +376,13 @@ async function testAsyncRetNonNullableTParam<
 // parameters are not the global Promise<T> type.
 // @ts-expect-error The return type of an async function must be the global Promise<T> type
 async function testAsyncRetTParam<T extends Promise<number>>(): T {
+  // @ts-expect-error Type of returned value is not assignable to the function's return type
   return 1;
 }
 
 // @ts-expect-error The return type of an async function must be the global Promise<T> type
 async function testAsyncRetInterTParam<T>(): Promise<number> & T {
+  // @ts-expect-error Type of returned value is not assignable to the function's return type
   return 1;
 }
 
@@ -391,6 +393,7 @@ class AsyncMethodReturnChecks {
 
   // @ts-expect-error The return type of an async function must be the global Promise<T> type
   async badTParam<T extends Promise<number>>(): T {
+    // @ts-expect-error Type of returned value is not assignable to the function's return type
     return 1;
   }
 }
@@ -402,6 +405,7 @@ function testAsyncObjectMethodChecks(): void {
     },
     // @ts-expect-error The return type of an async function must be the global Promise<T> type
     async badTParam<T extends Promise<number>>(): T {
+      // @ts-expect-error Type of returned value is not assignable to the function's return type
       return 1;
     },
   };

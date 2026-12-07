@@ -7022,7 +7022,7 @@ base class TEnv{
   // Deterministic synthetic TParam representing `Awaited<vars>` for a clause's
   // abstract type-parameter intersection. Idempotent when `vars` is already a
   // single awaited synthetic parameter.
-  private static fun awaitedParamFor(vars: ArraySet<TParam>): TParam {
+  static fun awaitedParamFor(vars: ArraySet<TParam>): TParam {
     vars.getUnique() match {
     | Some(p) if (p.id.toString().startsWith("synthetic:awaited:")) -> return p
     | _ -> void
