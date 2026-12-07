@@ -4789,6 +4789,9 @@ base class TEnv{
   }
 
   // Resolve a computed key expression to a FieldKey.
+  // Abstract type parameters (non-empty `clause.vars`) and branded literals
+  // (non-empty `clause.brands`) are rejected with TS1170 rather than silently
+  // stripping their parameter/brand into a concrete literal key (#76).
   protected fun resolveComputedKeyFieldKey(
     tcenvb: mutable TCEnvBase,
     keyExpr: Expr,
@@ -4800,21 +4803,41 @@ base class TEnv{
       context ->
         TEnv::computedKeyFrom(
           keyExpr.pos,
-          context.concreteTypes(keyType, Covariant()),
+          context.expandVectors(keyType, Some(Covariant())),
         ),
       (scratch, readEnv) ->
         TEnv::computedKeyFrom(
           keyExpr.pos,
-          keyType.getSTypes(scratch, readEnv, Covariant()),
+          keyType.expandToVectors(scratch, readEnv, Some(Covariant())),
         )
       ,
     )
   }
 
-  static fun computedKeyFrom(pos: PosRange, types: ?STypes): FieldKey {
-    types
-      .flatMap(stypes -> stypes.singleElt())
-      .flatMap(stype -> FieldKey::ofSType(pos, stype)) match {
+  static fun tryComputedKeyFrom(
+    pos: PosRange,
+    expanded: ?(mutable Vector<TInst>, mutable Vector<Clause>),
+  ): ?FieldKey {
+    expanded match {
+    | Some((insts, clauses)) if (insts.isEmpty()) ->
+      Clauses::unionN(clauses).clauses.singleElt().flatMap(clause ->
+        if (clause.vars.isEmpty() && clause.brands.isEmpty()) {
+          clause.stypes
+            .flatMap(stypes -> stypes.singleElt())
+            .flatMap(stype -> FieldKey::ofSType(pos, stype))
+        } else {
+          None()
+        }
+      )
+    | _ -> None()
+    }
+  }
+
+  static fun computedKeyFrom(
+    pos: PosRange,
+    expanded: ?(mutable Vector<TInst>, mutable Vector<Clause>),
+  ): FieldKey {
+    TEnv::tryComputedKeyFrom(pos, expanded) match {
     | Some(res) -> res
     | None() ->
       fatalError(

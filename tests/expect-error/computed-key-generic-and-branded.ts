@@ -1,35 +1,35 @@
-// Pinning test (#76): computed property keys in type literals, interfaces, and
-// object literals currently strip `clause.vars` and `clause.brands` via
-// `getSTypes` / `concreteTypes`, silently accepting generic `K extends "a"` and
-// branded `"a" & Brand` keys as plain literal `"a"` (tsc rejects all of these).
+// Regression test (#76): computed property keys in type literals, interfaces,
+// and object literals must NOT strip `clause.vars` or `clause.brands`.
+// Generic `K extends "a"` and branded `"a" & Brand` keys are rejected with
+// TS1170 instead of silently collapsing to plain literal `"a"`.
 
 declare const brandSym: unique symbol;
 type BrandedKey = "a" & { readonly [brandSym]: "b" };
 declare const brandedKey: BrandedKey;
 
-// Type literal with branded key: currently silently becomes `{ a: number }`.
+// Type literal with branded key must be rejected (TS1170).
+// @skjs-expect-error A computed property key must be a literal or a 'unique symbol'
 type ObjWithBrandedKey = { [brandedKey]: number };
 
-export function useBrandedTypeKey(x: ObjWithBrandedKey): number {
-  return x.a;
-}
-
-// Type literal inside a generic function with `K extends "a"`: currently
-// silently becomes `{ a: number }`.
-export function genericTypeComputedKey<K extends "a">(k: K): { a: number } {
+// Type literal inside a generic function with `K extends "a"` must be rejected.
+export function genericTypeComputedKey<K extends "a">(k: K): void {
+  // @skjs-expect-error A computed property key must be a literal or a 'unique symbol'
   const v: { [k]: number } = { a: 1 };
-  return v;
+  void v;
 }
 
-// Object literal with branded key: currently silently typed as `{ a: number }`.
-export function brandedObjectLiteralKey(): { a: number } {
-  return { [brandedKey]: 1 };
+// Object literal with branded key must be rejected (TS1170).
+export function brandedObjectLiteralKey(): void {
+  // @skjs-expect-error A computed property key must be a literal or a 'unique symbol'
+  const o = { [brandedKey]: 1 };
+  void o;
 }
 
-// Object literal with generic `K extends "a"`: currently silently typed as
-// `{ a: number }`.
-export function genericObjectLiteralKey<K extends "a">(k: K): { a: number } {
-  return { [k]: 1 };
+// Object literal with generic `K extends "a"` must be rejected (TS1170).
+export function genericObjectLiteralKey<K extends "a">(k: K): void {
+  // @skjs-expect-error A computed property key must be a literal or a 'unique symbol'
+  const o = { [k]: 1 };
+  void o;
 }
 
 // Sanity: concrete literal and `unique symbol` computed keys still work.
