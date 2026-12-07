@@ -21,11 +21,21 @@ function testUnionAccess(x: StrIdxUnion): number | string | undefined {
 
 type StrIdxInter = StrIdx & StrIdxStr;
 
-// number & string = never: the intersected index proves no string key can
-// hold any value, so it contributes no members (same rule as Closed<T>'s
-// never indexes) and the access is rejected rather than silently typing
-// undefined. tsc types this access as a silent never.
+// Mutable disjoint index signatures have get = never, set = number | string,
+// which is provably uninhabited (never) so property access is rejected.
 function testInterAccess(x: StrIdxInter): undefined {
+  // @skjs-expect-error Cannot access a property on type 'StrIdxInter'
+  return x["key"];
+}
+
+type ReadonlyStrIdxInter = { readonly [key: string]: number } & {
+  readonly [key: string]: string;
+};
+
+// Readonly disjoint index signatures remain inhabited (by {}) with get = never:
+// the intersected index proves no string key can hold any value, so it
+// contributes no members and the access is rejected with the never-index note.
+function testReadonlyInterAccess(x: ReadonlyStrIdxInter): undefined {
   // @skjs-expect-error Property 'key' does not exist on this type
   // @skjs-expect-error-line2 This key is provably absent: its covering index signature is never
   return x["key"];
@@ -35,8 +45,18 @@ type NumIdxA = { [key: number]: number };
 type NumIdxB = { [key: number]: string };
 type NumIdxInter = NumIdxA & NumIdxB;
 
-// number & string = never on a number index: numeric keys are provably absent.
+// Mutable disjoint number indexes collapse to never.
 function testNumInterAccess(x: NumIdxInter): undefined {
+  // @skjs-expect-error Cannot access a property on type 'NumIdxInter'
+  return x[0];
+}
+
+type ReadonlyNumIdxInter = { readonly [key: number]: number } & {
+  readonly [key: number]: string;
+};
+
+// Readonly disjoint number indexes remain inhabited with get = never.
+function testReadonlyNumInterAccess(x: ReadonlyNumIdxInter): undefined {
   // @skjs-expect-error Property '0' does not exist on this type
   // @skjs-expect-error-line2 This key is provably absent: its covering index signature is never
   return x[0];
@@ -62,13 +82,32 @@ function testMixedUnionField(x: MixedUnion): string | number | undefined {
 // Test 4: Intersection of indexed + normal fields
 ///////////////////////////////////////////////////////////////////////////////
 
+// StrIdx & HasName is uninhabited: `name` would need to hold both string and
+// number while StrIdx allows writing numbers to every string key.
 type MixedInter = StrIdx & HasName;
 
 function testMixedInterIndex(x: MixedInter): number | undefined {
+  // @skjs-expect-error Cannot access a property on type 'MixedInter'
   return x["key"];
 }
 
 function testMixedInterField(x: MixedInter): string {
+  // @skjs-expect-error Cannot access a property on type 'MixedInter'
+  return x.name;
+}
+
+// Compatible readonly index + named field stays inhabited.
+type MixedCompatibleInter = {
+  readonly [key: string]: string | number;
+} & HasName;
+
+function testMixedCompatibleInterIndex(
+  x: MixedCompatibleInter,
+): string | number | undefined {
+  return x["key"];
+}
+
+function testMixedCompatibleInterField(x: MixedCompatibleInter): string {
   return x.name;
 }
 

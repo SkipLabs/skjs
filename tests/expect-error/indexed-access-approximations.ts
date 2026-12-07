@@ -31,7 +31,9 @@ type StringOrNull = (string | null)[number];
 type ClosedObj = Closed<{ a: number }>;
 // @skjs-expect-error This type has no matching index signature for type 'number'
 type ClosedNum = ClosedObj[number];
-type NeverIdx = { [k: string]: number } & { [k: string]: string };
+type NeverIdx = { readonly [k: string]: number } & {
+  readonly [k: string]: string;
+};
 // @skjs-expect-error This type has no matching index signature for type 'number'
 type NeverIdxNum = NeverIdx[number];
 // @skjs-expect-error This type has no matching index signature for type 'string'

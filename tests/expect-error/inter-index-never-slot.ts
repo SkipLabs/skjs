@@ -14,27 +14,25 @@ type StrIdx = { [k: string]: string };
 type Inter = NeverIdx & NumIdx;
 
 // ============================================================================
-// Mutable views of incompatible index intersections (#800)
+// Incompatible index intersections collapse to never (#800)
 // ============================================================================
 
-function testNeverAndNumIndexMutableView(x: Inter): void {
+function testNeverAndNumIndexUninhabited(): void {
   // @skjs-expect-error Type of value is not assignable to the variable's type annotation
-  const m: { [k: string]: number } = x;
-  m.b = 1;
+  const x: Inter = {};
+  const closed: Closed<{}> = {};
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  const y: Inter = closed;
 }
 
-function testNumAndStrIndexMutableView(x: NumIdx & StrIdx): void {
+function testNumAndStrIndexUninhabited(): void {
   // @skjs-expect-error Type of value is not assignable to the variable's type annotation
-  const m: { [k: string]: number } = x;
-  m.b = 1;
+  const x: NumIdx & StrIdx = {};
 }
 
-function testClosedAndNumIndexMutableView(
-  x: Closed<{ a: number }> & NumIdx,
-): void {
+function testClosedAndNumIndexUninhabited(): void {
   // @skjs-expect-error Type of value is not assignable to the variable's type annotation
-  const m: { [k: string]: number } = x;
-  m.b = 1;
+  const x: Closed<{ a: number }> & NumIdx = { a: 1 };
 }
 
 // ============================================================================
@@ -44,36 +42,33 @@ function testClosedAndNumIndexMutableView(
 function testNamedFieldWithNeverIndexWrite(
   x: { a: number } & { [k: string]: never },
 ): void {
-  // @skjs-expect-error Type is not assignable to the assignment target's type
+  // @skjs-expect-error Cannot access a property on type 'never'
   x.a = 1;
 }
 
-function testNamedFieldWithNeverIndexMutableView(
-  x: { a: number } & { [k: string]: never },
-): void {
+function testNamedFieldWithNeverIndexUninhabited(): void {
   // @skjs-expect-error Type of value is not assignable to the variable's type annotation
-  const m: { a: number } = x;
-  m.a = 1;
+  const x: { a: number } & { [k: string]: never } = { a: 1 };
 }
 
 function testNamedFieldWithDisjointIndexWrite(
   x: { a: number } & { [k: string]: string },
 ): void {
-  // @skjs-expect-error Type is not assignable to the assignment target's type
+  // @skjs-expect-error Cannot access a property on type 'never'
   x.a = 1;
 }
 
 // ============================================================================
-// Direct access on never-get index stays rejected (never-index access rule)
+// Direct access on collapsed intersection stays rejected
 // ============================================================================
 
 function testDirectWriteAndReadOnInterRejected(x: Inter): void {
-  // @ts-expect-error Property 'b' does not exist on this type
+  // @ts-expect-error Cannot access a property on type 'Inter'
   x.b = 1;
 }
 
 function testDirectReadOnInterRejected(x: Inter): void {
-  // @skjs-expect-error Property 'b' does not exist on this type
+  // @skjs-expect-error Cannot access a property on type 'Inter'
   const r = x.b;
 }
 

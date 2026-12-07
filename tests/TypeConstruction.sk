@@ -499,18 +499,86 @@ fun testInterIndexBottomGetterSetterConsistency(): void {
   neverField = constructionField(SKJS.TType::bottom(pos));
   numField = constructionField(observationNumber());
   strField = constructionField(observationString());
+  roNumField = SKJS.TField::create{
+    pos,
+    name => "k",
+    isOptional => true,
+    isReadonly => Some(pos),
+    type => observationNumber(),
+    access => SKJS.FAPublic(),
+  };
+  roStrField = SKJS.TField::create{
+    pos,
+    name => "k",
+    isOptional => true,
+    isReadonly => Some(pos),
+    type => observationString(),
+    access => SKJS.FAPublic(),
+  };
+  numOrStrField = SKJS.TField::create{
+    pos,
+    name => "k",
+    isOptional => true,
+    isReadonly => None(),
+    type => SKJS.TType::unionStructural(
+      observationNumber(),
+      observationString(),
+    ),
+    access => SKJS.FAPublic(),
+  };
 
+  // TField::interIndex preserves the true product-lattice meet (never shrinks
+  // `set` while keeping a branch alive); TFields::inter drops branches whose
+  // slots are provably uninhabited (`!(set <: get)`).
   neverAndNum = SKJS.TField::interIndex(subst, tenv, neverField, numField);
   SKTest.expectEq(true, neverAndNum.get.isBottom());
-  SKTest.expectEq(true, neverAndNum.set.isBottom());
+  SKTest.expectEq(false, neverAndNum.set.isBottom());
 
-  numAndStr = SKJS.TField::interIndex(subst, tenv, numField, strField);
-  SKTest.expectEq(true, numAndStr.get.isBottom());
-  SKTest.expectEq(true, numAndStr.set.isBottom());
-
-  namedNeverAndNum = SKJS.TField::inter(subst, tenv, neverField, numField);
-  SKTest.expectEq(true, namedNeverAndNum.get.isBottom());
-  SKTest.expectEq(true, namedNeverAndNum.set.isBottom());
+  withStrIdx = (idx: SKJS.TField) ->
+    SKJS.TFields::create{tIndexes => SKJS.TIndexes{stringIndex => Some(idx)}};
+  SKTest.expectEq(
+    true,
+    SKJS.TFields::inter(
+      subst,
+      tenv,
+      withStrIdx(neverField),
+      withStrIdx(numField),
+    ).isNone(),
+  );
+  SKTest.expectEq(
+    true,
+    SKJS.TFields::inter(
+      subst,
+      tenv,
+      withStrIdx(numField),
+      withStrIdx(strField),
+    ).isNone(),
+  );
+  SKTest.expectEq(
+    true,
+    SKJS.TFields::inter(
+      subst,
+      tenv,
+      withStrIdx(numOrStrField),
+      withStrIdx(roNumField),
+    ).isNone(),
+  );
+  // Both readonly with disjoint getters stays inhabited (`{ readonly [k: string]: never }`).
+  bothRo = SKJS.TFields::inter(
+    subst,
+    tenv,
+    withStrIdx(roNumField),
+    withStrIdx(roStrField),
+  );
+  SKTest.expectEq(true, bothRo.isSome());
+  SKTest.expectEq(
+    true,
+    bothRo.fromSome().stringIndex.fromSome().get.isBottom(),
+  );
+  SKTest.expectEq(
+    true,
+    bothRo.fromSome().stringIndex.fromSome().set.isBottom(),
+  );
 }
 
 module end;

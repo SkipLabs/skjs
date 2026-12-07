@@ -1450,6 +1450,7 @@ mutable class TypeReadContext private {
           TType::unionStructural(a.set, b.set),
         ),
       (a, b) -> this.funsInter(a, b, narrowing),
+      (a, b) -> this.isSubtype(a, b),
     )
   }
 
