@@ -126,17 +126,20 @@ base class TemplateHole {
   | THFinite(SortedSet<String>)
   // A type that may not be interpolated at all (object, symbol, void, unknown).
   | THNotStringifiable()
+  // A branded primitive (`string & Brand`, `"a" & Brand`, `number & Brand`,
+  // etc.): expanding it would silently strip its brand, which tsc preserves as
+  // a template literal type (#76).
+  | THBranded()
   // An abstract type parameter or unresolvable named type: no known values at
   // the definition. The result would be a pattern mentioning the type
   // variable, which SKJS does not represent — rejected (issue #897).
   | THAbstract()
-  // A whole-primitive hole (`string`, `number`, `bigint`, or `number | bigint`),
-  // plus any finite siblings (`${number | "auto"}`). A `string` sibling
-  // absorbs everything: the hole is just `string`.
-  | THPrim(hole: PatHole, lits: SortedSet<String>)
-  // The hole is itself a string type carrying template literal patterns (e.g.
-  // `${`#${string}`}px`), plus any finite siblings.
-  | THPats(pats: TemplatePats, lits: SortedSet<String>)
+  // An infinite-but-partial hole combining an optional whole-primitive hole
+  // (`string`, `number`, `bigint`, or `number | bigint`), optional nested
+  // template literal patterns (e.g. `${`#${string}`}px`), and any finite
+  // siblings (`${number | `#${string}` | "auto"}`). A `string` sibling absorbs
+  // everything: `THPattern(Some(PHString()), None(), SortedSet[])`.
+  | THPattern(hole: ?PatHole, pats: ?TemplatePats, lits: SortedSet<String>)
 }
 
 // One alternative a template hole contributes when the template reduces to
@@ -197,6 +200,11 @@ base class TEnv{
   // and `-?`. Cleared inside compound type constructors (`{ x: T[P] }`,
   // `[T[P]]`, `() => T[P]`, etc.).
   exactHomomorphicValue: Bool = false,
+
+  // When `Some(boundKey)`, `exactHomomorphicValue` only applies to `TAGet`
+  // whose key AST is that bare bound mapped-type key parameter (`K`), so
+  // unrelated literal-key lookups like `T["a"]` keep their `| undefined`.
+  exactHomomorphicKey: ?String = None(),
 
   // When expanding a type definition, we don't want to recursively
   // get all the type instances of a type, we only want to go one
@@ -3394,10 +3402,21 @@ base class TEnv{
         false,
       )
     | TAGet(tyObj, tyKey) ->
-      innerEnv = this with {exactHomomorphicValue => false};
+      innerEnv = this with {
+        exactHomomorphicValue => false,
+        exactHomomorphicKey => None(),
+      };
       objType = innerEnv.normalize(tcenvb, tyObj);
       keyType = innerEnv.normalize(tcenvb, tyKey);
-      omitOptionalUndefined = this.exactHomomorphicValue;
+      keyMatchesMapped = this.exactHomomorphicKey match {
+      | None() -> true
+      | Some(boundKey) ->
+        tyKey.value match {
+        | TAInst(n, targs) -> targs.isEmpty() && n.value == boundKey
+        | _ -> false
+        }
+      };
+      omitOptionalUndefined = this.exactHomomorphicValue && keyMatchesMapped;
       this.materializeReadContext<TType>(
         tcenvb,
         pos,
@@ -3435,7 +3454,11 @@ base class TEnv{
     types: Array<Type>,
   ): TType {
     invariant(strings.size() == types.size() + 1);
-    holeTypes = types.map(ty -> this.normalize(tcenvb, ty));
+    innerEnv = this with {
+      exactHomomorphicValue => false,
+      exactHomomorphicKey => None(),
+    };
+    holeTypes = types.map(ty -> innerEnv.normalize(tcenvb, ty));
     holes = this.materializeReadContext<Array<TemplateHole>>(
       tcenvb,
       pos,
@@ -3505,6 +3528,16 @@ base class TEnv{
       return TType::bottom(pos)
     };
 
+    // A branded primitive hole cannot be expanded without silently stripping
+    // its brand (tsc preserves it as a template literal type, #76).
+    brandedHoles = types.zip(holes).filter(p -> p.i1 is THBranded _);
+    if (!brandedHoles.isEmpty()) {
+      for (p in brandedHoles) {
+        (ty, _) = p;
+        notSupported(ty.pos, "Branded primitive in template literal type")
+      }
+    };
+
     // `\`${string}\`` (and any all-bare-string template with no text of its own)
     // is not a pattern over `string` -- it IS `string`, and tsc treats the two as
     // the same type.
@@ -3513,7 +3546,7 @@ base class TEnv{
       !holes.isEmpty() &&
       holes.all(h ->
         h match {
-        | THPrim(PHString(), _) -> true
+        | THPattern(Some(PHString()), _, _) -> true
         | _ -> false
         }
       )
@@ -3575,19 +3608,18 @@ base class TEnv{
         for (v in vs.values()) {
           opts.push(HOLit(v))
         }
-      | THPrim(ph, lits) ->
-        opts.push(HOPrim(ph));
-        for (v in lits.values()) {
-          opts.push(HOLit(v))
-        }
-      | THPats(pats, lits) ->
-        for (p in pats.values()) {
-          opts.push(HOSplice(p))
-        };
+      | THPattern(holeOpt, patsOpt, lits) ->
+        holeOpt.each(ph -> opts.push(HOPrim(ph)));
+        patsOpt.each(pats ->
+          for (p in pats.values()) {
+            opts.push(HOSplice(p))
+          }
+        );
         for (v in lits.values()) {
           opts.push(HOLit(v))
         }
       | THNotStringifiable() -> invariant_violation("reported above")
+      | THBranded() -> invariant_violation("reported above")
       | THAbstract() -> invariant_violation("reported above")
       };
       !total = total * opts.size();
@@ -3685,6 +3717,7 @@ base class TEnv{
       // is a constraint error, not an unsupported one), so returning on the
       // first unbounded member would decide by stype order.
       notStringifiable = false;
+      branded = false;
       // Whole-primitive bits the hole covers: Number=1, BigInt=2, String=4.
       primMask = 0;
       patsVec = mutable Vector<TemplatePattern>[];
@@ -3693,6 +3726,7 @@ base class TEnv{
       for (clause in clauses) {
         // An abstract type parameter, as in `type Wrap<T> = \`a${T}b\``.
         if (!clause.vars.isEmpty()) !irreducible = true;
+        if (!clause.brands.isEmpty()) !branded = true;
         clause.stypes match {
         | None() -> !irreducible = true
         | Some(stypes) ->
@@ -3700,34 +3734,52 @@ base class TEnv{
             stype match {
             | TPrimString(PDLits(lits), _) ->
               // A string literal's value is already cooked, so it is used verbatim.
-              for (lit in lits.values()) values.push(lit.val)
-            | TPrimBool(Some(b), _) -> values.push(b.toString())
+              if (clause.brands.isEmpty()) {
+                for (lit in lits.values()) values.push(lit.val)
+              }
+            | TPrimBool(Some(b), _) ->
+              if (clause.brands.isEmpty()) values.push(b.toString())
             | TPrimNum(Some(lits), _) ->
-              for (lit in lits.values()) values.push(lit.val.toString())
+              if (clause.brands.isEmpty()) {
+                for (lit in lits.values()) values.push(lit.val.toString())
+              }
             | TPrimBigInt(Some(lits), _) ->
               // Exact at any magnitude, unlike a number.
-              for (lit in lits.values()) values.push(lit.val.toDecimalString())
+              if (clause.brands.isEmpty()) {
+                for (lit in lits.values()) {
+                  values.push(lit.val.toDecimalString())
+                }
+              }
             | TPrimBool(None(), _) ->
-              values.push("false");
-              values.push("true")
+              if (clause.brands.isEmpty()) {
+                values.push("false");
+                values.push("true")
+              }
             | TPrimString(PDFull(), _) ->
               // T & string is only a bound when this clause carries an
-              // abstract parameter. Only a genuine string union member
+              // abstract parameter, and branded strings cannot collapse to
+              // plain `string`. Only a genuine unbranded string union member
               // absorbs the hole's other alternatives.
-              if (clause.vars.isEmpty()) !primMask = primMask.or(4)
+              if (clause.vars.isEmpty() && clause.brands.isEmpty()) {
+                !primMask = primMask.or(4)
+              }
             | TPrimString(PDMixed(lits, pats), _) ->
               // The hole is itself a pattern-carrying string type (e.g.
               // `${`#${string}`}px`): its patterns splice into the template.
-              lits.each(l ->
-                for (lit in l.values()) {
-                  values.push(lit.val)
+              if (clause.brands.isEmpty()) {
+                lits.each(l ->
+                  for (lit in l.values()) {
+                    values.push(lit.val)
+                  }
+                );
+                for (pat in pats.values()) {
+                  patsVec.push(pat)
                 }
-              );
-              for (pat in pats.values()) {
-                patsVec.push(pat)
               }
-            | TPrimNum(None(), _) -> !primMask = primMask.or(1)
-            | TPrimBigInt(None(), _) -> !primMask = primMask.or(2)
+            | TPrimNum(None(), _) ->
+              if (clause.brands.isEmpty()) !primMask = primMask.or(1)
+            | TPrimBigInt(None(), _) ->
+              if (clause.brands.isEmpty()) !primMask = primMask.or(2)
             | TPrimUnit(TNull(), _) -> values.push("null")
             | TPrimUnit(TUndefined(), _) -> values.push("undefined")
             | _ -> !notStringifiable = true
@@ -3740,18 +3792,19 @@ base class TEnv{
         THNotStringifiable()
       } else if (primMask.and(4) != 0) {
         // Every string is in `string`, so a hole that is `string` at all is
-        // `string`, whatever else it also is (finite siblings absorbed).
-        THPrim(PHString(), SortedSet[])
+        // `string`, whatever else it also is (finite/pattern siblings absorbed).
+        THPattern(Some(PHString()), None(), SortedSet[])
+      } else if (branded) {
+        THBranded()
       } else if (irreducible) {
         THAbstract()
       } else {
-        PatHole::fromMask(primMask) match {
-        | Some(ph) -> THPrim(ph, lits)
-        | None() ->
-          TemplatePats::create(patsVec) match {
-          | Some(pats) -> THPats(pats, lits)
-          | None() -> THFinite(lits)
-          }
+        holeOpt = PatHole::fromMask(primMask);
+        patsOpt = TemplatePats::create(patsVec);
+        if (holeOpt.isSome() || patsOpt.isSome()) {
+          THPattern(holeOpt, patsOpt, lits)
+        } else {
+          THFinite(lits)
         }
       }
     }
@@ -4259,6 +4312,7 @@ base class TEnv{
       propertyName,
       baseType.getSTypes(subst, this, Covariant()),
       obj -> obj.getType(subst, this, propertyName.value, pos),
+      name -> this.newObject(subst, name, Array[]),
       type -> this.extractedMethodType(subst, type),
       () -> quoteRenderedType(prettyPrintType(false, baseType, subst, this)),
     )
@@ -4268,12 +4322,31 @@ base class TEnv{
     propertyName: Name,
     types: ?STypes,
     member: TObject -> TType,
+    boxedClass: Name -> TObject,
     extractMethod: TType -> TType,
     describeBase: () -> String,
   ): TType {
-    types.flatMap(sTypes -> sTypes.singleElt()) match {
-    | Some(obj @ TObject _) -> extractMethod(member(obj))
-    | _ ->
+    objsOpt = types match {
+    | Some(sTypes) if (!sTypes.isEmpty()) ->
+      objs = mutable Vector<TObject>[];
+      ok = true;
+      for (stype in sTypes) {
+        stype match {
+        | obj @ TObject _ -> objs.push(obj)
+        | prim @ TPrimBoxable _ -> objs.push(boxedClass(prim.asClassName()))
+        | TPrimUnit _ ->
+          !ok = false;
+          break void
+        }
+      };
+      if (ok) Some(objs) else None()
+    | _ -> None()
+    };
+    objsOpt match {
+    | Some(objs) ->
+      resultTys = objs.map(obj -> extractMethod(member(obj)));
+      TType::unionStructuralN(propertyName.pos, resultTys)
+    | None() ->
       fatalError(
         Array[
           (
@@ -4352,24 +4425,35 @@ base class TEnv{
     hasNumber = false;
     hasSymbol = false;
     hasAbstract = false;
+    hasBranded = false;
+    hasInvalid = false;
     valid = expanded match {
     | None() -> false
     | Some((insts, clauses)) ->
       ok = insts.isEmpty();
+      if (!insts.isEmpty()) !hasInvalid = true;
       for (clause in clauses) {
         if (!clause.vars.isEmpty()) {
           !hasAbstract = true;
           !ok = false
         };
+        if (!clause.brands.isEmpty()) {
+          !hasBranded = true;
+          !ok = false
+        };
         clause.stypes match {
-        | None() -> !ok = false
+        | None() ->
+          !hasInvalid = true;
+          !ok = false
         | Some(stypes) ->
           for (stype in stypes) {
             stype match {
             | TPrimString(PDFull(), _) -> !hasString = true
             | TPrimNum(None(), _) -> !hasNumber = true
             | TPrimSymbol(None(), _) -> !hasSymbol = true
-            | _ -> !ok = false
+            | _ ->
+              !hasInvalid = true;
+              !ok = false
             }
           }
         }
@@ -4392,6 +4476,9 @@ base class TEnv{
         ],
         TSCode(1337),
       )
+    };
+    if (hasBranded && !hasInvalid) {
+      notSupported(pos, "Branded index signature key")
     };
     fatalError(
       Array[
@@ -4744,6 +4831,10 @@ base class TEnv{
       ok = insts.isEmpty();
       for (clause in clauses) {
         if (!clause.vars.isEmpty()) !isAbstract = true;
+        // Branded primitive keys (e.g. `string & Brand` or `"a" & Brand`)
+        // cannot be represented as plain string/number/symbol keys or fields
+        // without silently stripping their brand (#76).
+        if (!clause.brands.isEmpty()) !ok = false;
         clause.stypes match {
         | None() -> !ok = false
         | Some(stypes) ->
@@ -5725,7 +5816,7 @@ base class TEnv{
                 tcenvb.error(
                   Array[
                     (
-                      fd.pos,
+                      errPos,
                       "This mapped type key shape is not yet supported by SKJS",
                     ),
                   ],
@@ -5785,8 +5876,18 @@ base class TEnv{
                     | Some(FNRemove _) -> false
                     | None() -> srcIsOptional
                     };
-                  evalValueForKey = (keyTy: TType) -> {
-                    keyEnv = this with {exactHomomorphicValue => isHomomorphic};
+                  evalValueForKey = (keyTy: TType, srcIsOptional: Bool) -> {
+                    useExact =
+                      isHomomorphic &&
+                      (srcIsOptional || resolveOptional(srcIsOptional));
+                    keyEnv = this with {
+                      exactHomomorphicValue => useExact,
+                      exactHomomorphicKey => if (useExact) {
+                        Some(boundName.value)
+                      } else {
+                        None()
+                      },
+                    };
                     !keyEnv.bindings[boundName.value] = keyTy;
                     !keyEnv.tparamKeyOfTargets = keyEnv.tparamKeyOfTargets.remove(
                       boundName.value,
@@ -5801,6 +5902,7 @@ base class TEnv{
                       tcenvb,
                       evalValueForKey(
                         TType::single(TPrimString::full(boundName.pos)),
+                        true,
                       ),
                     );
                     indexes.push(
@@ -5830,6 +5932,7 @@ base class TEnv{
                       tcenvb,
                       evalValueForKey(
                         TType::single(TPrimNum::full(boundName.pos)),
+                        true,
                       ),
                     );
                     indexes.push(
@@ -5859,6 +5962,7 @@ base class TEnv{
                       tcenvb,
                       evalValueForKey(
                         TType::single(TPrimSymbol::full(boundName.pos)),
+                        true,
                       ),
                     );
                     indexes.push(
@@ -5888,6 +5992,7 @@ base class TEnv{
                       .default(HomomorphicMemberModifiers(false, false));
                     valTy = evalValueForKey(
                       TType::single(TPrimString::single(litVal, boundName.pos)),
+                      srcMod.isOptional,
                     );
                     key = FieldNameString(litVal);
                     fieldsMap![key] = static::mergeMappedField(
@@ -5907,6 +6012,7 @@ base class TEnv{
                       .default(HomomorphicMemberModifiers(false, false));
                     valTy = evalValueForKey(
                       TType::single(TPrimNum::single(litVal, boundName.pos)),
+                      srcMod.isOptional,
                     );
                     key = FieldNameString(litVal);
                     fieldsMap![key] = static::mergeMappedField(
@@ -5926,6 +6032,7 @@ base class TEnv{
                       TType::single(
                         TPrimSymbol::single(uniqueId, boundName.pos),
                       ),
+                      srcMod.isOptional,
                     );
                     field = TField::create{
                       pos => boundName.pos,

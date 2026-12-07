@@ -815,6 +815,7 @@ mutable class TypeReadContext private {
         | Some(type) -> type
         | None() -> obj.getTypeTypingError(name.value, pos)
         },
+      className -> this.tenv.newObject(this.declaration(), className, Array[]),
       type ->
         TEnv::extractedMethodTypeWith(type, map ->
           type.mapSTypesWith(

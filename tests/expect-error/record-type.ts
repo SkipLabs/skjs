@@ -178,6 +178,7 @@ function recordAbstractK<K extends string>(): Record<K, number> {
 // @skjs-expect-error This mapped type key shape is not yet supported by SKJS
 type BadKey<V> = { [P in boolean]: V };
 
+// @skjs-expect-error This mapped type key shape is not yet supported by SKJS
 function badKeyUse(): BadKey<number> {
   return {};
 }
