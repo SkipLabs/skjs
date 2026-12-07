@@ -6245,17 +6245,21 @@ base class TEnv{
       } else {
         // Stamp unexpandedType with `Closed<inner>` so display paths render
         // `Closed<...>` instead of the raw never-index encoding (#803). When
-        // every branch is already closed with an existing `Closed<...>`
-        // unexpandedType (idempotent `Closed<Closed<T>>` / `Closed<ClosedAlias>`),
-        // preserve the existing closed object directly to avoid double-wrapping
-        // `Closed<Closed<...>>` in display output (#814). Every consumer of
-        // TObject.unexpandedType is display-only (plus TVarScan, which scans
-        // its type arguments without re-instantiating it).
-        alreadyClosedDisplay = obj.unexpandedType match {
-        | Some(TSInst(Name(_, "Closed"), _)) ->
-          obj.getBranches().all(b -> b.isClosedObject())
-        | _ -> false
-        };
+        // every branch is already closed — either carrying an existing
+        // `Closed<...>` unexpandedType (e.g. `Closed<Closed<T>>` /
+        // `Closed<ClosedAlias>`) or structurally closed without a single
+        // named-alias wrapper (e.g. `Closed<typeof asConst>` or
+        // `Closed<Closed<A> | Closed<B>>`) — preserve `obj` directly to avoid
+        // double-wrapping `Closed<Closed<...>>` in display output (#814).
+        // Every consumer of TObject.unexpandedType is display-only (plus
+        // TVarScan, which scans its type arguments without re-instantiating it).
+        alreadyClosedDisplay =
+          obj.getBranches().all(b -> b.isClosedObject()) &&
+          (obj.unexpandedType match {
+          | Some(TSInst(Name(_, "Closed"), _)) -> true
+          | None() -> inner.getSingleInst().isNone()
+          | _ -> false
+          });
         if (alreadyClosedDisplay) {
           TType::single(obj)
         } else {

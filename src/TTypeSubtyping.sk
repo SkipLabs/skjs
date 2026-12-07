@@ -2201,6 +2201,7 @@ extension class TType {
     subst: mutable Subst,
     tenv: TEnv,
     insts: TInsts,
+    variance: Variance,
     tvarsToGrow: mutable Vector<TVar>,
     seen: mutable Set<TInst>,
   ): void {
@@ -2225,11 +2226,25 @@ extension class TType {
             subst,
             tenv,
             expandedType.insts,
+            variance,
             tvarsToGrow,
             seen,
           )
+        // Growing target `Closed<?0>` from source `boundTy` (Contravariant)
+        // works via idempotence, whereas sealing source `Closed<?0>` from a
+        // supertype like `{ readonly [k: string]: V }` (Covariant) would
+        // pollute `?0` with an indexed type that `Closed<T>` forbids.
         | TClosed(_, inner) ->
-          static::collectTVars(subst, tenv, inner.insts, tvarsToGrow, seen)
+          if (variance is Contravariant()) {
+            static::collectTVars(
+              subst,
+              tenv,
+              inner.insts,
+              variance,
+              tvarsToGrow,
+              seen,
+            )
+          }
         // Awaited<T>, WritablePatch<T>, and AssignMerge<T, S> are not
         // injective, so growing a TVar backwards through them would be unsound.
         | TAwaited _
@@ -2278,7 +2293,14 @@ extension class TType {
     // failure.
     constraintErr: ?STErrorOnTType = None();
     tvarsToGrow: mutable Vector<TVar> = mutable Vector[];
-    static::collectTVars(subst, tenv, openTy.insts, tvarsToGrow, mutable Set[]);
+    static::collectTVars(
+      subst,
+      tenv,
+      openTy.insts,
+      variance,
+      tvarsToGrow,
+      mutable Set[],
+    );
 
     expandedOpen = openTy.expand(subst, tenv, None());
 
@@ -2912,6 +2934,7 @@ extension class TType {
   ): TType {
     cur = ty;
     seen = SortedSet[];
+    outerPos = tenv.instantiateAt;
     loop {
       cur.getSingleInst() match {
       | Some(TSInst(name, targs)) ->
@@ -2919,16 +2942,21 @@ extension class TType {
         id = tenv.typeDefinitionIdentity(subst, name);
         if (seen.contains(id)) break cur;
         !seen = seen.set(id);
-        expanded = tenv.expandNamed(subst, name, targs);
+        if (outerPos is None() && !targs.targs.isEmpty()) {
+          !outerPos = Some(name.pos)
+        };
+        anchoredEnv = tenv with {instantiateAt => outerPos};
+        expanded = anchoredEnv.expandNamed(subst, name, targs);
         // Only follow transparent chains of named type aliases (`type A = B`).
         // Keep `innerName.pos` intact because `Name.pos.fileName` determines
         // module lookup scope in `FileDefs::getType`. Stop before any alias
-        // whose expansion contains a deferred `TClosed` operator so `Closed<T>`
-        // keeps the outermost alias's use-site position during `expandGraph`
+        // whose expansion reaches a deferred operator (`TClosed`, `TAwaited`,
+        // `TWritablePatch`, including inside unions or intersections) so the
+        // outermost alias's use-site position survives into `expandGraph`
         // (#814).
         if (
           expanded.getSingleInst().isSome() &&
-          !static::expandsToClosed(subst, tenv, expanded, seen)
+          !static::expandsToDeferredOperator(subst, anchoredEnv, expanded, seen)
         ) {
           !cur = expanded
         } else {
@@ -2939,26 +2967,40 @@ extension class TType {
     }
   }
 
-  private static fun expandsToClosed(
+  private static fun expandsToDeferredOperator(
     subst: mutable Subst,
     tenv: TEnv,
     ty: TType,
     seen: SortedSet<TypeDefinitionIdentity>,
   ): Bool {
-    cur = ty;
     visited = seen;
-    loop {
-      if (cur.insts.any(i -> i is TClosed _ || i is TAwaited _)) break true;
-      cur.getSingleInst() match {
-      | Some(TSInst(name, targs)) ->
-        if (!tenv.isTypeAliasDef(subst, name)) break false;
-        id = tenv.typeDefinitionIdentity(subst, name);
-        if (visited.contains(id)) break false;
-        !visited = visited.set(id);
-        !cur = tenv.expandNamed(subst, name, targs)
-      | None() -> break false
+    todo = Vector::mcreateFromItems(ty.insts);
+    while (!todo.isEmpty()) {
+      todo.pop() match {
+      | TClosed _
+      | TAwaited _
+      | TWritablePatch _
+      | TAssignMerge _ ->
+        return true
+      | TInter(tys) ->
+        for (member in tys) {
+          todo.extend(member.insts)
+        }
+      | TSInst(name, targs) ->
+        if (tenv.isTypeAliasDef(subst, name)) {
+          id = tenv.typeDefinitionIdentity(subst, name);
+          if (!visited.contains(id)) {
+            !visited = visited.set(id);
+            expanded = tenv.expandNamed(subst, name, targs);
+            todo.extend(expanded.insts)
+          }
+        }
+      | TVar _
+      | TArrayLit _ ->
+        void
       }
-    }
+    };
+    false
   }
 
   private static fun isSub_(

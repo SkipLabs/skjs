@@ -561,3 +561,184 @@ function testClosedMutableFieldIntoMutableIndex(
   // @skjs-expect-error-line4 This would not be an error if this field were readonly
   const m: { [k: string]: number } = x;
 }
+
+// ============================================================================
+// Follow-up edge cases: already-closed display without double-wrapping.
+// ============================================================================
+
+function testClosedOfAsConstDisplay(): void {
+  const lit = { a: 1 } as const;
+  const x: Closed<typeof lit> = { a: 1 };
+  __SKJS_show_expanded(x, "Closed<{ readonly a: 1; }>");
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  // @skjs-expect-error-line2 Type 'Closed<{ readonly a: 1; }>'
+  // @skjs-expect-error-line3 is not assignable to type 'number'
+  const n: number = x;
+}
+
+type ManualClosedAlias = {
+  readonly a: 1;
+  readonly [k: string]: never;
+  readonly [s: symbol]: never;
+};
+
+function testClosedOfManualClosedAliasDisplay(
+  x: Closed<ManualClosedAlias>,
+): void {
+  // Closing a named alias over an already-closed object preserves `Closed<Alias>`.
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  // @skjs-expect-error-line2 Type 'Closed<ManualClosedAlias>'
+  // @skjs-expect-error-line3 is not assignable to type 'number'
+  const n: number = x;
+}
+
+function testClosedOfClosedUnionDisplay(): void {
+  const x: Closed<Closed<{ a: number }> | Closed<{ b: string }>> = { a: 1 };
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  // @skjs-expect-error-line2 Type 'Closed<{ a: number; }> | Closed<{ b: string; }>'
+  // @skjs-expect-error-line3 is not assignable to type 'number'
+  const n: number = x;
+}
+
+// ============================================================================
+// Follow-up edge cases: multi-level union & intersection wrapper anchoring.
+// ============================================================================
+
+type UnionFreezeWrapper<T> = FreezeWrapper<T> | { a: number };
+type DeepUnionWrapper<T> = UnionFreezeWrapper<T>;
+
+function testDeepUnionWrapperBad1(): void {
+  // @skjs-expect-error Closed<T> requires a statically known object type
+  const x: DeepUnionWrapper<number> = { a: 1 };
+}
+
+function testDeepUnionWrapperBad2(): void {
+  // @skjs-expect-error Closed<T> requires a statically known object type
+  const x: DeepUnionWrapper<number> = { a: 1 };
+}
+
+type LeftInterWrapper<T> = Closed<T> & { a: number };
+type DeepLeftInterWrapper<T> = LeftInterWrapper<T>;
+
+function testDeepLeftInterWrapperBad1(): void {
+  // @skjs-expect-error Closed<T> requires a statically known object type
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  const x: DeepLeftInterWrapper<number> = { a: 1 };
+}
+
+function testDeepLeftInterWrapperBad2(): void {
+  // @skjs-expect-error Closed<T> requires a statically known object type
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  const x: DeepLeftInterWrapper<number> = { a: 1 };
+}
+
+type RightInterWrapper<T> = { a: number } & FreezeWrapper<T>;
+type DeepRightInterWrapper<T> = RightInterWrapper<T>;
+
+function testDeepRightInterWrapperBad1(): void {
+  // @skjs-expect-error Closed<T> requires a statically known object type
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  const x: DeepRightInterWrapper<number> = { a: 1 };
+}
+
+function testDeepRightInterWrapperBad2(): void {
+  // @skjs-expect-error Closed<T> requires a statically known object type
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  const x: DeepRightInterWrapper<number> = { a: 1 };
+}
+
+// ============================================================================
+// Follow-up edge cases: generic inference with Closed<T>.
+// ============================================================================
+
+declare function acceptClosedGeneric<T>(x: Closed<T>): T;
+
+function testGenericAcceptClosedLiteral(): void {
+  const r = acceptClosedGeneric({ a: 1 });
+  const a: number = r.a;
+}
+
+declare function acceptClosedRejectOpenGeneric<T>(x: Closed<T>): T;
+
+function testGenericAcceptClosedRejectOpen(openObj: { a: number }): void {
+  // @skjs-expect-error Argument is not assignable to the parameter's type
+  const r = acceptClosedRejectOpenGeneric(openObj);
+}
+
+declare function acceptClosedFieldGeneric<T>(x: Closed<{ readonly a: T }>): T;
+
+function testGenericAcceptClosedField(): void {
+  const n: number = acceptClosedFieldGeneric({ a: 1 });
+}
+
+declare function withClosedCallback<T>(v: T, cb: (x: Closed<T>) => void): void;
+
+function testGenericClosedCallback(): void {
+  withClosedCallback({ a: 1 }, (x: { readonly [k: string]: number }) => {});
+}
+
+// ============================================================================
+// Additional validation & composition edge cases for Closed<T>.
+// ============================================================================
+
+function testClosedReadonlyArrayAndTuple(): void {
+  // @skjs-expect-error Closed<T> is not supported on array or tuple types
+  const a: Closed<readonly number[]> = [1];
+  // @skjs-expect-error Closed<T> is not supported on array or tuple types
+  const b: Closed<ReadonlyArray<number>> = [1];
+  // @skjs-expect-error Closed<T> is not supported on array or tuple types
+  const t: Closed<readonly [number, string]> = [1, "a"];
+}
+
+function testClosedNumberSymbolAndPartialNeverIndexes(): void {
+  // @skjs-expect-error Closed<T> requires an object type without index signatures
+  const n: Closed<{ [k: number]: number }> = { 0: 1 };
+  // @skjs-expect-error Closed<T> requires an object type without index signatures
+  const s: Closed<{ [k: symbol]: number }> = {};
+  // @skjs-expect-error Closed<T> requires an object type without index signatures
+  const p: Closed<{ readonly a: number; readonly [k: string]: never }> = {
+    a: 1,
+  };
+  // @skjs-expect-error Closed<T> requires an object type without index signatures
+  const all3: Closed<{
+    readonly a: number;
+    readonly [k: number]: never;
+    readonly [k: string]: never;
+    readonly [k: symbol]: never;
+  }> = { a: 1 };
+}
+
+function testClosedNeverUnknownAndMixedUnions(neverVal: never): void {
+  // @skjs-expect-error Closed<T> requires a statically known object type
+  const nev: Closed<never> = neverVal;
+  // @skjs-expect-error Closed<T> requires a statically known object type
+  const unk: Closed<unknown> = {};
+  // @skjs-expect-error Closed<T> requires a statically known object type
+  const primUnion: Closed<{ a: number } | number> = { a: 1 };
+  // @skjs-expect-error Closed<T> is not supported on array or tuple types
+  const arrUnion: Closed<{ a: number } | number[]> = { a: 1 };
+}
+
+function testClosedUnionOfClosedAndOpen(): void {
+  const lit = { a: 1 } as const;
+  const x: Closed<typeof lit | { readonly b: string }> = { b: "s" };
+  const j: Json = x;
+}
+
+function testClosedWithAwaited(): void {
+  const x: Closed<Awaited<Promise<{ readonly a: number }>>> = { a: 1 };
+  const j1: Json = x;
+  const y: Awaited<Promise<Closed<{ readonly a: number }>>> = { a: 1 };
+  const j2: Json = y;
+}
+
+type ClosedTestReadonly<T> = { readonly [K in keyof T]: T[K] };
+type ClosedTestPartial<T> = { [K in keyof T]?: T[K] };
+
+function testClosedWithMappedTypes(): void {
+  const r: ClosedTestReadonly<Closed<{ a: number }>> = { a: 1 };
+  const p: ClosedTestPartial<Closed<{ a: number }>> = {};
+  const v: Closed<{ a: number }>["a"] = 1;
+  const c: Closed<ClosedTestReadonly<{ a: number }>> = { a: 1 };
+  const j: Json = c;
+}

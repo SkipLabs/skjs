@@ -355,9 +355,22 @@ mutable class TypeReadContext private {
     useSitePos: ?PosRange,
   ): ?TType {
     inst match {
-    | TSInst(name, targs) -> Some(this.expandNamed(name, targs))
+    | TSInst(name, targs) ->
+      context = useSitePos match {
+      | Some(
+        p,
+      ) if (this.tenv.instantiateAt is None() && !targs.targs.isEmpty()) ->
+        this with {tenv => this.tenv with {instantiateAt => Some(p)}}
+      | _ -> this
+      };
+      Some(context.expandNamed(name, targs))
     | TInter(tys) ->
-      context = this with {tenv => this.tenv with {expandInter => true}};
+      interEnv = useSitePos match {
+      | Some(p) if (this.tenv.instantiateAt is None()) ->
+        this.tenv with {expandInter => true, instantiateAt => Some(p)}
+      | _ -> this.tenv with {expandInter => true}
+      };
+      context = this with {tenv => interEnv};
       types = tys.values();
       first = types.next().fromSome();
       Some(
@@ -866,6 +879,7 @@ mutable class TypeReadContext private {
   private mutable fun unwrapTransparentInst(ty: TType): TType {
     cur = ty;
     seen = SortedSet[];
+    outerPos = this.tenv.instantiateAt;
     loop {
       cur.getSingleInst() match {
       | Some(TSInst(name, targs)) ->
@@ -873,16 +887,23 @@ mutable class TypeReadContext private {
         id = this.tenv.typeDefinitionIdentity(this.declaration(), name);
         if (seen.contains(id)) break cur;
         !seen = seen.set(id);
-        expanded = this.expandNamed(name, targs);
+        if (outerPos is None() && !targs.targs.isEmpty()) {
+          !outerPos = Some(name.pos)
+        };
+        anchored = this with {
+          tenv => this.tenv with {instantiateAt => outerPos},
+        };
+        expanded = anchored.expandNamed(name, targs);
         // Only follow transparent chains of named type aliases (`type A = B`).
         // Keep `innerName.pos` intact because `Name.pos.fileName` determines
         // module lookup scope in `FileDefs::getType`. Stop before any alias
-        // whose expansion contains a deferred `TClosed` operator so `Closed<T>`
-        // keeps the outermost alias's use-site position during `expandGraph`
+        // whose expansion reaches a deferred operator (`TClosed`, `TAwaited`,
+        // `TWritablePatch`, including inside unions or intersections) so the
+        // outermost alias's use-site position survives into `expandGraph`
         // (#814).
         if (
           expanded.getSingleInst().isSome() &&
-          !this.expandsToClosed(expanded, seen)
+          !anchored.expandsToDeferredOperator(expanded, seen)
         ) {
           !cur = expanded
         } else {
@@ -893,24 +914,38 @@ mutable class TypeReadContext private {
     }
   }
 
-  private mutable fun expandsToClosed(
+  private mutable fun expandsToDeferredOperator(
     ty: TType,
     seen: SortedSet<TypeDefinitionIdentity>,
   ): Bool {
-    cur = ty;
     visited = seen;
-    loop {
-      if (cur.insts.any(i -> i is TClosed _ || i is TAwaited _)) break true;
-      cur.getSingleInst() match {
-      | Some(TSInst(name, targs)) ->
-        if (!this.tenv.isTypeAliasDef(this.declaration(), name)) break false;
-        id = this.tenv.typeDefinitionIdentity(this.declaration(), name);
-        if (visited.contains(id)) break false;
-        !visited = visited.set(id);
-        !cur = this.expandNamed(name, targs)
-      | None() -> break false
+    todo = Vector::mcreateFromItems(ty.insts);
+    while (!todo.isEmpty()) {
+      todo.pop() match {
+      | TClosed _
+      | TAwaited _
+      | TWritablePatch _
+      | TAssignMerge _ ->
+        return true
+      | TInter(tys) ->
+        for (member in tys) {
+          todo.extend(member.insts)
+        }
+      | TSInst(name, targs) ->
+        if (this.tenv.isTypeAliasDef(this.declaration(), name)) {
+          id = this.tenv.typeDefinitionIdentity(this.declaration(), name);
+          if (!visited.contains(id)) {
+            !visited = visited.set(id);
+            expanded = this.expandNamed(name, targs);
+            todo.extend(expanded.insts)
+          }
+        }
+      | TVar _
+      | TArrayLit _ ->
+        void
       }
-    }
+    };
+    false
   }
 
   private mutable fun subtype_(u1: TType, u2: TType): STResult<TType> {
