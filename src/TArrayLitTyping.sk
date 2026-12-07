@@ -64,6 +64,22 @@
 module SKJS;
 
 class ArrayLitTyping() {
+  // Returns true when `ty` directly contains at least one uncommitted ArrayLit
+  // (either as a standalone literal or as an arm of a union).
+  static fun hasUncommittedArrayLit(
+    subst: mutable Subst,
+    tenv: TEnv,
+    ty: TType,
+  ): Bool {
+    ty.insts.any(inst ->
+      inst match {
+      | arrLit @ TArrayLit _ ->
+        ArrayLitTyping::arrayLitCommittedType(subst, tenv, arrLit).isNone()
+      | _ -> false
+      }
+    )
+  }
+
   // Returns the single uncommitted ArrayLit in ty, or None if none/committed/multiple.
   static private fun getSingleArrayLitUncommitted(
     subst: mutable Subst,
@@ -163,18 +179,52 @@ class ArrayLitTyping() {
     arrLit.selector.commit(subst, tenv, committedTy);
   }
 
-  // Extracts element types from Array<U> or ReadonlyArray<U> instances in ty (handles unions).
+  // Extracts element types from Array<U> or ReadonlyArray<U> instances in ty
+  // (handles unions, type aliases, and already-expanded Array/ReadonlyArray
+  // object clauses such as generic constraints from `fromTParamWithConstraint`).
   // If ty = Array<U1> | ... | Array<Un>, returns [U1, ..., Un].
   // ReadonlyArray<U> is treated the same way so that array literals can commit
   // to Array<U> when the expected type is ReadonlyArray<U>.
-  static private fun arrayInstArgs(ty: TType): Array<TType> {
+  static private fun arrayInstArgs(
+    subst: mutable Subst,
+    tenv: TEnv,
+    ty: TType,
+  ): Array<TType> {
     result = mutable Vector[];
-    for (inst in ty.insts) {
+    collectFromClauses = (clauses: Clauses) -> {
+      for (clause in clauses) {
+        clause.stypes.each(stypes -> {
+          for (stype in stypes) {
+            stype match {
+            | obj @ TObject _ ->
+              for (fields in obj.getAllFields()) {
+                if (fields.isArray == Some(true) && fields.isTuple().isNone()) {
+                  fields.numberIndex.each(numIdx -> result.push(numIdx.get))
+                }
+              }
+            | _ -> void
+            }
+          }
+        })
+      }
+    };
+    collectFromClauses(ty.clauses);
+    todo = Vector::mcreateFromItems(ty.insts);
+    seen = mutable Set<TInst>[];
+    while (!todo.isEmpty()) {
+      inst = todo.pop();
+      if (!seen.maybeInsert(inst)) continue;
       inst match {
       | TSInst(Name(_, "Array"), TArgs(targs)) if (targs.size() == 1) ->
         result.push(targs[0])
       | TSInst(Name(_, "ReadonlyArray"), TArgs(targs)) if (targs.size() == 1) ->
         result.push(targs[0])
+      | TSInst(name, targs) ->
+        if (tenv.isTypeAliasDef(subst, name)) {
+          expanded = tenv.expandNamed(subst, name, targs);
+          collectFromClauses(expanded.clauses);
+          todo.extend(expanded.insts)
+        }
       | _ -> void
       }
     };
@@ -529,6 +579,38 @@ class ArrayLitTyping() {
     arms.toArray()
   }
 
+  // Returns the faithful Array/ReadonlyArray element types from the
+  // constraints: each `elt` is kept only when `Array<elt>` satisfies every
+  // constraint (dropping intersections like `(0 | 1)[] & { foo: string }` and
+  // abstract constraints `K extends L`, just like `faithfulTupleConstraintArms`).
+  static private fun faithfulArrayConstraintArgs(
+    subst: mutable Subst,
+    tenv: TEnv,
+    constraints: SortedSet<TType>,
+    pos: PosRange,
+  ): Array<TType> {
+    candidates = mutable Vector[];
+    constraints.values().each(cstr -> {
+      for (elt in ArrayLitTyping::arrayInstArgs(subst, tenv, cstr)) {
+        candidates.push(elt)
+      }
+    });
+    allConstraints = constraints.collect(Array);
+    arms = mutable Vector[];
+    for (elt in candidates.toArray()) {
+      candidate = TType::inst(Name(pos, "Array"), TArgs(Array[elt]));
+      saved = subst.save();
+      probeOk = allConstraints.all(target ->
+        TType::isSub(subst, tenv, candidate, target) is STOk()
+      );
+      subst.restore(saved);
+      if (probeOk) {
+        arms.push(elt)
+      }
+    };
+    arms.toArray()
+  }
+
   // Handles subtyping when u1 or u2 contains ArrayLit<α, elts>.
   // Each branch commits the literal to tuple or array based on context.
   static fun subtyping(
@@ -541,6 +623,9 @@ class ArrayLitTyping() {
     // Example: f([1,2], [3,4]) where T was inferred from [1,2] and reused.
     ArrayLitTyping::getSingleArrayLitUncommitted(subst, tenv, u2) match {
     | Some(arrLit) ->
+      // `never` subtypes any representation (Tuple or Array); do not force-
+      // commit the literal to Array<...> when the LHS is bottom.
+      if (u1.isBottom()) return Some(STOk());
       // Commit RHS to Array<union(elts)> as permissive supertype.
       arrayTy = ArrayLitTyping::arrayLitToArrayTType(subst, tenv, arrLit);
       ArrayLitTyping::arrayLitCommitType(subst, tenv, arrLit, arrayTy);
@@ -553,14 +638,17 @@ class ArrayLitTyping() {
     | Some(arrLit) ->
       // Case 2a: ArrayLit<α, elts> <: β (type variable)
       // The sealed/frozen test reads candidate bindings, which registers an
-      // observed dependency and so cannot run inside a match guard.
+      // observed dependency and so cannot run inside a match guard. Applies to
+      // BOTH unconstrained and constrained type variables: once `tvar` is
+      // sealed or frozen, `subst.grow` is a no-op, so Case 2a' must not
+      // re-match another arm of `tvar.constraints` and falsely return STOk.
       targetEstablished = u2.getSingleVar() match {
-      | Some(tvar) if (tvar.constraints.isEmpty()) ->
+      | Some(tvar) ->
         subst.isClosed(tvar) ||
           (subst.freezeCandidates &&
             tvar.identity().isCandidate() &&
             !subst.isUnbound(tvar))
-      | _ -> false
+      | None() -> false
       };
       u2.getSingleVar() match {
       // Case 2a: unconstrained type variable → commit to Tuple, bind variable
@@ -645,10 +733,65 @@ class ArrayLitTyping() {
             void
           }
         };
-        // Either no matching tuple constraint (an array or intersection
-        // constraint, or an arity mismatch), or a tuple constraint the
-        // element-wise check rejected: commit to Tuple or Array by constraint
-        // shape and check against the whole constrained variable.
+        // Next try faithful Array / ReadonlyArray arms of the constraint
+        // (preserving fresh literal precision and nested tuple context, and
+        // handling mixed tuple/array union constraints like `[0, 1] | (2 | 3)[]`).
+        // Prefer the narrower `Array<litEltType>` when it already satisfies
+        // all constraints (e.g. covariant `readonly (number | string)[]`), and
+        // widen to `Array<expectedEltType>` only when required (e.g. invariant
+        // mutable `(2 | 3)[]`).
+        allConstraints = tvar.constraints.collect(Array);
+        for (expectedEltType in ArrayLitTyping::faithfulArrayConstraintArgs(
+          subst,
+          tenv,
+          tvar.constraints,
+          arrLit.selector.pos(),
+        )) {
+          savedSubst = subst.save();
+          wasFreezing = subst.freezeCandidates;
+          subst.!freezeCandidates = true;
+          litEltType = ArrayLitTyping::arrayLitEltTypeForTarget(
+            subst,
+            tenv,
+            arrLit,
+            expectedEltType,
+          );
+          eltResult = TType::isSub(subst, tenv, litEltType, expectedEltType);
+          eltResult match {
+          | STOk() ->
+            narrowArrayTy = TType::inst(
+              Name(arrLit.selector.pos(), "Array"),
+              TArgs(Array[litEltType]),
+            );
+            savedProbe = subst.save();
+            narrowOk = allConstraints.all(cstr ->
+              TType::isSub(subst, tenv, narrowArrayTy, cstr) is STOk()
+            );
+            subst.restore(savedProbe);
+            subst.!freezeCandidates = wasFreezing;
+            committedTy = if (narrowOk) narrowArrayTy else {
+              TType::inst(
+                Name(arrLit.selector.pos(), "Array"),
+                TArgs(Array[expectedEltType]),
+              )
+            };
+            ArrayLitTyping::arrayLitCommitType(
+              subst,
+              tenv,
+              arrLit,
+              committedTy,
+            );
+            subst.grow(tenv, tvar, committedTy, Contravariant());
+            return Some(STOk())
+          | STError _ ->
+            subst.!freezeCandidates = wasFreezing;
+            subst.restore(savedSubst)
+          }
+        };
+        // Either no matching tuple/array constraint (an intersection or
+        // abstract constraint, or an arity mismatch), or the element-wise
+        // check rejected: commit to Tuple or Array by constraint shape and
+        // check against the whole constrained variable.
         committedTy = if (
           ArrayLitTyping::constraintsContainTuple(subst, tenv, tvar.constraints)
         ) {
@@ -664,7 +807,7 @@ class ArrayLitTyping() {
       // join of tuple alternatives, or Array<union(U1, U2)>, is only an
       // over-approximation of the target union and cannot justify acceptance.
       candidateError: ?STResult<TType> = None();
-      for (expectedEltType in ArrayLitTyping::arrayInstArgs(u2)) {
+      for (expectedEltType in ArrayLitTyping::arrayInstArgs(subst, tenv, u2)) {
         savedSubst = subst.save();
         litEltType = ArrayLitTyping::arrayLitEltTypeForTarget(
           subst,
@@ -755,7 +898,53 @@ class ArrayLitTyping() {
       if (candidateError.isSome()) {
         return candidateError
       }
-    | None() -> void
+    | None() ->
+      // Case 2': union containing one or more uncommitted ArrayLits on the LHS
+      // (since getSingleArrayLitUncommitted returned None, any uncommitted
+      // ArrayLit here is strictly part of a larger union). Decompose
+      // `(lit1 | ... | litk | rest) <: u2` into individual member checks so
+      // each literal gets contextual widening and preserves fresh literal
+      // precision instead of falling through to `establishLiteralForms`.
+      if (ArrayLitTyping::hasUncommittedArrayLit(subst, tenv, u1)) {
+        uncommittedLits = mutable Vector<TArrayLit>[];
+        remainingInsts = mutable Vector<TInst>[];
+        for (inst in u1.insts) {
+          inst match {
+          | arrLit @ TArrayLit _ ->
+            ArrayLitTyping::arrayLitCommittedType(subst, tenv, arrLit) match {
+            | None() -> uncommittedLits.push(arrLit)
+            | Some(_) -> remainingInsts.push(inst)
+            }
+          | _ -> remainingInsts.push(inst)
+          }
+        };
+        if (!uncommittedLits.isEmpty()) {
+          savedSubst = subst.save();
+          for (arrLit in uncommittedLits) {
+            litTy = TType::arrayLit(
+              arrLit.selector,
+              arrLit.tupleElts,
+              arrLit.freshElts,
+            );
+            TType::isSub(subst, tenv, litTy, u2) match {
+            | STOk() -> void
+            | err @ STError _ ->
+              subst.restore(savedSubst);
+              return Some(err)
+            }
+          };
+          restTy = u1.withInsts(TInsts::createFromMVector(remainingInsts));
+          if (!restTy.isBottom()) {
+            TType::isSub(subst, tenv, restTy, u2) match {
+            | STOk() -> void
+            | err @ STError _ ->
+              subst.restore(savedSubst);
+              return Some(err)
+            }
+          };
+          return Some(STOk())
+        }
+      }
     };
     None()
   }

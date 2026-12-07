@@ -242,6 +242,11 @@ class TType private {
     TType::fromClauses(pos, clauses)
   }
 
+  // Same position and clauses, with a replaced instance set.
+  fun withInsts(insts: TInsts): TType {
+    TType::create(this.pos, insts, this.clauses)
+  }
+
   // Type variable.
   static fun var(v: TVar): TType {
     TType::create(v.pos, TInsts::single(v), Clauses::empty())
