@@ -4310,6 +4310,28 @@ base class TEnv{
     }
   }
 
+  static fun typeofMemberField(fields: TFields, propName: String): ?TField {
+    fields.maybeGet(propName) match {
+    | some @ Some _ -> some
+    | None() ->
+      if (fields.isTuple().isSome() && isJSNumberKeyName(propName)) {
+        None()
+      } else {
+        fields.indexForFieldName(propName).flatMap(idx ->
+          if (
+            idx.isSynthetic() ||
+            idx.isSpreadExcessIndex() ||
+            idx.get.isBottom()
+          ) {
+            None()
+          } else {
+            Some(idx.asNamed(FieldNameString(propName)))
+          }
+        )
+      }
+    }
+  }
+
   private fun readTypeofProperty(
     subst: mutable Subst,
     baseType: TType,
@@ -4318,8 +4340,19 @@ base class TEnv{
   ): TType {
     TEnv::typeOfPropertyWith(
       propertyName,
-      baseType.getSTypes(subst, this, Covariant()),
-      obj -> obj.getType(subst, this, propertyName.value, pos),
+      baseType.expandToClauses(subst, this, Covariant()),
+      obj ->
+        obj.projectBranches(
+          pos,
+          fields ->
+            TEnv::typeofMemberField(fields, propertyName.value).map(fd ->
+              TFields::resolveFieldType(subst, this, fd, pos, false)
+            ),
+          (p, ts) -> TType::unionStructuralN(p, ts),
+        ) match {
+        | Some(ty) -> ty
+        | None() -> obj.getTypeTypingError(propertyName.value, pos)
+        },
       name -> this.newObject(subst, name, Array[]),
       type -> this.extractedMethodType(subst, type),
       () -> quoteRenderedType(prettyPrintType(false, baseType, subst, this)),
@@ -4328,33 +4361,13 @@ base class TEnv{
 
   static fun typeOfPropertyWith(
     propertyName: Name,
-    types: ?STypes,
+    clauses: Clauses,
     member: TObject -> TType,
     boxedClass: Name -> TObject,
     extractMethod: TType -> TType,
     describeBase: () -> String,
   ): TType {
-    objsOpt = types match {
-    | Some(sTypes) if (!sTypes.isEmpty()) ->
-      objs = mutable Vector<TObject>[];
-      ok = true;
-      for (stype in sTypes) {
-        stype match {
-        | obj @ TObject _ -> objs.push(obj)
-        | prim @ TPrimBoxable _ -> objs.push(boxedClass(prim.asClassName()))
-        | TPrimUnit _ ->
-          !ok = false;
-          break void
-        }
-      };
-      if (ok) Some(objs) else None()
-    | _ -> None()
-    };
-    objsOpt match {
-    | Some(objs) ->
-      resultTys = objs.map(obj -> extractMethod(member(obj)));
-      TType::unionStructuralN(propertyName.pos, resultTys)
-    | None() ->
+    failNonObject = () -> {
       fatalError(
         Array[
           (
@@ -4364,7 +4377,58 @@ base class TEnv{
         ],
         TSCode(2339),
       )
-    }
+    };
+    if (clauses.isTop() || clauses.isEmpty()) {
+      failNonObject()
+    };
+    for (clause in clauses) {
+      clause.stypes match {
+      | Some(sTypes) if (!sTypes.isEmpty()) ->
+        for (stype in sTypes) {
+          if (stype is TPrimUnit _) failNonObject()
+        }
+      | _ -> failNonObject()
+      }
+    };
+    lookupBrandProp = (brands: ArraySet<TBrandEntry>) -> {
+      acc: ?TType = None();
+      for (brand in brands) {
+        if (!brand.isSymbol && brand.name.value == propertyName.value) {
+          ty = if (brand.isOptional) {
+            TType::unionStructural(
+              brand.type,
+              TType::single(TPrimUnit(TUndefined(), propertyName.pos)),
+            )
+          } else {
+            brand.type
+          };
+          !acc = acc match {
+          | None() -> Some(ty)
+          | Some(prev) -> Some(TType::unexpandedInter(prev, ty))
+          }
+        }
+      };
+      acc
+    };
+    resultTys = mutable Vector<TType>[];
+    for (clause in clauses) {
+      brandTyOpt = lookupBrandProp(clause.brands);
+      for (stype in clause.stypes.fromSome()) {
+        stype match {
+        | obj @ TObject _ -> resultTys.push(extractMethod(member(obj)))
+        | prim @ TPrimBoxable _ ->
+          brandTyOpt match {
+          | Some(brandTy) -> resultTys.push(extractMethod(brandTy))
+          | None() ->
+            resultTys.push(
+              extractMethod(member(boxedClass(prim.asClassName()))),
+            )
+          }
+        | TPrimUnit _ -> invariant_violation("checked above")
+        }
+      }
+    };
+    TType::unionStructuralN(propertyName.pos, resultTys)
   }
 
   // Runtime protocols use the intrinsic Symbol even in a scope that shadows it.
