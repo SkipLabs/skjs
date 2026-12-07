@@ -101,6 +101,19 @@ extension class TType {
     TType::interWithMode(subst, tenv, ty1, ty2, false)
   }
 
+  // Type-annotation intersection (`TAInter`): rejects unrepresentable
+  // overlapping template literal pattern intersections at `errPos` instead of
+  // over-approximating.
+  static fun interForAnnotation(
+    subst: mutable Subst,
+    tenv: TEnv,
+    ty1: TType,
+    ty2: TType,
+    errPos: PosRange,
+  ): TType {
+    TType::interWithMode(subst, tenv, ty1, ty2, false, Some(errPos))
+  }
+
   // Control-flow narrowing intersection (equality / predicate narrowing):
   // disjoint phantom brands do not collapse to `never`, and results are not
   // memoized into the type-construction intersection cache.
@@ -119,10 +132,11 @@ extension class TType {
     ty1: TType,
     ty2: TType,
     narrowing: Bool,
+    rejectUnrepresentableAt: ?PosRange = None(),
   ): TType {
     if (ty1 == ty2) return ty1;
     hasTVar = ty1.getSingleVar().isSome() || ty2.getSingleVar().isSome();
-    if (!hasTVar && !narrowing) {
+    if (!hasTVar && !narrowing && rejectUnrepresentableAt.isNone()) {
       subst.memoizedIntersection(ty1, ty2) match {
       | Some(ty) -> return ty
       | None() -> void
@@ -130,8 +144,20 @@ extension class TType {
     };
     subst.withTypeQuery(() -> {
       readStamp = subst.typeQueryReadStamp();
-      result = TType::inter_(subst, tenv, ty1, ty2, narrowing);
-      if (!hasTVar && !narrowing && subst.canCacheTypeQuerySince(readStamp)) {
+      result = TType::inter_(
+        subst,
+        tenv,
+        ty1,
+        ty2,
+        narrowing,
+        rejectUnrepresentableAt,
+      );
+      if (
+        !hasTVar &&
+        !narrowing &&
+        rejectUnrepresentableAt.isNone() &&
+        subst.canCacheTypeQuerySince(readStamp)
+      ) {
         subst.memoizedIntersection(ty1, ty2) match {
         | Some(ty) -> !result = ty
         | None() -> subst.memoizeIntersection(ty1, ty2, result)
@@ -163,6 +189,7 @@ extension class TType {
     ty1: TType,
     ty2: TType,
     narrowing: Bool = false,
+    rejectUnrepresentableAt: ?PosRange = None(),
   ): TType {
     expandPrim = (primClassName) -> TType::inst(primClassName, TArgs(Array[]));
     if (ty2.isTop() || ty1.isBottom()) return ty1;
@@ -332,6 +359,7 @@ extension class TType {
       meetBrand,
       !narrowing,
       !narrowing,
+      rejectUnrepresentableAt,
     );
     TType::fromClauses(ty1.pos, clauses);
   }
@@ -641,6 +669,7 @@ extension class STypes {
     stypes2: STypes,
     meetFields: (TFields, TFields) -> ?TFields,
     primInhabitsObj: (TPrimBoxable, TObject) -> Bool,
+    rejectUnrepresentableAt: ?PosRange = None(),
   ): ?STypes {
     stypes1.stypes.mergeOption(stypes2.stypes, ior ->
       ior match {
@@ -665,7 +694,7 @@ extension class STypes {
             | (p1 @ TPrimNum _, p2 @ TPrimNum _) -> TPrimNum::inter(p1, p2)
 
             | (p1 @ TPrimString _, p2 @ TPrimString _) ->
-              TPrimString::inter(p1, p2)
+              TPrimString::inter(p1, p2, rejectUnrepresentableAt)
 
             | (obj1 @ TObject _, obj2 @ TObject _) ->
               TObject::interWith(obj1, obj2, meetFields)
@@ -774,6 +803,7 @@ extension class Clause {
     meetBrandType: (TType, TType) -> TType,
     collapseBrandContradiction: Bool,
     allowBranding: Bool,
+    rejectUnrepresentableAt: ?PosRange = None(),
   ): Array<Clause> {
     vars = clause1.vars.union(clause2.vars);
     brands = Clause::interBrands(
@@ -791,9 +821,13 @@ extension class Clause {
       Array[Clause(vars, stypes, brands)]
     | (Some(stypes1), Some(stypes2)) ->
       out = mutable Vector<Clause>[];
-      STypes::interWith(stypes1, stypes2, meetFields, primInhabitsObj).each(
-        stypes -> out.push(Clause(vars, Some(stypes), brands)),
-      );
+      STypes::interWith(
+        stypes1,
+        stypes2,
+        meetFields,
+        primInhabitsObj,
+        rejectUnrepresentableAt,
+      ).each(stypes -> out.push(Clause(vars, Some(stypes), brands)));
       if (allowBranding) {
         Clause::emitPrimBrandCross(
           vars,
@@ -831,6 +865,7 @@ extension class Clauses {
     meetBrandType: (TType, TType) -> TType,
     collapseBrandContradiction: Bool,
     allowBranding: Bool,
+    rejectUnrepresentableAt: ?PosRange = None(),
   ): Clauses {
     result = SortedMap[];
     for (clause1 in clauses1) {
@@ -843,6 +878,7 @@ extension class Clauses {
           meetBrandType,
           collapseBrandContradiction,
           allowBranding,
+          rejectUnrepresentableAt,
         )) {
           key = inter.project();
           if (!result.containsKey(key)) {
@@ -1282,7 +1318,11 @@ extension class TPrimBigInt {
 }
 
 extension class TPrimString {
-  static fun inter(t1: TPrimString, t2: TPrimString): ?TPrimString {
+  static fun inter(
+    t1: TPrimString,
+    t2: TPrimString,
+    rejectUnrepresentableAt: ?PosRange = None(),
+  ): ?TPrimString {
     (t1.dom, t2.dom) match {
     | (_, PDFull()) -> Some(t1)
     | (PDFull(), _) -> Some(t2)
@@ -1300,11 +1340,12 @@ extension class TPrimString {
       )
     | (PDMixed(lits1, pats1), PDMixed(lits2, pats2)) ->
       // Values in both: literals meeting either side's literals or patterns,
-      // plus the patterns included in some pattern of the other side (tsc's
-      // template-to-template relation). A pair of patterns that is not
-      // included either way has an intersection that is not representable, so
-      // it is dropped: the intersection is under-approximated, which is the
-      // sound direction (a value typed as the intersection is in both).
+      // plus each pattern pair's exact meet when one subsumes the other or
+      // they are provably disjoint. Dropping an overlapping non-subsumed pair
+      // (e.g. `a${string}` & `${string}b`) to `never` is unsound in narrowing
+      // and covariant positions (#76): reject explicit `&` annotations as
+      // unsupported, and over-approximate to `p1` during control-flow narrowing
+      // and disjointness queries.
       lits = static::unionLitsOpt(
         static::unionLitsOpt(
           static::interLitsOpt(lits1, lits2),
@@ -1314,10 +1355,22 @@ extension class TPrimString {
       );
       pats = mutable Vector<TemplatePattern>[];
       for (p1 in pats1.values()) {
-        if (pats2.values().any(q -> p1.isSubPattern(q))) pats.push(p1)
-      };
-      for (p2 in pats2.values()) {
-        if (pats1.values().any(q -> p2.isSubPattern(q))) pats.push(p2)
+        for (p2 in pats2.values()) {
+          if (p1.isSubPattern(p2)) {
+            pats.push(p1)
+          } else if (p2.isSubPattern(p1)) {
+            pats.push(p2)
+          } else if (!p1.isProvablyDisjoint(p2)) {
+            rejectUnrepresentableAt match {
+            | Some(errPos) ->
+              notSupported(
+                errPos,
+                "Intersection of template literal pattern types",
+              )
+            | None() -> pats.push(p1)
+            }
+          }
+        }
       };
       TemplatePats::create(pats) match {
       | Some(ps) -> Some(TPrimString(PDMixed(lits, ps), t1.pos))

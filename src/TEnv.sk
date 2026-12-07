@@ -3385,12 +3385,15 @@ base class TEnv{
         // any payload they later need when expanding this TInter.
         TType::unexpandedInter(left, right).withPos(pos)
       } else {
+        errPos = innerEnv.instantiateAt.default(pos);
         innerEnv
           .materializeReadContext<TType>(
             tcenvb,
             pos,
-            context -> context.intersection(left, right, false),
-            (scratch, readEnv) -> TType::inter(scratch, readEnv, left, right),
+            context -> context.intersection(left, right, false, Some(errPos)),
+            (scratch, readEnv) ->
+              TType::interForAnnotation(scratch, readEnv, left, right, errPos)
+            ,
           )
           .withPos(pos)
       }
@@ -4952,6 +4955,18 @@ base class TEnv{
           | TPrimUnit _ -> void
           }
         }
+      };
+      for (brand in clause.brands) {
+        name = brand.name.value;
+        if (brand.isSymbol) {
+          symbols![name] = mergeMod(
+            symbols.maybeGet(name),
+            true,
+            brand.isOptional,
+          )
+        } else {
+          named![name] = mergeMod(named.maybeGet(name), true, brand.isOptional)
+        }
       }
     };
     HomomorphicSourceModifiers(
@@ -5167,9 +5182,11 @@ base class TEnv{
           for (atom in atoms) {
             branchEnv = this with {
               bindings => this.bindings.set(paramName, atom),
+              tparamKeyOfTargets => this.tparamKeyOfTargets.remove(paramName),
             };
+            atomExtTy = branchEnv.normalize(tcenvb, extAst);
             branchTy = if (
-              branchEnv.materializeSubtypeDecision(tcenvb, pos, atom, extTy)
+              branchEnv.materializeSubtypeDecision(tcenvb, pos, atom, atomExtTy)
             ) {
               branchEnv.normalize(tcenvb, trueAst)
             } else {
@@ -5249,11 +5266,20 @@ base class TEnv{
               for (lit in lits.values()) {
                 emitSType(TPrimString::single(lit.val, p), clause.brands)
               }
-            | TPrimString(PDMixed(Some(lits), pats), p) ->
-              for (lit in lits.values()) {
-                emitSType(TPrimString::single(lit.val, p), clause.brands)
-              };
-              emitSType(TPrimString(PDMixed(None(), pats), p), clause.brands)
+            | TPrimString(PDMixed(litsOpt, pats), p) ->
+              litsOpt.each(lits ->
+                for (lit in lits.values()) {
+                  emitSType(TPrimString::single(lit.val, p), clause.brands)
+                }
+              );
+              for (pat in pats.values()) {
+                TemplatePats::create(mutable Vector[pat]).each(singlePat ->
+                  emitSType(
+                    TPrimString(PDMixed(None(), singlePat), p),
+                    clause.brands,
+                  )
+                )
+              }
             | obj @ TObject(_, _, p) ->
               branches = obj.getBranches();
               if (branches.size() == 1) {
@@ -5472,6 +5498,7 @@ base class TEnv{
       (srcKeyTy, srcRo, srcOpt) = entry;
       envForKey = this with {
         bindings => this.bindings.set(boundName.value, srcKeyTy),
+        tparamKeyOfTargets => this.tparamKeyOfTargets.remove(boundName.value),
       };
       asEnv = envForKey with {allowConcreteConditional => true};
       remappedTy = asEnv.normalize(tcenvb, asType);
@@ -7474,6 +7501,19 @@ base class TEnv{
                 !symbols = symbols.set(symbolField.name.value);
               }
             };
+            // Include brand properties carried by this clause (e.g.
+            // `string & { readonly __brand: "user" }` or symbol brands).
+            for (brand in clause.brands) {
+              name = brand.name.value;
+              if (brand.isSymbol) {
+                if (!allSymbols) !symbols = symbols.set(name)
+              } else {
+                if (!allStrings) !strings = strings.set(name);
+                if (!allNumbers && isExactJSNumberName(name)) {
+                  !numbers = numbers.set(name)
+                }
+              }
+            };
             intersectMember(
               allStrings,
               allNumbers,
@@ -8080,6 +8120,30 @@ base class TEnv{
         }
       }
     };
+    lookupBrandProp = (
+      brands: ArraySet<TBrandEntry>,
+      isSymbol: Bool,
+      key: String,
+    ) -> {
+      acc: ?TType = None();
+      for (brand in brands) {
+        if (brand.isSymbol == isSymbol && brand.name.value == key) {
+          ty = if (brand.isOptional && !omitOptionalUndefined) {
+            TType::unionStructural(
+              brand.type,
+              TType::single(TPrimUnit(TUndefined(), pos)),
+            )
+          } else {
+            brand.type
+          };
+          !acc = acc match {
+          | None() -> Some(ty)
+          | Some(prev) -> Some(TType::unexpandedInter(prev, ty))
+          }
+        }
+      };
+      acc
+    };
     if (!litKeys.isEmpty()) {
       if (objClauses.any(clause -> clause.stypes is None())) {
         fatalError(
@@ -8137,7 +8201,14 @@ base class TEnv{
                 }
               }
             | prim @ TPrimBoxable _ ->
-              stypes.push(boxedClass(prim.asClassName()))
+              lookupBrandProp(clause.brands, false, keyName) match {
+              | Some(brandTy) ->
+                !seenAccess = Some(
+                  checkIndexedAccess(seenAccess, FAPublic(), propLabel),
+                );
+                resultTys.push(brandTy)
+              | None() -> stypes.push(boxedClass(prim.asClassName()))
+              }
             | TPrimUnit _ ->
               fatalError(
                 Array[(errPos, `${propLabel} does not exist on this type`)],
@@ -8194,7 +8265,14 @@ base class TEnv{
                 }
               }
             | prim @ TPrimBoxable _ ->
-              stypes.push(boxedClass(prim.asClassName()))
+              lookupBrandProp(clause.brands, true, uniqueId) match {
+              | Some(brandTy) ->
+                !seenAccess = Some(
+                  checkIndexedAccess(seenAccess, FAPublic(), symLabel),
+                );
+                resultTys.push(brandTy)
+              | None() -> stypes.push(boxedClass(prim.asClassName()))
+              }
             | TPrimUnit _ ->
               fatalError(
                 Array[
