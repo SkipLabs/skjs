@@ -4518,25 +4518,38 @@ base class TEnv{
     )
   }
 
-  // An explicit `this: void` / `this: undefined` declares a function that
-  // ignores its receiver. Its body may not use `this` (funDefSetup enforces
-  // this), so it is sound to treat it as a genuinely free function (`NoThis`):
-  // assignable to a no-`this` type and callable with any receiver.
+  // An explicit concrete `this: void` / `this: undefined` declares a function
+  // that ignores its receiver. Its body may not use `this` (funDefSetup
+  // enforces this), so it is sound to treat it as a genuinely free function
+  // (`NoThis`): assignable to a no-`this` type and callable with any receiver.
+  // `this: never` (empty clauses) and abstract `this: T` (e.g. `T extends
+  // void`, non-empty `clause.vars`) must NOT collapse to `NoThis`: `never` is
+  // uncallable and `T` may be instantiated with `never`.
   static fun isReceiverlessThis(
     subst: mutable Subst,
     tenv: TEnv,
     thisTy: TType,
   ): Bool {
-    TEnv::receiverlessThisFrom(thisTy.getSTypes(subst, tenv, Covariant()))
+    TEnv::receiverlessThisFrom(thisTy.expandToVectors(subst, tenv, None()))
   }
 
-  static fun receiverlessThisFrom(types: ?STypes): Bool {
-    types match {
-    | Some(sTypes) ->
-      sTypes.all(st ->
-        st is TPrimUnit(TVoid(), _) || st is TPrimUnit(TUndefined(), _)
+  static fun receiverlessThisFrom(
+    expanded: ?(mutable Vector<TInst>, mutable Vector<Clause>),
+  ): Bool {
+    expanded match {
+    | Some((insts, clauses)) if (insts.isEmpty() && !clauses.isEmpty()) ->
+      clauses.all(clause ->
+        clause.vars.isEmpty() &&
+          clause.brands.isEmpty() &&
+          (clause.stypes match {
+          | Some(sTypes) if (!sTypes.isEmpty()) ->
+            sTypes.all(st ->
+              st is TPrimUnit(TVoid(), _) || st is TPrimUnit(TUndefined(), _)
+            )
+          | _ -> false
+          })
       )
-    | None() -> false
+    | _ -> false
     }
   }
 
@@ -4698,7 +4711,7 @@ base class TEnv{
           tcenvb,
           t.pos,
           context ->
-            TEnv::receiverlessThisFrom(context.concreteTypes(t, Covariant())),
+            TEnv::receiverlessThisFrom(context.expandVectors(t, None())),
           (scratch, readEnv) -> TEnv::isReceiverlessThis(scratch, readEnv, t),
         );
         if (receiverless) {
