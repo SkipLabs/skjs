@@ -742,3 +742,46 @@ function testClosedWithMappedTypes(): void {
   const c: Closed<ClosedTestReadonly<{ a: number }>> = { a: 1 };
   const j: Json = c;
 }
+
+// ============================================================================
+// Reference-site validation of unexpanded concrete invalid Closed<T>:
+// Concrete invalid Closed<...> annotations (primitives, never, unknown,
+// arrays/tuples, indexed objects, and unions containing them) must be rejected
+// even when never expanded (unused type aliases, unused parameters, ambient
+// declarations, interface fields), while keeping aliases and abstract type
+// parameters unexpanded.
+// ============================================================================
+
+type UnexpandedBadClosedPrim = Closed<number>;
+type UnexpandedBadClosedNever = Closed<never>;
+type UnexpandedBadClosedUnknown = Closed<unknown>;
+type UnexpandedBadClosedStringIdx = Closed<{ [k: string]: number }>;
+type UnexpandedBadClosedNumIdx = Closed<{ [k: number]: number }>;
+type UnexpandedBadClosedSymIdx = Closed<{ [k: symbol]: number }>;
+type UnexpandedBadClosedPartialNever = Closed<{
+  readonly a: number;
+  readonly [k: string]: never;
+}>;
+type UnexpandedBadClosedArray = Closed<number[]>;
+type UnexpandedBadClosedROArray = Closed<readonly number[]>;
+type UnexpandedBadClosedROArrayGeneric = Closed<ReadonlyArray<number>>;
+type UnexpandedBadClosedTuple = Closed<[number, string]>;
+type UnexpandedBadClosedROTuple = Closed<readonly [number, string]>;
+type UnexpandedBadClosedPrimUnion = Closed<{ a: number } | number>;
+type UnexpandedBadClosedArrUnion = Closed<{ a: number } | number[]>;
+type UnexpandedBadClosedIdxUnion = Closed<
+  { a: number } | { [k: string]: number }
+>;
+type UnexpandedBadClosedPrimAndArr = Closed<number | number[]>;
+type UnexpandedBadClosedPartialAbstract<T> = Closed<T | number>;
+type UnexpandedBadDirectClosed = SKJS_Closed<number>;
+
+function testUnusedBadClosedParam(x: Closed<number>): void {}
+
+declare function ambientBadClosedParam(x: Closed<number>): void;
+
+interface UnexpandedBadClosedFields {
+  readonly prim: Closed<number>;
+  readonly arr: Closed<number[]>;
+  readonly idx: Closed<{ [k: string]: number }>;
+}
