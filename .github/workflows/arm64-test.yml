@@ -17,6 +17,14 @@ concurrency:
 
 jobs:
   test-arm64:
+    # Skip push-to-main runs on commits synced from an external mirror whose CI
+    # already ran arm64 tests. Release tags (v*) and direct upstream merges
+    # still run normally.
+    if: >-
+      !(github.event_name == 'push' &&
+        github.ref == 'refs/heads/main' &&
+        vars.MIRROR_SYNC_ACTOR != '' &&
+        github.actor == vars.MIRROR_SYNC_ACTOR)
     runs-on: ubuntu-24.04-arm
     container:
       image: skiplabs/skip:latest
