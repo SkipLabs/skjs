@@ -10,6 +10,7 @@ function breaksInSwitch(b: boolean): number {
 
 // @skjs-expect-error Not all code paths return a value, and the return type does not include 'undefined'
 function breakInLoop(): number {
+  // @skjs-expect-warning Invalid loop: its body allows only one iteration
   while (true) {
     break;
   }
@@ -25,6 +26,7 @@ function throwInForIncr(): void {
 // enclosing `while (true)` and fall through an `if` branch).
 // @skjs-expect-error Not all code paths return a value, and the return type does not include 'undefined'
 function forContinueIncrThrowsFallsThroughFunction(): number {
+  // @skjs-expect-warning Invalid loop: its body allows only one iteration
   while (true) {
     try {
       for (let i = 0; true; throwInForIncr()) {
@@ -39,6 +41,7 @@ function forContinueIncrThrowsFallsThroughFunction(): number {
 
 function forContinueIncrThrowsInIfBranch(x: string | number): string {
   if (typeof x === "number") {
+    // @skjs-expect-warning Invalid loop: its body allows only one iteration
     while (true) {
       try {
         for (let i = 0; true; throwInForIncr()) {
@@ -61,6 +64,7 @@ async function awaitThrowsInIfBranch(
   p: Promise<void>,
 ): Promise<string> {
   if (typeof x === "number") {
+    // @skjs-expect-warning Invalid loop: its body allows only one iteration
     while (true) {
       try {
         while (true) {
@@ -82,6 +86,7 @@ function spreadThrowsInIfBranch(
   iter: Iterable<number>,
 ): string {
   if (typeof x === "number") {
+    // @skjs-expect-warning Invalid loop: its body allows only one iteration
     while (true) {
       try {
         while (true) {
@@ -100,6 +105,7 @@ function spreadThrowsInIfBranch(
 // Positive: a `for` loop whose body always returns never reaches the increment,
 // so a throwing increment does not make the loop throw or fall through.
 function forBodyAlwaysReturnsNeverRunsIncr(): number {
+  // @skjs-expect-warning Invalid loop: its body allows only one iteration
   for (let i = 0; true; throwInForIncr()) {
     return 1;
   }

@@ -23,6 +23,7 @@ function throwInFinally(): number {
 }
 
 function breakOuterLoopInFinally(): void {
+  // @skjs-expect-warning Invalid loop: its body allows only one iteration
   for (let i = 0; i < 3; i++) {
     try {
       if (i === 1) return;

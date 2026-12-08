@@ -53,6 +53,7 @@ function inPositions(x: number, y: number): void {
   // @skjs-expect-warning Unexpected '=='; use '===' instead (loose equality coerces its operands)
   const b: boolean = x == y ? true : false;
   // @skjs-expect-warning Unexpected '!='; use '!==' instead (loose inequality coerces its operands)
+  // @skjs-expect-warning Invalid loop: its body allows only one iteration
   while (x != y) {
     break;
   }

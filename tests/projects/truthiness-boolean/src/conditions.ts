@@ -13,6 +13,7 @@ function acceptBoolean(b: boolean): void {
 }
 
 function acceptWhileTrue(): void {
+  // @skjs-expect-warning Invalid loop: its body allows only one iteration
   while (true) {
     break;
   }

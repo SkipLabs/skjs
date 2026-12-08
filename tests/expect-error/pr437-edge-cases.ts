@@ -33,6 +33,7 @@ function testPureFnSelfRefGeneric<T extends PureFnSelfRef>(
 
 function testPureFnSelfRefLocal(): PureFnSelfRef {
   let x: PureFnSelfRef = { apply: (f: PureFnSelfRef) => f };
+  // @skjs-expect-warning Invalid loop: its body allows only one iteration
   while (true) {
     x = { apply: (f: PureFnSelfRef) => x };
     break;
