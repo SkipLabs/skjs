@@ -1313,6 +1313,14 @@ extension class TypeChecker {
   fun bindLoopVar(tcenv: mutable TCEnv, initStmt: Stmt, varType: TType): void {
     initStmt.value match {
     | Bind(kind, bindings) ->
+      if (kind is BKVar() && !this.allowVar) {
+        tcenv.error(
+          Array[
+            (initStmt.pos, "Unexpected 'var'; use 'let' or 'const' instead"),
+          ],
+          ESLintCode("no-var"),
+        )
+      };
       if (bindings.size() != 1) {
         tcenv.error(
           Array[

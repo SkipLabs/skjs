@@ -27,15 +27,15 @@ function loopForVar(): void {
   }
 }
 
-// Currently misses `no-var` because `bindLoopVar` does not check `allowVar`.
 function loopForOfVar(arr: number[]): void {
+  // @skjs-expect-error Unexpected 'var'; use 'let' or 'const' instead
   for (var x of arr) {
     void x;
   }
 }
 
-// Currently misses `no-var` because `bindLoopVar` does not check `allowVar`.
 function loopForInVar(obj: Record<string, number>): void {
+  // @skjs-expect-error Unexpected 'var'; use 'let' or 'const' instead
   for (var k in obj) {
     void k;
   }
