@@ -160,7 +160,6 @@ extension class TypeChecker {
   fun checkDef_(tcenvl: mutable TCEnvLight, def: Def): void {
     def.value match {
     | ExportImport _ -> tcenvl.notSupported(def.pos, "export import")
-    | ImportExpr _ -> void
     | Global _ -> tcenvl.notSupported(def.pos, "global")
     | ExportAs _ -> tcenvl.notSupported(def.pos, "export as")
     | ExportEq _ -> tcenvl.notSupported(def.pos, "export =")

@@ -63,20 +63,25 @@ class DAbsolute extends S.File uses DirName, Orderable, Hashable, XXHashable {
   }
 
   fun /(other: DRelative): this {
+    this.tryDiv(other) match {
+    | Some(d) -> d
+    | None() ->
+      internal_error(`Invalid path: ${static(this.path.concat(other.path))}`)
+    }
+  }
+
+  fun tryDiv(other: DRelative): ?this {
     result = Vector::mcreateFromItems(this.path);
     for (elt in other.path) {
       if (elt == "..") {
         result.maybePop() match {
-        | None() ->
-          internal_error(
-            `Invalid path: ${static(this.path.concat(other.path))}`,
-          )
+        | None() -> return None()
         | Some(_) -> continue
         }
       };
       result.push(elt)
     };
-    static(result.toArray())
+    Some(static(result.toArray()))
   }
 }
 
@@ -231,6 +236,12 @@ class FPath(
     rootMap.get(this.rootId) + this.relative
   }
 
+  fun tryToAbsolute(rootMap: RootMap): ?FAbsolute {
+    rootMap.get(this.rootId).tryDiv(this.relative.dirName).map(dir ->
+      FAbsolute(dir, this.relative.baseName)
+    )
+  }
+
   fun dirPath(): DPath {
     DPath(this.rootId, this.relative.dirName)
   }
@@ -273,6 +284,10 @@ value class DPath(rootId: RootId, relative: DRelative) {
 //      for index.ts, index.tsx, or index.d.ts.
 /***************************************************************************/
 
+fun isRelativeModuleName(name: String): Bool {
+  name == "." || name == ".." || name.startsWith("./") || name.startsWith("../")
+}
+
 fun hasJsLikeExtension(name: String): Bool {
   name.endsWith(".js") || name.endsWith(".mjs") || name.endsWith(".cjs")
 }
@@ -297,21 +312,37 @@ fun resolveName(
   rootMap: RootMap,
   moduleName: String,
 ): ?FPath {
-  if (moduleName == "." || moduleName == "./") {
-    print_error("Could not resolve module '.'");
-    return None();
-  };
   absCwd = cwd.toAbsolute(rootMap);
-  absName = absCwd + FRelative::create(moduleName);
-  suffix = Path.extname(moduleName);
-  // Try a candidate: check absolute path for exists(), return relative FPath.
+  // Try a candidate: check absolute path for exists() (excluding directories),
+  // return relative FPath. Returns None() if the path escapes above root.
   tryCandidate = (candidate: String) ~> {
     fpath = cwd.resolveFile(candidate);
-    if (fs.exists(fpath.toAbsolute(rootMap).toString())) Some(fpath) else None()
+    fpath.tryToAbsolute(rootMap) match {
+    | Some(absPath) ->
+      absStr = absPath.toString();
+      if (fs.exists(absStr) && !fs.isDirectory(absStr)) Some(fpath) else None()
+    | None() -> None()
+    }
   };
+  if (moduleName == "." || moduleName == ".." || moduleName.endsWith("/")) {
+    prefix = if (moduleName.endsWith("/")) moduleName else moduleName + "/";
+    for (ext in Array["index.ts", "index.tsx", "index.d.ts"]) {
+      tryCandidate(prefix + ext) match {
+      | some @ Some(_) -> return some
+      | None() -> void
+      }
+    };
+    print_error(`Could not find module: ${moduleName}`);
+    print_error(`From: ${absCwd}`);
+    return None();
+  };
+  suffix = Path.extname(moduleName);
   suffix match {
-  | ".ts" | ".tsx" | ".mts" | ".cts" if (fs.exists(absName.toString())) ->
-    return Some(cwd.resolveFile(moduleName))
+  | ".ts" | ".tsx" | ".mts" | ".cts" ->
+    tryCandidate(moduleName) match {
+    | some @ Some(_) -> return some
+    | None() -> void
+    }
   | ".js" ->
     stripped = moduleName.stripSuffix(suffix);
     for (ext in Array[".ts", ".tsx", ".d.ts"]) {
@@ -414,8 +445,9 @@ fun resolvePathAlias(
           "/index.d.ts",
         ]) {
           relPath = resolved + ext;
+          if (relPath == "" || relPath.endsWith("/")) continue;
           fullPath = Path.resolve(Path.join(root.toString(), relPath));
-          if (fs.exists(fullPath)) {
+          if (fs.exists(fullPath) && !fs.isDirectory(fullPath)) {
             return Some(FPath::create(RootId::project, relPath))
           }
         }
@@ -504,9 +536,24 @@ private fun tryPackageTarget(
 //   - "@scope/pkg/sub"  -> ("@scope/pkg", "./sub")
 fun splitBarePackageSpecifier(moduleName: String): ?(String, String) {
   parts = moduleName.split("/");
-  if (parts.isEmpty() || parts[0] == "") return None();
+  if (
+    parts.isEmpty() ||
+    parts[0] == "" ||
+    parts[0] == "." ||
+    parts[0] == ".."
+  ) {
+    return None()
+  };
   if (parts[0].startsWith("@")) {
-    if (parts.size() < 2 || parts[1] == "") return None();
+    if (
+      parts[0].length() <= 1 ||
+      parts.size() < 2 ||
+      parts[1] == "" ||
+      parts[1] == "." ||
+      parts[1] == ".."
+    ) {
+      return None()
+    };
     pkgName = `${parts[0]}/${parts[1]}`;
     subpath = if (parts.size() == 2) {
       "."

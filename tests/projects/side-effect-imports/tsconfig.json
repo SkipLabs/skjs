@@ -4,7 +4,8 @@
     "strict": true,
     "target": "ES2020",
     "module": "node16",
-    "moduleResolution": "node16"
+    "moduleResolution": "node16",
+    "noUncheckedSideEffectImports": true
   },
   "include": ["src/**/*"]
 }

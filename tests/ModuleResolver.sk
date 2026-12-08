@@ -513,4 +513,91 @@ fun testNodeModulesWalk(): void {
   );
 }
 
+@test
+fun testResolveRelativeAndPathAliasEdgeCases(): void {
+  fs = mkStubMem(
+    Array[
+      ("/project/src/index.ts", "export const root: number = 1;"),
+      ("/project/src/sub/index.ts", "export const sub: number = 2;"),
+      ("/project/src/sub/app.ts", ""),
+    ],
+  );
+  projectRoot = SKJS.DAbsolute::create("/project");
+  rootMap = SKJS.RootMap(projectRoot, Array[]);
+  srcDir = SKJS.DPath(SKJS.RootId::project, SKJS.DRelative::create("src"));
+  subDir = SKJS.DPath(SKJS.RootId::project, SKJS.DRelative::create("src/sub"));
+
+  // Dot, parent, and trailing-slash directory specifiers resolve to index.*.
+  SKTest.expectEq(
+    SKJS.resolveName(fs, subDir, rootMap, "."),
+    Some(SKJS.FPath::create(SKJS.RootId::project, "src/sub/index.ts")),
+    "resolveName('.') resolves to ./index.ts",
+  );
+  SKTest.expectEq(
+    SKJS.resolveName(fs, subDir, rootMap, "./"),
+    Some(SKJS.FPath::create(SKJS.RootId::project, "src/sub/index.ts")),
+    "resolveName('./') resolves to ./index.ts",
+  );
+  SKTest.expectEq(
+    SKJS.resolveName(fs, subDir, rootMap, ".."),
+    Some(SKJS.FPath::create(SKJS.RootId::project, "src/index.ts")),
+    "resolveName('..') resolves to ../index.ts",
+  );
+  SKTest.expectEq(
+    SKJS.resolveName(fs, subDir, rootMap, "../"),
+    Some(SKJS.FPath::create(SKJS.RootId::project, "src/index.ts")),
+    "resolveName('../') resolves to ../index.ts without crashing",
+  );
+  SKTest.expectEq(
+    SKJS.resolveName(fs, srcDir, rootMap, "./sub/"),
+    Some(SKJS.FPath::create(SKJS.RootId::project, "src/sub/index.ts")),
+    "resolveName('./sub/') resolves to ./sub/index.ts without crashing",
+  );
+  SKTest.expectEq(
+    SKJS.resolveName(fs, srcDir, rootMap, "./missing/"),
+    None(),
+    "resolveName('./missing/') returns None without crashing",
+  );
+  SKTest.expectEq(
+    SKJS.resolveName(fs, subDir, rootMap, "../../../../../../../../missing.js"),
+    None(),
+    "resolveName escaping above filesystem root returns None without crashing",
+  );
+
+  // splitBarePackageSpecifier rejects traversal / empty-scope names.
+  SKTest.expectEq(
+    SKJS.splitBarePackageSpecifier("."),
+    None(),
+    "splitBarePackageSpecifier('.') returns None",
+  );
+  SKTest.expectEq(
+    SKJS.splitBarePackageSpecifier(".."),
+    None(),
+    "splitBarePackageSpecifier('..') returns None",
+  );
+  SKTest.expectEq(
+    SKJS.splitBarePackageSpecifier("@scope/.."),
+    None(),
+    "splitBarePackageSpecifier('@scope/..') returns None",
+  );
+  SKTest.expectEq(
+    SKJS.splitBarePackageSpecifier("@/pkg"),
+    None(),
+    "splitBarePackageSpecifier('@/pkg') returns None",
+  );
+
+  // resolvePathAlias skips directories and resolves to <dir>/index.ts (including trailing slash).
+  opts = SKJS.TsCompilerOptions{paths => Map["@/*" => Array["src/*"]]};
+  SKTest.expectEq(
+    SKJS.resolvePathAlias(fs, projectRoot, opts, "@/sub"),
+    Some(SKJS.FPath::create(SKJS.RootId::project, "src/sub/index.ts")),
+    "resolvePathAlias resolves directory alias to index.ts",
+  );
+  SKTest.expectEq(
+    SKJS.resolvePathAlias(fs, projectRoot, opts, "@/sub/"),
+    Some(SKJS.FPath::create(SKJS.RootId::project, "src/sub/index.ts")),
+    "resolvePathAlias handles trailing slash without crashing",
+  );
+}
+
 module end;

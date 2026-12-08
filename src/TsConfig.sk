@@ -28,7 +28,8 @@ module SKJS;
 //
 // ALWAYS-ON — SKJS always performs these checks.
 //   Warn if explicitly set to false. Silent if absent or true.
-//     noImplicitReturns, noUncheckedIndexedAccess
+//     noImplicitReturns, noUncheckedIndexedAccess,
+//     noUncheckedSideEffectImports
 //
 // NOT YET SUPPORTED — recognized but not yet implemented.
 //   Warn if enabled (value is ignored). Silent if absent or false.
@@ -1069,6 +1070,7 @@ const restrictedOptions: Array<String> = Array[
 const alwaysOnOptions: Array<String> = Array[
   "noImplicitReturns",
   "noUncheckedIndexedAccess",
+  "noUncheckedSideEffectImports",
 ];
 
 const notYetSupportedOptions: Array<String> = Array[

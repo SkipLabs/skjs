@@ -599,7 +599,25 @@ extension class Parser {
       ) {
         return Import(None(), Array[], this.getString())
       };
-      isType = if (this.lex.isEq("type")) {
+      isType = if (
+        this.lex.isEq("type") &&
+        this.lex.lookAhead(() -> {
+          _ = this.lex.next();
+          this.lex.peekKind() match {
+          | Some(TKOpenCurly())
+          | Some(TKMultiplication()) ->
+            true
+          | Some(TKVar()) ->
+            if (this.lex.isEq("from")) {
+              _ = this.lex.next();
+              this.lex.isEq("from")
+            } else {
+              true
+            }
+          | _ -> false
+          }
+        })
+      ) {
         Some(this.lex.posRange(this.lex.next().fromSome()))
       } else {
         None()

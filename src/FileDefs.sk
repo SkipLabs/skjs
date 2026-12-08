@@ -767,7 +767,7 @@ mutable class FileDefsState private {
 
   private mutable fun resolveName(mname: Name): ?ModuleName {
     name = mname.value;
-    resolved = if (name.startsWith("./") || name.startsWith("../")) {
+    resolved = if (isRelativeModuleName(name)) {
       if (hasTsExtension(name)) {
         if (!this.compilerOptions.allowImportingTsExtensions) {
           suffix = Path.extname(name);
@@ -891,7 +891,6 @@ mutable class FileDefsState private {
       | ExportAs _
       | ExportDefault _
       | ExportEq _
-      | ImportExpr _
       | ExportImport _ ->
         this.fileErrors.push(
           NamingError(

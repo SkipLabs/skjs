@@ -64,7 +64,6 @@ base class Def_ uses XXHashable {
   | ExportAs(name: Name)
   | ExportImport(name: Name, expr: Expr)
   | Import(isType: ?PosRange, Array<ImportModuleNames>, importFrom: Name)
-  | ImportExpr(Name)
   | Declare(Declarable)
 
   fun defStableName(): ?Name {
