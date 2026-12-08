@@ -124,4 +124,79 @@ fun testInterOrderIndependentOfHash(): void {
   );
 }
 
+fun renderTypeDepth(ty: SKJS.TType, max_depth: Int): String {
+  SKJS.rawPrettyPrint(false, pp -> pp.type(0, SKJS.Margin{max_depth}, ty))
+}
+
+fun readonlyTupleOf(elts: Array<SKJS.TType>): SKJS.TType {
+  SKJS.TType::inst(
+    SKJS.Name(SKJS.PosRange::none, `SKJS_ReadonlyTuple${elts.size()}`),
+    SKJS.TArgs(elts),
+  )
+}
+
+fun expandedReadonlyArrayOf(elt: SKJS.TType): SKJS.TType {
+  pos = SKJS.PosRange::none;
+  lenField = SKJS.TField::create{
+    pos,
+    name => "length",
+    isOptional => false,
+    isReadonly => Some(pos),
+    type => numberType(),
+    access => SKJS.FAPublic(),
+  };
+  numIdx = SKJS.TField::create{
+    pos,
+    name => "n",
+    isOptional => true,
+    isReadonly => Some(pos),
+    type => elt,
+    access => SKJS.FAPublic(),
+  };
+  fields = SKJS.TFields::create{
+    fields => mutable Map[lenField.name => lenField],
+    tIndexes => SKJS.TIndexes{numberIndex => Some(numIdx)},
+    isArray => Some(true),
+  };
+  SKJS.TType::single(SKJS.TObject::createSingleBranch(fields, None(), pos))
+}
+
+// `readonly` prefix array/tuple types inside an outer `[]` shorthand must be
+// parenthesized so postfix `[]` binds to the outer array rather than the inner
+// element (`(readonly A[])[]`, `readonly (readonly A[])[]`, `(readonly [A, B])[]`).
+@test
+fun testArrayOfReadonlyArrayParens(): void {
+  ty = arrayOf("Array", arrayOf("ReadonlyArray", namedInst("A")));
+  SKTest.expectEq("(readonly A[])[]", renderTypeDepth(ty, 3));
+}
+
+@test
+fun testReadonlyArrayOfReadonlyArrayParens(): void {
+  ty = arrayOf("ReadonlyArray", arrayOf("ReadonlyArray", namedInst("A")));
+  SKTest.expectEq("readonly (readonly A[])[]", renderTypeDepth(ty, 3));
+}
+
+@test
+fun testArrayOfReadonlyTupleParens(): void {
+  ty = arrayOf("Array", readonlyTupleOf(Array[namedInst("A"), namedInst("B")]));
+  SKTest.expectEq("(readonly [A, B])[]", renderTypeDepth(ty, 3));
+}
+
+@test
+fun testArrayOfExpandedReadonlyArrayParens(): void {
+  ty = arrayOf("Array", expandedReadonlyArrayOf(namedInst("A")));
+  SKTest.expectEq("(readonly A[])[]", renderTypeDepth(ty, 3));
+}
+
+// `readonly` binds tighter than `&` in TypeScript (`readonly A[] & B`), so
+// intersections do not need parentheses around a readonly array member.
+@test
+fun testInterReadonlyArrayUnparenthesized(): void {
+  ty = SKJS.TType::unexpandedInter(
+    arrayOf("ReadonlyArray", namedInst("A")),
+    namedInst("B"),
+  );
+  SKTest.expectEq("B & readonly A[]", renderTypeDepth(ty, 3));
+}
+
 module end;

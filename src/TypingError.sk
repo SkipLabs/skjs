@@ -238,12 +238,12 @@ class SubtypingError(
     } else {
       this.messages[0].i0
     };
-    fallbackPos1 = if (e.ty1.pos.fileName.rootId.isProject()) {
+    fallbackPos1 = if (e.ty1.pos.isProjectSource()) {
       e.ty1.pos
     } else {
       headlinePos
     };
-    fallbackPos2 = if (e.ty2.pos.fileName.rootId.isProject()) {
+    fallbackPos2 = if (e.ty2.pos.isProjectSource()) {
       e.ty2.pos
     } else {
       headlinePos

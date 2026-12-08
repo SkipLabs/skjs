@@ -83,6 +83,12 @@ value class PosRange private (
   fun atEnd(): this {
     this with {relStart => this.relEnd}
   }
+
+  // True when this position points into a real project source file (neither
+  // an import-stub nor the synthetic `PosRange::none` / `FPath::nil`).
+  fun isProjectSource(): Bool {
+    this.fileName.rootId.isProject() && this.fileName != FPath::nil
+  }
 }
 
 /***************************************************************************/
