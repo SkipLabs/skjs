@@ -1126,27 +1126,51 @@ mutable class TypePp{
     }
   }
 
+  private mutable fun brandEntry(
+    level: Int,
+    margin: Margin,
+    entry: TBrandEntry,
+  ): void {
+    this.out(level, margin, " readonly ");
+    if (entry.isSymbol) {
+      this.out(
+        level,
+        margin,
+        `[${TypePp::displayUniqueSymbolId(entry.name.value)}]`,
+      )
+    } else {
+      this.outVerbatim(level, margin, TypePp::escapeName(entry.name.value))
+    };
+    if (entry.isOptional) this.out(level, margin, "?");
+    this.out(level, margin, ": ");
+    this.type(level, margin, entry.type);
+    this.out(level, margin, ";")
+  }
+
+  // `ArraySet<TBrandEntry>` orders entries by `(isSymbol, name, isOptional,
+  // type)`, where `type: TType` compares by `XXHash`. Sort multi-entry sets
+  // by `(isSymbol, displayKey)` so string brands still precede symbol brands
+  // while order never depends on `XXHash`.
   mutable fun brandEntries(
     level: Int,
     margin: Margin,
     brands: ArraySet<TBrandEntry>,
   ): void {
-    this.out(level, margin, "{");
-    for (entry in brands) {
-      this.out(level, margin, " readonly ");
-      if (entry.isSymbol) {
-        this.out(
-          level,
-          margin,
-          `[${TypePp::displayUniqueSymbolId(entry.name.value)}]`,
-        )
-      } else {
-        this.outVerbatim(level, margin, TypePp::escapeName(entry.name.value))
+    ordered = if (brands.size() <= 1) {
+      brands.collect(Array)
+    } else {
+      keyed = mutable Vector<((Bool, String), TBrandEntry)>[];
+      for (entry in brands) {
+        key = this.renderSortKey(margin, (pp, probeMargin) ->
+          pp.brandEntry(0, probeMargin, entry)
+        );
+        keyed.push(((entry.isSymbol, key), entry))
       };
-      if (entry.isOptional) this.out(level, margin, "?");
-      this.out(level, margin, ": ");
-      this.type(level, margin, entry.type);
-      this.out(level, margin, ";")
+      keyed.sortedBy(pair ~> pair.i0).map(pair -> pair.i1).collect(Array)
+    };
+    this.out(level, margin, "{");
+    for (entry in ordered) {
+      this.brandEntry(level, margin, entry)
     };
     this.out(level, margin, " }")
   }
@@ -1186,18 +1210,48 @@ mutable class TypePp{
     }
   }
 
+  // `Clauses` is keyed by `ClauseKey(vars, brands)`. When all clauses are
+  // unbranded, `vars` alone determines order; when any clause carries brands,
+  // `TBrandEntry::compare` orders by `TBrandEntry.type` (`XXHash`), so sort
+  // by `(vars, isBranded, displayKey)` to preserve unbranded-first ordering
+  // while making branded-clause order independent of `XXHash`.
   mutable fun clauses(level: Int, margin: Margin, clauses: Clauses): void {
     if (clauses.isTop()) {
       this.out(level, margin, "unknown")
     } else if (clauses.isEmpty()) {
       this.out(level, margin, "never")
     } else {
-      for (i => clause in clauses.clauses) {
-        if (i != 0) {
-          this.out(level, margin, " | ");
+      hasBrands =
+        clauses.clauses.size() > 1 &&
+        clauses.clauses.values().any(c -> !c.brands.isEmpty());
+      if (!hasBrands) {
+        for (i => clause in clauses.clauses) {
+          if (i != 0) {
+            this.out(level, margin, " | ");
+          };
+          this.clause(level, margin, clause);
         };
-        this.clause(level, margin, clause);
-      };
+      } else {
+        keyed = mutable Vector<((ArraySet<TParam>, Int, String), Clause)>[];
+        for (clause in clauses.clauses) {
+          brandRank = if (clause.brands.isEmpty()) 0 else 1;
+          key = if (clause.brands.isEmpty()) {
+            ""
+          } else {
+            this.renderSortKey(margin, (pp, probeMargin) ->
+              pp.clause(0, probeMargin, clause)
+            )
+          };
+          keyed.push(((clause.vars, brandRank, key), clause))
+        };
+        sorted = keyed.sortedBy(pair ~> pair.i0);
+        for (i => pair in sorted) {
+          if (i != 0) {
+            this.out(level, margin, " | ");
+          };
+          this.clause(level, margin, pair.i1);
+        }
+      }
     }
   }
 
