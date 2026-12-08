@@ -386,6 +386,7 @@ function whileTrueBreakNarrows(x: string | null): string {
 
 function whileTrueBreakInit(): number {
   let y: number;
+  // @skjs-expect-warning Invalid loop: its body allows only one iteration
   while (true) {
     y = 1;
     break;
@@ -405,6 +406,7 @@ function forTrueBreakNarrows(x: string | null): string {
 
 function forTrueBreakInit(): number {
   let y: number;
+  // @skjs-expect-warning Invalid loop: its body allows only one iteration
   for (let i = 0; true; i++) {
     y = i;
     break;
@@ -459,6 +461,7 @@ function forFalseDoesNotWiden(a: "a", b: "b"): "a" {
 
 function whileTrueOneBreakUninit(flag: boolean): number {
   let y: number;
+  // @skjs-expect-warning Invalid loop: its body allows only one iteration
   while (true) {
     if (flag) {
       break;

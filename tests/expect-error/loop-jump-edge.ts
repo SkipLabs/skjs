@@ -346,6 +346,7 @@ function forIncrAfterContinueSkipsLiteralWrite(
 function whileBodyAlwaysReturns(x: string | null, a: "a", b: "b"): "a" {
   let y: "a" | "b" = a;
   y = a;
+  // @skjs-expect-warning Invalid loop: its body allows only one iteration
   while (x !== null) {
     y = b;
     return a;
@@ -378,6 +379,7 @@ function whileContinueAndReturn(
 function forBodyAlwaysReturns(x: string | null, a: "a", b: "b"): "a" {
   let y: "a" | "b" = a;
   y = a;
+  // @skjs-expect-warning Invalid loop: its body allows only one iteration
   for (; x !== null; y = b) {
     y = b;
     return a;
@@ -408,6 +410,7 @@ function forContinueAndReturn(
 function forOfBodyAlwaysReturns(xs: number[], a: "a", b: "b"): "a" {
   let y: "a" | "b" = a;
   y = a;
+  // @skjs-expect-warning Invalid loop: its body allows only one iteration
   for (const _v of xs) {
     y = b;
     return a;
@@ -418,6 +421,7 @@ function forOfBodyAlwaysReturns(xs: number[], a: "a", b: "b"): "a" {
 function forOfBreakAndReturn(xs: number[], a: "a", b: "b", c: "c"): "a" | "b" {
   let y: "a" | "b" | "c" = a;
   y = a;
+  // @skjs-expect-warning Invalid loop: its body allows only one iteration
   for (const v of xs) {
     if (v > 0) {
       y = b;
@@ -431,6 +435,7 @@ function forOfBreakAndReturn(xs: number[], a: "a", b: "b", c: "c"): "a" | "b" {
 
 function whileHeaderWriteBodyReturns(a: "a", b: "b"): "a" {
   let x: "a" | "b" = b;
+  // @skjs-expect-warning Invalid loop: its body allows only one iteration
   while ((x = a) !== "a") {
     x = b;
     return a;
