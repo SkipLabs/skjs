@@ -259,6 +259,36 @@ else
   failures=$((failures + 1))
 fi
 
+# Overlapping package across layered --import-stubs directories: first match wins.
+OVERLAP_DIR="$TMPDIR/overlap"
+OVERRIDE_STUBS="$TMPDIR/override-stubs"
+BASE_STUBS="$TMPDIR/base-stubs"
+mkdir -p "$OVERLAP_DIR" "$OVERRIDE_STUBS/greet-pkg" "$BASE_STUBS/greet-pkg"
+cat > "$OVERRIDE_STUBS/greet-pkg/index.d.ts" <<'EOF'
+export declare function hello(): "override";
+EOF
+cat > "$BASE_STUBS/greet-pkg/index.d.ts" <<'EOF'
+export declare function hello(): "base";
+EOF
+cat > "$OVERLAP_DIR/app.ts" <<'EOF'
+import { hello } from "greet-pkg";
+function use(): "override" {
+  return hello();
+}
+EOF
+overlap_out=$("$SKJS" check --import-stubs "$STUBS_ABS" \
+  --import-stubs "$OVERRIDE_STUBS" \
+  --import-stubs "$BASE_STUBS" \
+  "$OVERLAP_DIR/app.ts" 2>&1)
+if [ -z "$overlap_out" ]; then
+  echo "$OK ConfigChange layeredOverlappingStubsFirstMatchWins"
+  successes=$((successes + 1))
+else
+  echo "$FAIL ConfigChange layeredOverlappingStubsFirstMatchWins"
+  echo "  expected empty output for first-match-wins override, got: $overlap_out"
+  failures=$((failures + 1))
+fi
+
 # allowUnreachableCode: toggling --allow-unreachable-code against a persisted
 # cache must recompute TS7027 diagnostics instead of serving stale ones.
 cat > "$TMPDIR/unreachable.ts" <<'EOF'

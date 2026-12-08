@@ -306,6 +306,12 @@ fun hasTsExtension(name: String): Bool {
     name.endsWith(".cts")
 }
 
+fun isDtsFile(fileName: String): Bool {
+  fileName.endsWith(".d.ts") ||
+    fileName.endsWith(".d.mts") ||
+    fileName.endsWith(".d.cts")
+}
+
 fun resolveName(
   fs: Fs,
   cwd: DPath,
@@ -578,9 +584,11 @@ fun splitBarePackageSpecifier(moduleName: String): ?(String, String) {
 }
 
 // Extract a string target from a package.json `exports` target value.
-// Follows condition objects by checking `"types"` first, then `"default"`,
-// recursing into nested condition objects (e.g. `{ "import": { "types": ... } }`
-// is intentionally out of scope per #611, only `types` and `default`).
+// Follows condition objects in priority order (`types`, `import`, `node`,
+// `default`, `require`), recursing into nested condition objects (supporting
+// dual ESM/CJS packages such as `{ "import": { "types": "./esm.d.mts" } }`).
+// An active condition explicitly mapped to `null` blocks resolution instead
+// of falling through to lower-priority conditions.
 private fun resolveExportTarget(val: JSON.Value): ?String {
   val match {
   | JSON.String(s) -> Some(s)
@@ -594,8 +602,9 @@ private fun resolveExportTarget(val: JSON.Value): ?String {
     };
     None()
   | obj @ JSON.Object _ ->
-    for (cond in Array["types", "default"]) {
+    for (cond in Array["types", "import", "node", "default", "require"]) {
       obj.maybeGet(cond) match {
+      | Some(JSON.Null()) -> return None()
       | Some(v) ->
         resolveExportTarget(v) match {
         | some @ Some(_) -> return some
@@ -634,37 +643,41 @@ private fun lookupExportsEntry(
       | None() -> void
       };
       // 2. Pattern match (keys containing a single '*'), preferring longest
-      //    matching prefix, then longest suffix (matches Node/TS exports
-      //    pattern specificity). Always update the winner even if the entry
-      //    maps to `null`, so `"./internal/*": null` overrides `"./*"`.
+      //    matching prefix and breaking ties by longest pattern (matching
+      //    Node/TS PATTERN_KEY_COMPARE). The most specific matching pattern
+      //    always wins — even when its target is `null` (blocking the subpath).
       bestPrefixLen = -1;
-      bestSuffixLen = -1;
-      bestTarget: ?String = None();
+      bestPatternLen = -1;
+      bestMatch: ?(JSON.Value, String) = None();
       for (pattern => entry in obj.value) {
-        if (!pattern.contains("*")) continue;
+        parts = pattern.split("*");
+        if (parts.size() != 2) continue;
         matchPathPattern(subpathKey, pattern) match {
         | Some(captured) ->
-          parts = pattern.split("*");
           prefixLen = parts[0].length();
-          suffixLen = parts[1].length();
+          patternLen = pattern.length();
           if (
             prefixLen > bestPrefixLen ||
-            (prefixLen == bestPrefixLen && suffixLen > bestSuffixLen)
+            (prefixLen == bestPrefixLen && patternLen > bestPatternLen)
           ) {
             !bestPrefixLen = prefixLen;
-            !bestSuffixLen = suffixLen;
-            !bestTarget = resolveExportTarget(entry).map(rawTarget ->
-              if (rawTarget.contains("*")) {
-                rawTarget.replace("*", captured)
-              } else {
-                rawTarget
-              }
-            )
+            !bestPatternLen = patternLen;
+            !bestMatch = Some((entry, captured))
           }
         | None() -> void
         }
       };
-      bestTarget
+      bestMatch match {
+      | Some((entry, captured)) ->
+        resolveExportTarget(entry).map(rawTarget ->
+          if (rawTarget.contains("*")) {
+            rawTarget.replace("*", captured)
+          } else {
+            rawTarget
+          }
+        )
+      | None() -> None()
+      }
     }
   | _ -> None()
   }
@@ -912,7 +925,6 @@ private fun resolveStubsDirect(
   importStubs: Array<DAbsolute>,
   moduleName: String,
 ): StubResolveResult {
-  res: ?FPath = None();
   firstErr: ?String = None();
   for (i => importStub in importStubs) {
     resolvePackageInDir(
@@ -922,15 +934,7 @@ private fun resolveStubsDirect(
       importStub,
       moduleName,
     ) match {
-    | StubFound(fpath) ->
-      res match {
-      | Some(existing) ->
-        print_error(
-          `Found more than one import stub for module '${moduleName}': ${existing} and ${fpath}`,
-        );
-        throw Exit(2)
-      | None() -> !res = Some(fpath)
-      }
+    | found @ StubFound _ -> return found
     | StubError(msg) ->
       if (firstErr.isNone()) {
         !firstErr = Some(msg)
@@ -938,13 +942,9 @@ private fun resolveStubsDirect(
     | StubNotFound() -> void
     }
   };
-  res match {
-  | Some(fpath) -> StubFound(fpath)
-  | None() ->
-    firstErr match {
-    | Some(msg) -> StubError(msg)
-    | None() -> StubNotFound()
-    }
+  firstErr match {
+  | Some(msg) -> StubError(msg)
+  | None() -> StubNotFound()
   }
 }
 

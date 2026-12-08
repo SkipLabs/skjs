@@ -123,15 +123,32 @@ class Files(
     if (srcFiles.isEmpty()) {
       return Failure("No source files!");
     };
-    builtinsRel = "@types/skjs/index.d.ts";
-    builtinsStr = Path.resolve(Path.join(importStubs[0], builtinsRel));
-    if (!fs.exists(builtinsStr)) {
-      return Failure(`Builtins not found: ${builtinsStr}`);
-    };
-    builtinsFileName = FPath::create(RootId::stub(0), builtinsRel);
-    srcFiles.set(builtinsFileName, builtinsStr);
-
     !importStubs = importStubs.map(dir -> Path.resolve(dir));
+    for (dir in importStubs) {
+      if (!fs.isDirectory(dir)) {
+        return Failure(`Import stubs directory does not exist: ${dir}`)
+      }
+    };
+    builtinsRel = "@types/skjs/index.d.ts";
+    foundBuiltins: ?(Int, String) = None();
+    for (i => dir in importStubs) {
+      candidate = Path.resolve(Path.join(dir, builtinsRel));
+      if (fs.exists(candidate)) {
+        !foundBuiltins = Some((i, candidate));
+        break void
+      }
+    };
+    (builtinsIdx, builtinsStr) = foundBuiltins match {
+    | Some(pair) -> pair
+    | None() ->
+      return Failure(
+        `Builtins not found: ${Path.resolve(
+          Path.join(importStubs[0], builtinsRel),
+        )}`,
+      )
+    };
+    builtinsFileName = FPath::create(RootId::stub(builtinsIdx), builtinsRel);
+    srcFiles.set(builtinsFileName, builtinsStr);
     // Resolve typeRoots (defaulting to `<projectRoot>/node_modules/@types`
     // per TS behavior) and discover ambient `@types` entry points.
     effectiveTypeRoots = compilerOptions.typeRoots match {
@@ -148,7 +165,13 @@ class Files(
     typeRootIndices = mutable Vector[];
     for (tr in effectiveTypeRoots) {
       if (!fs.isDirectory(tr)) continue;
-      existingIdx = allStubDirs.findIndex(d -> d == tr);
+      trAbs = DAbsolute::create(tr);
+      // Reuse an existing stub root when `tr` equals or lies inside it (e.g.
+      // `<projectRoot>/node_modules/@types` inside `--import-stubs ./node_modules`)
+      // so files are not loaded twice under two different RootIds.
+      existingIdx = allStubDirs.findIndex(d ->
+        isDirWithin(trAbs, DAbsolute::create(d))
+      );
       idx = existingIdx match {
       | Some(i) -> i
       | None() ->
@@ -203,10 +226,11 @@ class Files(
     // Enumerate packages inside each typeRoot, optionally filtered by `types`,
     // and resolve each package's entry point using `resolvePackageInDir`.
     ambientFiles = mutable Vector[];
-    seenAmbient = mutable Set[];
+    seenAmbient = mutable Set[builtinsStr];
     typesFilter = compilerOptions.types.map(ts -> ts.collect(Set));
     for ((stubIdx, trDir) in typeRootIndices) {
-      trAbs = absImportStubs[stubIdx];
+      rootDirAbs = absImportStubs[stubIdx];
+      trAbs = DAbsolute::create(trDir);
       rootId = RootId::stub(stubIdx);
       entries = fs.readDirectory(trDir).sorted();
       for (pkgName in entries) {
@@ -219,10 +243,13 @@ class Files(
         | Some(allowed) if (!allowed.contains(pkgName)) -> continue
         | _ -> void
         };
-        resolvePackageInDir(fs, rootId, trAbs, trAbs, pkgName) match {
+        resolvePackageInDir(fs, rootId, rootDirAbs, trAbs, pkgName) match {
         | StubFound(fpath) ->
-          if (fpath != builtinsFileName && !seenAmbient.contains(fpath)) {
-            seenAmbient.insert(fpath);
+          absResolved = Path.resolve(
+            Path.join(rootDirAbs.toString(), fpath.relative.toString()),
+          );
+          if (fpath != builtinsFileName && !seenAmbient.contains(absResolved)) {
+            seenAmbient.insert(absResolved);
             ambientFiles.push(fpath)
           }
         | StubNotFound()

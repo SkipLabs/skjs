@@ -190,7 +190,7 @@ const checkArgs: Array<Cli.Arg> = Array[
     .value_name("IMPORT-PATH")
     .repeatable()
     .about(
-      "Path to directory containing stubs or node_modules for imports (repeatable; the first directory provides @types/skjs builtins)",
+      "Path to directory containing stubs or node_modules for imports (repeatable; searched in order, including for @types/skjs builtins)",
     ),
   Cli.Arg::bool("log-affected-files").about(
     "Output a list of files potentially affected by changes since laqst run.  Requires `--data` persistent cache.",

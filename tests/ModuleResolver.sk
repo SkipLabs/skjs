@@ -952,4 +952,340 @@ fun testExportsNullExclusionAndMultiWildcard(): void {
   );
 }
 
+@test
+fun testFilesCreateTypeRootsInsideNodeModulesStub(): void {
+  fs = mkStubMem(
+    Array[
+      ("/proj/src/app.ts", "export const x: number = AUTO_VAL;"),
+      (
+        "/proj/node_modules/@types/skjs/index.d.ts",
+        "declare const SKJS_BUILTIN: number;",
+      ),
+      (
+        "/proj/node_modules/@types/auto-lib/index.d.ts",
+        "declare const AUTO_VAL: number;",
+      ),
+    ],
+  );
+  context = SKStore.Context::mcreate{};
+  files = SKJS.Files::create(
+    context,
+    fs,
+    "/proj",
+    Array["/proj/src/app.ts"],
+    Array["/proj/node_modules"],
+  ).fromSuccess();
+
+  // node_modules/@types lies inside --import-stubs /proj/node_modules, so it
+  // reuses stub(0) and @types/skjs/index.d.ts is not duplicated in ambientFiles.
+  SKTest.expectEq(
+    files.rootMap.importStubs.size(),
+    1,
+    "reuses node_modules stub root for nested node_modules/@types",
+  );
+  SKTest.expectEq(
+    files.ambientFiles,
+    Array[
+      SKJS.FPath::create(SKJS.RootId::stub(0), "@types/auto-lib/index.d.ts"),
+    ],
+    "loads @types/auto-lib under stub(0) without duplicating @types/skjs",
+  );
+}
+
+@test
+fun testResolveStubsLayeredFirstMatchWins(): void {
+  fs = mkStubMem(
+    Array[
+      ("/override/shared/index.d.ts", `export declare const v: "override";`),
+      ("/base/shared/index.d.ts", `export declare const v: "base";`),
+      ("/override/@types/typed/index.d.ts", `export declare const t: "dt";`),
+      ("/base/typed/index.d.ts", `export declare const t: "own";`),
+    ],
+  );
+  stubs = Array[
+    SKJS.DAbsolute::create("/override"),
+    SKJS.DAbsolute::create("/base"),
+  ];
+  SKTest.expectEq(
+    SKJS.resolveStubs(fs, stubs, "shared"),
+    SKJS.StubFound(
+      SKJS.FPath::create(SKJS.RootId::stub(0), "shared/index.d.ts"),
+    ),
+    "first --import-stubs directory wins on overlapping package",
+  );
+  SKTest.expectEq(
+    SKJS.resolveStubs(fs, stubs, "typed"),
+    SKJS.StubFound(
+      SKJS.FPath::create(SKJS.RootId::stub(1), "typed/index.d.ts"),
+    ),
+    "own types in later stub root still beat @types in earlier stub root",
+  );
+}
+
+@test
+fun testFilesCreateBuiltinsInLaterStubDir(): void {
+  fs = mkStubMem(
+    Array[
+      ("/proj/src/app.ts", "export const x: number = 1;"),
+      ("/custom/foo/index.d.ts", "export declare const f: number;"),
+      (
+        "/skjs-stubs/@types/skjs/index.d.ts",
+        "declare const SKJS_BUILTIN: number;",
+      ),
+    ],
+  );
+  context = SKStore.Context::mcreate{};
+
+  // Builtins lookup searches all --import-stubs directories in order, so
+  // placing custom overrides before skjs-stubs succeeds and binds builtins to
+  // the matching stub RootId.
+  files = SKJS.Files::create(
+    context,
+    fs,
+    "/proj",
+    Array["/proj/src/app.ts"],
+    Array["/custom", "/skjs-stubs"],
+  ).fromSuccess();
+  SKTest.expectEq(
+    files.builtinsFileName,
+    SKJS.FPath::create(SKJS.RootId::stub(1), "@types/skjs/index.d.ts"),
+    "finds @types/skjs/index.d.ts in later --import-stubs directory",
+  );
+}
+
+@test
+fun testFilesCreateMissingImportStubsDir(): void {
+  fs = mkStubMem(
+    Array[
+      ("/proj/src/app.ts", "export const x: number = 1;"),
+      (
+        "/skjs-stubs/@types/skjs/index.d.ts",
+        "declare const SKJS_BUILTIN: number;",
+      ),
+    ],
+  );
+  context = SKStore.Context::mcreate{};
+
+  // Every --import-stubs entry must be an existing directory.
+  SKJS.Files::create(
+    context,
+    fs,
+    "/proj",
+    Array["/proj/src/app.ts"],
+    Array["/skjs-stubs", "/does-not-exist"],
+  ) match {
+  | Failure(msg) ->
+    SKTest.expectTrue(
+      msg.contains("Import stubs directory does not exist: /does-not-exist"),
+      `expected missing import stubs dir error, got: ${msg}`,
+    )
+  | Success(_) ->
+    SKTest.fail("expected Failure for non-existent --import-stubs directory")
+  };
+}
+
+@test
+fun testResolveStubsAtTypesSubpaths(): void {
+  fs = mkStubMem(
+    Array[
+      (
+        "/stubs/@types/sub-pkg/sub/helper.d.ts",
+        "export declare const h: number;",
+      ),
+      (
+        "/stubs/@types/acme__scoped/utils.d.ts",
+        "export declare const u: string;",
+      ),
+    ],
+  );
+  stubs = Array[SKJS.DAbsolute::create("/stubs")];
+
+  // atTypesPackageName preserves subpaths for both unscoped and scoped packages.
+  SKTest.expectEq(
+    SKJS.resolveStubs(fs, stubs, "sub-pkg/sub/helper"),
+    SKJS.StubFound(
+      SKJS.FPath::create(
+        SKJS.RootId::stub(0),
+        "@types/sub-pkg/sub/helper.d.ts",
+      ),
+    ),
+    "unscoped @types subpath resolves",
+  );
+  SKTest.expectEq(
+    SKJS.resolveStubs(fs, stubs, "@acme/scoped/utils"),
+    SKJS.StubFound(
+      SKJS.FPath::create(
+        SKJS.RootId::stub(0),
+        "@types/acme__scoped/utils.d.ts",
+      ),
+    ),
+    "scoped @types subpath resolves",
+  );
+}
+
+@test
+fun testResolveStubsExportsNullPatternAndTieBreak(): void {
+  stubs = Array[SKJS.DAbsolute::create("/stubs")];
+
+  // More specific null wildcard should block matching subpaths.
+  fsNullWild = mkStubMem(
+    Array[
+      (
+        "/stubs/wild/package.json",
+        `{
+          "exports": {
+            "./*": "./lib/*.d.ts",
+            "./internal/*": null
+          }
+        }`,
+      ),
+      ("/stubs/wild/lib/pub.d.ts", "export declare const ok: number;"),
+      (
+        "/stubs/wild/lib/internal/sec.d.ts",
+        "export declare const sec: string;",
+      ),
+    ],
+  );
+  SKTest.expectEq(
+    SKJS.resolveStubs(fsNullWild, stubs, "wild/pub"),
+    SKJS.StubFound(
+      SKJS.FPath::create(SKJS.RootId::stub(0), "wild/lib/pub.d.ts"),
+    ),
+    "public wildcard subpath resolves",
+  );
+  // More specific './internal/*': null blocks matching subpaths.
+  SKJS.resolveStubs(fsNullWild, stubs, "wild/internal/sec") match {
+  | SKJS.StubError(msg) ->
+    SKTest.expectTrue(
+      msg.contains("is not defined by 'exports'"),
+      `expected exports blocked error, got: ${msg}`,
+    )
+  | other -> SKTest.fail(`expected StubError for null wildcard, got ${other}`)
+  };
+
+  // Equal-prefix patterns tie-break by suffix length.
+  fsTie = mkStubMem(
+    Array[
+      (
+        "/stubs/tie/package.json",
+        `{
+          "exports": {
+            "./*": "./generic/*.d.ts",
+            "./*.v2": "./v2/*.d.ts"
+          }
+        }`,
+      ),
+      ("/stubs/tie/generic/foo.v2.d.ts", `export declare const g: "generic";`),
+      ("/stubs/tie/v2/foo.d.ts", `export declare const g: "v2";`),
+    ],
+  );
+  // Equal-prefix patterns tie-break by longer pattern/suffix ('./*.v2' wins).
+  SKTest.expectEq(
+    SKJS.resolveStubs(fsTie, stubs, "tie/foo.v2"),
+    SKJS.StubFound(SKJS.FPath::create(SKJS.RootId::stub(0), "tie/v2/foo.d.ts")),
+    "equal-prefix pattern prefers longer suffix",
+  );
+}
+
+@test
+fun testExportsNestedConditionsAndMtsLoading(): void {
+  stubs = Array[SKJS.DAbsolute::create("/stubs")];
+
+  fsCond = mkStubMem(
+    Array[
+      (
+        "/stubs/dual-esm/package.json",
+        `{
+          "exports": {
+            ".": {
+              "import": {
+                "types": "./lib/esm.d.mts",
+                "default": "./lib/esm.mjs"
+              },
+              "require": {
+                "types": "./lib/cjs.d.cts",
+                "default": "./lib/cjs.cjs"
+              }
+            }
+          }
+        }`,
+      ),
+      ("/stubs/dual-esm/lib/esm.d.mts", `export declare const m: "esm";`),
+      ("/stubs/dual-esm/lib/cjs.d.cts", `export declare const m: "cjs";`),
+      (
+        "/stubs/cjs-only/package.json",
+        `{"exports": {".": {"require": {"types": "./lib/cjs.d.cts"}}}}`,
+      ),
+      ("/stubs/cjs-only/lib/cjs.d.cts", `export declare const c: "cjs";`),
+      (
+        "/stubs/node-cond/package.json",
+        `{"exports": {".": {"node": {"types": "./lib/node.d.ts"}}}}`,
+      ),
+      ("/stubs/node-cond/lib/node.d.ts", `export declare const n: "node";`),
+      (
+        "/stubs/blocked-import/package.json",
+        `{"exports": {".": {"import": null, "default": "./lib/fallback.d.ts"}}}`,
+      ),
+      (
+        "/stubs/blocked-import/lib/fallback.d.ts",
+        `export declare const b: "blocked";`,
+      ),
+    ],
+  );
+
+  // Nested import / require / node conditions resolve to their types targets.
+  SKTest.expectEq(
+    SKJS.resolveStubs(fsCond, stubs, "dual-esm"),
+    SKJS.StubFound(
+      SKJS.FPath::create(SKJS.RootId::stub(0), "dual-esm/lib/esm.d.mts"),
+    ),
+    "nested import.types condition resolves to .d.mts",
+  );
+  SKTest.expectEq(
+    SKJS.resolveStubs(fsCond, stubs, "cjs-only"),
+    SKJS.StubFound(
+      SKJS.FPath::create(SKJS.RootId::stub(0), "cjs-only/lib/cjs.d.cts"),
+    ),
+    "nested require.types condition resolves to .d.cts",
+  );
+  SKTest.expectEq(
+    SKJS.resolveStubs(fsCond, stubs, "node-cond"),
+    SKJS.StubFound(
+      SKJS.FPath::create(SKJS.RootId::stub(0), "node-cond/lib/node.d.ts"),
+    ),
+    "nested node.types condition resolves",
+  );
+  SKJS.resolveStubs(fsCond, stubs, "blocked-import") match {
+  | SKJS.StubError(msg) ->
+    SKTest.expectTrue(
+      msg.contains("is not defined by 'exports'"),
+      `unexpected error: ${msg}`,
+    )
+  | other ->
+    SKTest.fail(`expected StubError for null import condition, got ${other}`)
+  };
+
+  // isTsFile and isDtsFile recognize .mts/.cts and .d.mts/.d.cts.
+  SKTest.expectTrue(
+    SKJS.isTsFile("esm.d.mts"),
+    ".d.mts recognized by isTsFile",
+  );
+  SKTest.expectTrue(
+    SKJS.isTsFile("cjs.d.cts"),
+    ".d.cts recognized by isTsFile",
+  );
+  SKTest.expectTrue(
+    SKJS.isDtsFile("esm.d.mts"),
+    ".d.mts recognized by isDtsFile",
+  );
+  SKTest.expectTrue(
+    SKJS.isDtsFile("cjs.d.cts"),
+    ".d.cts recognized by isDtsFile",
+  );
+  SKTest.expectFalse(
+    SKJS.isDtsFile("esm.mts"),
+    ".mts is not a declaration file",
+  );
+}
+
 module end;
