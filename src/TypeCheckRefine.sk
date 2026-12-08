@@ -784,7 +784,8 @@ extension class TypeChecker {
     }
   }
 
-  // True when `narrowed` strengthens the readable type of any field already
+  // True when `narrowed` strengthens the readable type or removes optionality
+  // of any field (string-named, symbol-named, or index-covered) already
   // declared on an overlapping object branch of `before` (whether mutable or
   // `readonly`, since a `readonly` interface/object view may still be aliased
   // by a mutable reference). Such a refinement is transient because an alias
@@ -804,13 +805,59 @@ extension class TypeChecker {
       bObj.getBranches().any(bFields ->
         aObj.getBranches().any(aFields ->
           this.objectBranchesOverlap(subst, bFields, aFields) &&
-            bFields.fields.any(bField ->
+            (bFields.fields.any(bField ->
               aFields.fields.maybeGet(bField.name) match {
               | Some(aField) ->
-                !(TType::isSub(subst, this, bField.get, aField.get) is STOk())
+                (bField.isOptional && !aField.isOptional) ||
+                  !(TType::isSub(subst, this, bField.get, aField.get) is STOk())
               | None() -> false
               }
-            )
+            ) ||
+              bFields.symbolFields.any(bField ->
+                aFields.symbolFields.maybeGet(bField.name) match {
+                | Some(aField) ->
+                  (bField.isOptional && !aField.isOptional) ||
+                    !(TType::isSub(
+                      subst,
+                      this,
+                      bField.get,
+                      aField.get,
+                    ) is STOk())
+                | None() -> false
+                }
+              ) ||
+              aFields.fields.any(aField ->
+                bFields.fields.maybeGet(aField.name).isNone() &&
+                  (bFields.nonSyntheticIndexForFieldKey(
+                    FKName(Name(aField.pos, aField.name.value), TString()),
+                  ) match {
+                  | Some(indexField) if (!indexField.get.isBottom()) ->
+                    !aField.isOptional ||
+                      !(TType::isSub(
+                        subst,
+                        this,
+                        indexField.get,
+                        aField.get,
+                      ) is STOk())
+                  | _ -> false
+                  })
+              ) ||
+              aFields.symbolFields.any(aField ->
+                bFields.symbolFields.maybeGet(aField.name).isNone() &&
+                  (bFields.nonSyntheticIndexForFieldKey(
+                    FKSymbol(aField.pos, aField.name.value),
+                  ) match {
+                  | Some(indexField) if (!indexField.get.isBottom()) ->
+                    !aField.isOptional ||
+                      !(TType::isSub(
+                        subst,
+                        this,
+                        indexField.get,
+                        aField.get,
+                      ) is STOk())
+                  | _ -> false
+                  })
+              ))
         )
       )
     | _ -> false

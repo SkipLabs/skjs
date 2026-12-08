@@ -90,13 +90,13 @@ function readonlyAliasAssert(): string {
 // 6. #869 follow-up: optional -> required, symbol fields, and index-signature
 //    slots narrowed by a type predicate or assertion must also mark a
 //    transient field refinement.
-//    Currently unsoundly accepted (fixed in the next commit).
 declare function hasPresentX(e: { x?: number }): e is { x: number };
 declare function assertPresentX(e: { x?: number }): asserts e is { x: number };
 
 function predOptionalToRequiredSurvivesCall(e: { x?: number }): number {
   if (hasPresentX(e)) {
     sideEffect();
+    // @skjs-expect-error Type of returned value is not assignable to the function's return type
     return e.x;
   }
   return 0;
@@ -105,6 +105,7 @@ function predOptionalToRequiredSurvivesCall(e: { x?: number }): number {
 function assertOptionalToRequiredSurvivesCall(e: { x?: number }): number {
   assertPresentX(e);
   sideEffect();
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return e.x;
 }
 
@@ -120,6 +121,7 @@ function predSymbolFieldSurvivesAliasWrite(
 ): 1 {
   if (isSymOne(e)) {
     f[fieldSym] = 99;
+    // @skjs-expect-error Type of returned value is not assignable to the function's return type
     return e[fieldSym];
   }
   return 1;
@@ -131,6 +133,7 @@ function assertSymbolFieldSurvivesAliasWrite(
 ): 1 {
   assertSymOne(e);
   f[fieldSym] = 99;
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return e[fieldSym];
 }
 
@@ -141,6 +144,7 @@ declare function hasIndexKeyA(e: {
 function predIndexSlotSurvivesCall(e: { [k: string]: number }): number {
   if (hasIndexKeyA(e)) {
     sideEffect();
+    // @skjs-expect-error Type of returned value is not assignable to the function's return type
     return e.a;
   }
   return 0;
