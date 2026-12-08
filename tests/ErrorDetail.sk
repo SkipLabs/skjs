@@ -430,6 +430,140 @@ fun testClosedExcessAndNeverIndexSubtypingDetail(): void {
   );
 }
 
+@test
+fun testClosedSourceIntoMutableTargetsSubtypingDetail(): void {
+  // Closed<T> into mutable string index signature: explains closedness and
+  // preserves the readonly hint and full-detail `number <: never` witness.
+  closedIntoMutableIndex =
+    "function f(x: Closed<{ a: number }>): { [k: string]: number } {\n" +
+    "  return x;\n" +
+    "}\n";
+  SKTest.expectEq(
+    renderSingleSubtypingErrorAt(
+      closedIntoMutableIndex,
+      SKJS.STErrorDetail::default,
+    ),
+    Array[
+      "Type 'Closed<{ a: number; }>'",
+      "is not assignable to type '{ [k: string]: number; }'",
+      "The source is a closed object type: every unnamed key is provably absent, so it cannot be assigned to a mutable index signature",
+      "This would not be an error if this field were readonly",
+    ],
+    "default detail for Closed<T> into mutable index",
+  );
+  SKTest.expectEq(
+    renderSingleSubtypingErrorAt(
+      closedIntoMutableIndex,
+      SKJS.STErrorDetail::full,
+    ),
+    Array[
+      "Type 'Closed<{ a: ...; }>'",
+      "is not assignable to type '{ [k: string]: number; }'",
+      "Type 'Closed<{ a: number; }>'",
+      "is not assignable to type '{ [k: string]: number; }'",
+      "The source is a closed object type: every unnamed key is provably absent, so it cannot be assigned to a mutable index signature",
+      "Type 'number'",
+      "is not assignable to type 'never'",
+      "This would not be an error if this field were readonly",
+    ],
+    "full detail for Closed<T> into mutable index",
+  );
+
+  // Never-valued source index into mutable index signature.
+  neverIntoMutableIndex =
+    "function f(x: { a: number; readonly [k: string]: never }): { [k: string]: number } {\n" +
+    "  return x;\n" +
+    "}\n";
+  SKTest.expectEq(
+    renderSingleSubtypingErrorAt(
+      neverIntoMutableIndex,
+      SKJS.STErrorDetail::default,
+    ),
+    Array[
+      "Type '{ a: number; readonly [k: string]: never; }'",
+      "is not assignable to type '{ [k: string]: number; }'",
+      "The source index signature 'k' is never: every covered key is provably absent, so it cannot be assigned to a mutable index signature",
+      "This would not be an error if this field were readonly",
+    ],
+    "default detail for never-index source into mutable index",
+  );
+
+  // Closed<T> into mutable optional string field.
+  closedIntoMutableOptField =
+    "function f(x: Closed<{ readonly a: number }>): { readonly a: number; b?: number } {\n" +
+    "  return x;\n" +
+    "}\n";
+  SKTest.expectEq(
+    renderSingleSubtypingErrorAt(
+      closedIntoMutableOptField,
+      SKJS.STErrorDetail::default,
+    ),
+    Array[
+      "Type 'Closed<{ readonly a: number; }>'",
+      "is not assignable to type '{ readonly a: number; b?: number; }'",
+      "Optional field 'b' is provably absent on the closed source object type and cannot be written",
+      "This would not be an error if this field were readonly",
+    ],
+    "default detail for Closed<T> into mutable optional field",
+  );
+  SKTest.expectEq(
+    renderSingleSubtypingErrorAt(
+      closedIntoMutableOptField,
+      SKJS.STErrorDetail::full,
+    ),
+    Array[
+      "Type 'Closed<{ readonly a: ...; }>'",
+      "is not assignable to type '{ readonly a: number; b?: number; }'",
+      "Type 'Closed<{ readonly a: number; }>'",
+      "is not assignable to type '{ readonly a: number; b?: number; }'",
+      "Optional field 'b' is provably absent on the closed source object type and cannot be written",
+      "Type 'number'",
+      "is not assignable to type 'never'",
+      "This would not be an error if this field were readonly",
+    ],
+    "full detail for Closed<T> into mutable optional field",
+  );
+
+  // Closed<T> into mutable optional unique-symbol field.
+  closedIntoMutableOptSym =
+    "declare const sym: unique symbol;\n" +
+    "function f(x: Closed<{ readonly a: number }>): { readonly a: number; [sym]?: number } {\n" +
+    "  return x;\n" +
+    "}\n";
+  SKTest.expectEq(
+    renderSingleSubtypingErrorAt(
+      closedIntoMutableOptSym,
+      SKJS.STErrorDetail::default,
+    ),
+    Array[
+      "Type 'Closed<{ readonly a: number; }>'",
+      "is not assignable to type '{ readonly a: number; [typeof sym]?: number; }'",
+      "Optional field '[typeof sym]' is provably absent on the closed source object type and cannot be written",
+      "This would not be an error if this field were readonly",
+    ],
+    "default detail for Closed<T> into mutable optional symbol field",
+  );
+
+  // Never-valued source index into mutable optional field.
+  neverIntoMutableOptField =
+    "function f(x: { readonly a: number; readonly [k: string]: never }): { readonly a: number; b?: number } {\n" +
+    "  return x;\n" +
+    "}\n";
+  SKTest.expectEq(
+    renderSingleSubtypingErrorAt(
+      neverIntoMutableOptField,
+      SKJS.STErrorDetail::default,
+    ),
+    Array[
+      "Type '{ readonly a: number; readonly [k: string]: never; }'",
+      "is not assignable to type '{ readonly a: number; b?: number; }'",
+      "Optional field 'b' is forbidden by the source's never-valued index signature 'k' and cannot be written",
+      "This would not be an error if this field were readonly",
+    ],
+    "default detail for never-index source into mutable optional field",
+  );
+}
+
 fun singleErrorMessages(source: String): Array<String> {
   virtualPath = "/virtual/error-detail-test.ts";
   fs = SKJS.OverlayFs{
@@ -625,6 +759,69 @@ fun testMissingPropertyNeverIndexMessages(): void {
     )
   | _ -> invariant_violation("expected NamingError")
   };
+
+  // Symbol key declared on Closed branch, missing on open branch: neither
+  // branch proves `[sym]` absent via a never index, so omit the note.
+  SKTest.expectEq(
+    singleErrorMessages(
+      "declare const sym: unique symbol;\n" +
+        "function f(x: Closed<{ readonly [sym]: number }> | { readonly a: number }): void { const v = x[sym]; }\n",
+    ),
+    Array["This symbol property does not exist on the object"],
+    "symbol key present on closed branch, missing on open branch",
+  );
+
+  // Type-level T[typeof sym] on Closed<T> and never symbol index reports
+  // closed / never-index notes.
+  SKTest.expectEq(
+    singleErrorMessages(
+      "declare const sym: unique symbol;\n" +
+        "type T = Closed<{ readonly a: number }>[typeof sym];\n",
+    ),
+    Array[
+      "This symbol property does not exist on this type",
+      "The object type is closed: its unnamed keys are provably absent",
+    ],
+    "T[typeof sym] on Closed<T>",
+  );
+  SKTest.expectEq(
+    singleErrorMessages(
+      "declare const sym: unique symbol;\n" +
+        "type T = { readonly a: number; readonly [k: symbol]: never }[typeof sym];\n",
+    ),
+    Array[
+      "This symbol property does not exist on this type",
+      "This key is provably absent: its covering index signature is never",
+    ],
+    "T[typeof sym] on never symbol index",
+  );
+
+  // Mixed literal union ("0" | "b") on never number index: "b" is uncovered,
+  // so no covering never-index note is emitted.
+  SKTest.expectEq(
+    singleErrorMessages(
+      "function f(x: { readonly a: number; [k: number]: never }, k: \"0\" | \"b\"): void { const v = x[k]; }\n",
+    ),
+    Array[
+      "Property '0 | b' does not exist on this type",
+      "Possible options are:\na",
+    ],
+    "mixed literal union on never number index",
+  );
+
+  // Destructuring on Closed | open union: reports never-index note rather than
+  // claiming the entire union object type is closed.
+  SKTest.expectEq(
+    singleErrorMessages(
+      "function f(x: Closed<{ readonly a: number }> | { readonly b: string }): void { const { b } = x; }\n",
+    ),
+    Array[
+      "Property 'b' does not exist on this type",
+      "Out of '{ readonly b: string; } | Closed<{ readonly a: ...; }>'",
+      "This key is provably absent: its covering index signature is never",
+    ],
+    "destructuring on closed | open union",
+  );
 }
 
 @test

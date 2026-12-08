@@ -556,9 +556,10 @@ function testClosedMutableFieldIntoMutableIndex(
   x: Closed<{ a: number }>,
 ): void {
   // @skjs-expect-error Type of value is not assignable to the variable's type annotation
-  // @skjs-expect-error-line2 Type 'number'
-  // @skjs-expect-error-line3 is not assignable to type 'never'
-  // @skjs-expect-error-line4 This would not be an error if this field were readonly
+  // @skjs-expect-error-line2 Type 'Closed<{ a: number; }>'
+  // @skjs-expect-error-line3 is not assignable to type '{ [k: string]: number; }'
+  // @skjs-expect-error-line4 The source is a closed object type: every unnamed key is provably absent, so it cannot be assigned to a mutable index signature
+  // @skjs-expect-error-line5 This would not be an error if this field were readonly
   const m: { [k: string]: number } = x;
 }
 
@@ -741,4 +742,128 @@ function testClosedWithMappedTypes(): void {
   const v: Closed<{ a: number }>["a"] = 1;
   const c: Closed<ClosedTestReadonly<{ a: number }>> = { a: 1 };
   const j: Json = c;
+}
+
+// ============================================================================
+// Missing-property never-index edge cases (SkipLabs/skjs#803):
+// Per-key checks for symbol-key union branches, T[typeof sym], mixed literal
+// union keys, and closed|open union destructuring.
+// ============================================================================
+
+function testSymbolKeyPresentInClosedBranchMissingInOpenBranch(
+  x: Closed<{ readonly [sym]: number }> | { readonly a: number },
+): void {
+  // `[sym]` is declared on the closed branch and undeclared (open) on the
+  // second branch, so neither branch proves `[sym]` absent via a never index.
+  // @skjs-expect-error This symbol property does not exist on the object
+  const v = x[sym];
+}
+
+function testSymbolKeyPresentInNeverSymBranchMissingInOpenBranch(
+  x:
+    | { readonly [sym]: number; readonly [k: symbol]: never }
+    | { readonly a: number },
+): void {
+  // `[sym]` is declared on the first branch and undeclared (open) on the
+  // second, so no never-index note should be emitted.
+  // @skjs-expect-error This symbol property does not exist on the object
+  const v = x[sym];
+}
+
+// Type-level indexed access T[typeof sym] reports closed / never-index notes.
+// @skjs-expect-error This symbol property does not exist on this type
+// @skjs-expect-error-line2 The object type is closed: its unnamed keys are provably absent
+type ClosedIndexedByMissingSym = Closed<{ readonly a: number }>[typeof sym];
+
+// @skjs-expect-error This symbol property does not exist on this type
+// @skjs-expect-error-line2 This key is provably absent: its covering index signature is never
+type NeverSymIndexedByMissingSym = {
+  readonly a: number;
+  readonly [k: symbol]: never;
+}[typeof sym];
+
+function testMixedLiteralUnionOnNeverNumberIndex(
+  x: { readonly a: number; [k: number]: never },
+  k: "0" | "b",
+): void {
+  // `"b"` is not covered by `[k: number]: never`, so the mixed union does not
+  // emit a covering never-index note.
+  // @skjs-expect-error Property '0 | b' does not exist on this type
+  // @skjs-expect-error-line2 Possible options are:
+  const v = x[k];
+}
+
+function testClosedOpenUnionDestructuringMissingKey(
+  x: Closed<{ readonly a: number }> | { readonly b: string },
+): void {
+  // Union of a closed branch and an open branch: do not claim the whole union
+  // object type is closed; report the covering never-index note instead.
+  // @skjs-expect-error Property 'b' does not exist on this type
+  // @skjs-expect-error-line2 Out of '{ readonly b: string; } | Closed<{ readonly a: ...; }>'
+  // @skjs-expect-error-line3 This key is provably absent: its covering index signature is never
+  const { b } = x;
+}
+
+// ============================================================================
+// Closed / never-index source into mutable targets (SkipLabs/skjs#803):
+// Closed<T> / never-valued source indexes into mutable index signatures and
+// mutable optional fields explain closedness / never-index absence and keep
+// the readonly hint.
+// ============================================================================
+
+function testNeverIndexSourceIntoMutableIndex(x: {
+  a: number;
+  readonly [k: string]: never;
+}): void {
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  // @skjs-expect-error-line2 Type '{ a: number; readonly [k: string]: never; }'
+  // @skjs-expect-error-line3 is not assignable to type '{ [k: string]: number; }'
+  // @skjs-expect-error-line4 The source index signature 'k' is never: every covered key is provably absent, so it cannot be assigned to a mutable index signature
+  // @skjs-expect-error-line5 This would not be an error if this field were readonly
+  const m: { [k: string]: number } = x;
+}
+
+function testClosedIntoMutableNumberIndex(
+  x: Closed<{ readonly a: number }>,
+): void {
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  // @skjs-expect-error-line2 Type 'Closed<{ readonly a: number; }>'
+  // @skjs-expect-error-line3 is not assignable to type '{ [k: number]: number; }'
+  // @skjs-expect-error-line4 The source is a closed object type: every unnamed key is provably absent, so it cannot be assigned to a mutable index signature
+  // @skjs-expect-error-line5 This would not be an error if this field were readonly
+  const m: { [k: number]: number } = x;
+}
+
+function testClosedIntoMutableOptionalField(
+  x: Closed<{ readonly a: number }>,
+): void {
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  // @skjs-expect-error-line2 Type 'Closed<{ readonly a: number; }>'
+  // @skjs-expect-error-line3 is not assignable to type '{ readonly a: number; b?: number; }'
+  // @skjs-expect-error-line4 Optional field 'b' is provably absent on the closed source object type and cannot be written
+  // @skjs-expect-error-line5 This would not be an error if this field were readonly
+  const o: { readonly a: number; b?: number } = x;
+}
+
+function testClosedIntoMutableOptionalSymbolField(
+  x: Closed<{ readonly a: number }>,
+): void {
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  // @skjs-expect-error-line2 Type 'Closed<{ readonly a: number; }>'
+  // @skjs-expect-error-line3 is not assignable to type '{ readonly a: number; [typeof sym]?: number; }'
+  // @skjs-expect-error-line4 Optional field '[typeof sym]' is provably absent on the closed source object type and cannot be written
+  // @skjs-expect-error-line5 This would not be an error if this field were readonly
+  const o: { readonly a: number; [sym]?: number } = x;
+}
+
+function testNeverIndexSourceIntoMutableOptionalField(x: {
+  readonly a: number;
+  readonly [k: string]: never;
+}): void {
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  // @skjs-expect-error-line2 Type '{ readonly a: number; readonly [k: string]: never; }'
+  // @skjs-expect-error-line3 is not assignable to type '{ readonly a: number; b?: number; }'
+  // @skjs-expect-error-line4 Optional field 'b' is forbidden by the source's never-valued index signature 'k' and cannot be written
+  // @skjs-expect-error-line5 This would not be an error if this field were readonly
+  const o: { readonly a: number; b?: number } = x;
 }
