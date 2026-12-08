@@ -367,3 +367,51 @@ function phantomDoesNotSatisfyRealField(obj: { x: number }): void {
     takesXY(obj);
   }
 }
+
+// #869 follow-up: `in` narrowing that removes optionality or materializes an
+// index-signature field is a transient field refinement that must be
+// invalidated by side-effecting calls, loop calls, and alias escapes.
+// Currently unsoundly accepted (fixed in the next commit).
+declare function inSideEffect(): void;
+
+function inOptionalSurvivesCall(e: { x?: number }): number {
+  if ("x" in e) {
+    inSideEffect();
+    return e.x;
+  }
+  return 0;
+}
+
+function inOptionalAliasEscape(e: { x?: number }): { x: number } {
+  if ("x" in e) {
+    const alias: { x: number } = e;
+    return alias;
+  }
+  return { x: 0 };
+}
+
+function inIndexSurvivesCall(e: { [k: string]: number }): number {
+  if ("a" in e) {
+    inSideEffect();
+    return e.a;
+  }
+  return 0;
+}
+
+function inIndexSurvivesLoopCall(e: { [k: string]: number }): number {
+  if ("a" in e) {
+    for (let i = 0; i < 2; i++) {
+      const n: number = e.a;
+      inSideEffect();
+    }
+  }
+  return 0;
+}
+
+// Preservation: a pure read before any side effect retains the `in` narrowing.
+function inOptionalPureRead(e: { x?: number }): number {
+  if ("x" in e) {
+    return e.x;
+  }
+  return 0;
+}
