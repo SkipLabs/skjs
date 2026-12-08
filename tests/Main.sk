@@ -559,13 +559,12 @@ fun testTypeScriptConformance(shard: SKTest.Shard): void {
 fun testNotSupportedTypeScriptConformance(shard: SKTest.Shard): void {
   dir = Path.resolve("./tests/ts-conformance/not-supported/");
   files = shard.slice(FileSystem.readFilesRecursive(dir).sorted());
-  for (file in files) {
-    try {
-      testFile(file, validateNotSupported)
-    } catch {
-    | InvariantViolation(_) -> void
-    | e -> throw e
-    }
+  if (files.isEmpty()) return void;
+  try {
+    testFiles(files, Array["./import-stubs"], validateNotSupported)
+  } catch {
+  | InvariantViolation(_) -> void
+  | e -> throw e
   }
 }
 
