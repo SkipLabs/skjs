@@ -334,8 +334,14 @@ base class STErrorOnObject(
       st match {
       | prim @ TPrimString(PDLits(lits), _) if (lits.size() == 1) -> Some(prim)
       | TPrimString _ -> None()
-      | prim @ TPrimValue(_, Some(lits), _) if (lits.size() == 1) -> Some(prim)
-      | TPrimValue _ -> None()
+      | prim @ TPrimBool(Some _, _) -> Some(prim)
+      | TPrimBool(None(), _) -> None()
+      | prim @ TPrimNum(Some(lits), _) if (lits.size() == 1) -> Some(prim)
+      | TPrimNum _ -> None()
+      | prim @ TPrimBigInt(Some(lits), _) if (lits.size() == 1) -> Some(prim)
+      | TPrimBigInt _ -> None()
+      | prim @ TPrimSymbol(Some(lits), _) if (lits.size() == 1) -> Some(prim)
+      | TPrimSymbol _ -> None()
       | prim @ TPrimUnit(TNull(), _) -> Some(prim)
       | prim @ TPrimUnit(TUndefined(), _) -> Some(prim)
       | TPrimUnit(TVoid(), _) -> None()
@@ -352,8 +358,14 @@ base class STErrorOnObject(
         | TPrimString(PDFull(), _)
         | TPrimString(PDMixed _, _) ->
           false
-        | TPrimValue(_, Some _, _) -> true
-        | TPrimValue(_, None(), _) -> false
+        | TPrimBool(Some _, _) -> true
+        | TPrimBool(None(), _) -> false
+        | TPrimNum(Some _, _) -> true
+        | TPrimNum(None(), _) -> false
+        | TPrimBigInt(Some _, _) -> true
+        | TPrimBigInt(None(), _) -> false
+        | TPrimSymbol(Some _, _) -> true
+        | TPrimSymbol(None(), _) -> false
         | TPrimUnit(TNull(), _)
         | TPrimUnit(TUndefined(), _) ->
           true
@@ -374,7 +386,10 @@ base class STErrorOnObject(
         | TPrimString(PDMixed(lits2, pats2), _) ->
           lits2.map(l2 -> l2.contains(elt)).default(false) ||
             pats2.anyMatches(elt)
-        | TPrimValue _
+        | TPrimBool _
+        | TPrimNum _
+        | TPrimBigInt _
+        | TPrimSymbol _
         | TPrimUnit _
         | TObject _ ->
           false
@@ -383,20 +398,69 @@ base class STErrorOnObject(
     | TPrimString(PDFull(), _)
     | TPrimString(PDMixed _, _) ->
       true
-    | TPrimValue(k1, Some(lits1), _) ->
-      elt = lits1.singleElt().fromSome().val;
+    | TPrimBool(Some(b1), _) ->
       sTypes.any(st ->
         st match {
-        | TPrimValue(k2, None(), _) if (k1 == k2) -> true
-        | TPrimValue(k2, Some(lits2), _) if (k1 == k2) -> lits2.contains(elt)
-        | TPrimValue _
+        | TPrimBool(None(), _) -> true
+        | TPrimBool(Some(b2), _) -> b1 == b2
         | TPrimString _
+        | TPrimNum _
+        | TPrimBigInt _
+        | TPrimSymbol _
         | TPrimUnit _
         | TObject _ ->
           false
         }
       )
-    | TPrimValue(_, None(), _) -> true
+    | TPrimBool(None(), _) -> true
+    | TPrimNum(Some(lits1), _) ->
+      elt = lits1.singleElt().fromSome().val;
+      sTypes.any(st ->
+        st match {
+        | TPrimNum(None(), _) -> true
+        | TPrimNum(Some(lits2), _) -> lits2.contains(elt)
+        | TPrimString _
+        | TPrimBool _
+        | TPrimBigInt _
+        | TPrimSymbol _
+        | TPrimUnit _
+        | TObject _ ->
+          false
+        }
+      )
+    | TPrimNum(None(), _) -> true
+    | TPrimBigInt(Some(lits1), _) ->
+      elt = lits1.singleElt().fromSome().val;
+      sTypes.any(st ->
+        st match {
+        | TPrimBigInt(None(), _) -> true
+        | TPrimBigInt(Some(lits2), _) -> lits2.contains(elt)
+        | TPrimString _
+        | TPrimBool _
+        | TPrimNum _
+        | TPrimSymbol _
+        | TPrimUnit _
+        | TObject _ ->
+          false
+        }
+      )
+    | TPrimBigInt(None(), _) -> true
+    | TPrimSymbol(Some(lits1), _) ->
+      elt = lits1.singleElt().fromSome().val;
+      sTypes.any(st ->
+        st match {
+        | TPrimSymbol(None(), _) -> true
+        | TPrimSymbol(Some(lits2), _) -> lits2.contains(elt)
+        | TPrimString _
+        | TPrimBool _
+        | TPrimNum _
+        | TPrimBigInt _
+        | TPrimUnit _
+        | TObject _ ->
+          false
+        }
+      )
+    | TPrimSymbol(None(), _) -> true
     | TPrimUnit(TNull(), _) -> sTypes.any(st -> st is TPrimUnit(TNull(), _))
     | TPrimUnit(TUndefined(), _) ->
       sTypes.any(st ->
