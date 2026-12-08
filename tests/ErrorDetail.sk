@@ -227,21 +227,23 @@ fun testSyntheticIndexDiagnosticNoInternalName(): void {
     "missing synthetic index full detail",
   );
 
-  // 2. STRecFieldsIndexValue: object literal sealed to number index, then used
-  // where a string index is expected.
+  // 2. STRecFieldsIndexValue: object literal sealed to number index, then
+  // assigned a source with a string index.
   indexValueSynthSource =
-    "function f(): { [m: string]: string } {\n" +
+    "function f(x: { [m: string]: string }): { [k: string]: number } {\n" +
     "  let y = {};\n" +
     "  const z: { [k: string]: number } = y;\n" +
-    "  void z;\n" +
-    "  return y;\n" +
+    "  y = x;\n" +
+    "  return z;\n" +
     "}\n";
   indexValueVerbose = renderSingleSubtypingErrorAt(
     indexValueSynthSource,
     SKJS.STErrorDetail::verbose,
   );
   SKTest.expectTrue(
-    indexValueVerbose.contains("Value type of index field"),
+    indexValueVerbose.contains(
+      "is not assignable to value type of index field",
+    ),
     `expected sanitized index field line in verbose lines: ${indexValueVerbose}`,
   );
   SKTest.expectFalse(
