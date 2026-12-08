@@ -273,6 +273,7 @@ mutable class EscapingTypeParams(
 mutable class StripSyntheticIndexes(
   boundBeforeConstraint: ?SortedMap<TVarID, SubstValue> = None(),
   visitedTVars: mutable Set<TVarID> = mutable Set[],
+  stripNestedTVars: Bool = true,
 ) extends ApplyType {
   type Env = (mutable Subst, TEnv);
 
@@ -288,7 +289,10 @@ mutable class StripSyntheticIndexes(
   mutable fun inst(env: this::Env, inst: TInst): Result<TInst, TType> {
     (subst, tenv) = env;
     inst match {
-    | tvar @ TVar _ if (!tvar.identity().isCandidate()) ->
+    | tvar @ TVar _ if (
+      this.stripNestedTVars &&
+      !tvar.identity().isCandidate()
+    ) ->
       if (!this.visitedTVars.contains(tvar.identity())) {
         this.visitedTVars.insert(tvar.identity());
         subst.stripSyntheticInBinding(tenv, tvar, this)

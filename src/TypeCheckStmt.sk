@@ -194,7 +194,14 @@ extension class TypeChecker {
         if (binding.type.isNone()) {
           (binding.pat.value, binding.value) match {
           | (PVar(alias), Some(Expr(_, Var(source)))) ->
-            tcenv.scope.inheritAliasContract(alias, source){widenFresh}
+            tcenv.scope.inheritAliasContract(alias, source){
+              widenFresh,
+              stripEnv => if (tcenv.localObjectState(source).isSome()) {
+                Some((tcenv.subst, this))
+              } else {
+                None()
+              },
+            }
           | _ -> void
           }
         }

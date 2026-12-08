@@ -1911,22 +1911,36 @@ extension class TypeChecker {
       // Second-view gate (see the `Some(annotAst)` arm below). Capture BEFORE
       // `this.expr`, because reading a `Var` flips a tracked local object's
       // growth state LOCanGrow -> LOUsed: is this initializer a by-reference
-      // view of an already-used, or loop-escaping, tracked local?
+      // view of an already-used, loop-escaping, or function-escaping tracked
+      // local?
       (
         viewSrcTracked,
         viewSrcUsedPos,
         viewSrcViews,
         viewSrcThroughLoop,
+        viewSrcThroughFunction,
       ) = e.value match {
       | Var(local) ->
         tcenv.localObjectState(local) match {
         | Some(LOUsed(usedPos, views)) ->
-          (true, Some(usedPos), views, tcenv.scope.isThroughLoop(local))
+          (
+            true,
+            Some(usedPos),
+            views,
+            tcenv.scope.isThroughLoop(local),
+            tcenv.scope.isThroughFunction(local),
+          )
         | Some(LOCanGrow _) ->
-          (true, None(), Array[], tcenv.scope.isThroughLoop(local))
-        | None() -> (false, None(), Array[], false)
+          (
+            true,
+            None(),
+            Array[],
+            tcenv.scope.isThroughLoop(local),
+            tcenv.scope.isThroughFunction(local),
+          )
+        | None() -> (false, None(), Array[], false, false)
         }
-      | _ -> (false, None(), Array[], false)
+      | _ -> (false, None(), Array[], false, false)
       };
       preNormalizedAnnot = (type, e.value, tcenv.getForInContext()) match {
       | (
@@ -1957,21 +1971,28 @@ extension class TypeChecker {
         inferred = tcenv.state.stableExprTypes
           .maybeGet((e.pos, ty))
           .default(ty);
-        (
-          if (!(kind is BKConst())) {
-            inferred.widenFreshClassInstances()
-          } else {
-            inferred
-          },
-          true,
-        )
+        widened = if (!(kind is BKConst())) {
+          inferred.widenFreshClassInstances()
+        } else {
+          inferred
+        };
+        // An unannotated alias of a tracked local (`const u = t`) is not
+        // itself tracked in `localObjects`; strip synthetic object-literal
+        // indexes so `u` cannot bypass the second-view gate.
+        resTy = if (viewSrcTracked) {
+          (mutable StripSyntheticIndexes(None(), mutable Set[], false)).type(
+            (tcenv.subst, this),
+            widened,
+          )
+        } else {
+          widened
+        };
+        (resTy, true)
       | Some(annotAst) ->
         annot = preNormalizedAnnot match {
         | Some(a) -> a
         | None() -> this.normalize(tcenv, annotAst)
         };
-        aliasType = this.stableAliasExprType(tcenv, e, ty);
-        !annot = this.preserveCopyProvenance(tcenv.subst, aliasType, annot);
         annotObjBranches = if (viewSrcTracked) {
           this.annotObjectBranches(tcenv, annot)
         } else {
@@ -1983,7 +2004,9 @@ extension class TypeChecker {
         //   - Index views (`annotIsIndex`, including never indexes and indexes
         //     inside unions such as `{ [k: string]: T } | null`):
         //     - Crossing a loop is conservatively rejected (matching
-        //       SKJSCode(2069); see SkipLabs/skjs#1057).
+        //       SKJSCode(2069); see SkipLabs/skjs#1057), and crossing a
+        //       function boundary is rejected (a captured closure — notably a
+        //       generic one — can grant conflicting index views across calls).
         //     - After a prior use, requires a prior recorded view whose object
         //       branches satisfy `annot`'s index signatures AND per-key
         //       compatibility against all prior recorded views. A non-annotated
@@ -1994,9 +2017,16 @@ extension class TypeChecker {
         //       rejecting conflicting/widened same-key views and
         //       readonly/never->mutable upgrades while keeping disjoint keys
         //       and compatible same-key repeats accepted.
+        //     - When crossing a loop/function or after an unrecorded prior use
+        //       (`viewSrcViews.isEmpty()`), `Var(local)` has already stripped
+        //       the synthetic index, so existing fields still check while
+        //       omitting absent optional fields is rejected.
         rejectSecondView = if (!viewSrcTracked || annotObjBranches.isEmpty()) {
           false
-        } else if (annotIsIndex && viewSrcThroughLoop) {
+        } else if (
+          annotIsIndex &&
+          (viewSrcThroughLoop || viewSrcThroughFunction)
+        ) {
           true
         } else if (viewSrcUsedPos is Some(_)) {
           !this.isLocalObjectViewCompatible(
@@ -2009,6 +2039,33 @@ extension class TypeChecker {
         } else {
           false
         };
+        // For an approved compatible repeated view (`viewSrcUsedPos is Some(_)`
+        // with non-empty prior recorded views and not crossing a loop/function),
+        // restore the tracked local's unstripped type so the synthetic index
+        // can satisfy the compatible repeat; otherwise keep `ty` (which
+        // `Var(local)` already stripped when through-loop, through-function,
+        // or after an unrecorded prior use).
+        preserveSynthetic =
+          viewSrcTracked &&
+          !rejectSecondView &&
+          !viewSrcThroughLoop &&
+          !viewSrcThroughFunction &&
+          (viewSrcUsedPos is None() || !viewSrcViews.isEmpty());
+        rawTy = if (preserveSynthetic && viewSrcUsedPos is Some(_)) {
+          e.value match {
+          | Var(local) -> tcenv.scope.maybeGet(local).default(ty)
+          | _ -> ty
+          }
+        } else {
+          ty
+        };
+        aliasType = this.stableAliasExprType(
+          tcenv,
+          e,
+          rawTy,
+          preserveSynthetic,
+        );
+        !annot = this.preserveCopyProvenance(tcenv.subst, aliasType, annot);
         if (rejectSecondView) {
           // A fresh object literal's implicit-index / optional-field capability
           // is governed by its prior recorded views. Rejecting an incompatible
@@ -2016,13 +2073,18 @@ extension class TypeChecker {
           // failing) the subtype check prevents its setter direction from
           // widening the local's own fields, keeping later precise reads sound.
           // The diagnostic's second line points at the first use (or, for the
-          // through-loop arm, the declaration) so the user sees why the view is
-          // rejected.
+          // through-loop / through-function arms, the declaration) so the user
+          // sees why the view is rejected.
           (viewSrcPos, viewSrcMsg) = (e.value, viewSrcUsedPos) match {
           | (Var(local), _) if (annotIsIndex && viewSrcThroughLoop) ->
             (
               tcenv.scope.bindingPos(local).default(local.pos),
               "But this object is declared outside the loop",
+            )
+          | (Var(local), _) if (annotIsIndex && viewSrcThroughFunction) ->
+            (
+              tcenv.scope.bindingPos(local).default(local.pos),
+              "But this object is declared outside the function",
             )
           | (Var(_), Some(usedPos)) ->
             (usedPos, "But this object has already been used here")
@@ -2204,6 +2266,10 @@ extension class TypeChecker {
     };
     if (annotBranch.hasNonSyntheticIndex()) {
       for (pf in prevBranch.fields) {
+        // Indexes are residual: if `annotBranch` names `pf.name`, its own
+        // named field covers that key (already checked in the first loop),
+        // not its index signature.
+        if (annotBranch.maybeGet(pf.name.value) is Some _) continue;
         annotBranch.indexForFieldName(pf.name.value) match {
         | Some(aidx) if (!aidx.isSynthetic()) ->
           if (!this.isLocalObjectMemberCompatible(tcenv, pos, pf, aidx)) {
@@ -2215,6 +2281,7 @@ extension class TypeChecker {
       annotBranch.symbolIndex match {
       | Some(aidx) if (!aidx.isSynthetic()) ->
         for (pf in prevBranch.symbolFields) {
+          if (annotBranch.maybeGetSymbol(pf.name.value) is Some _) continue;
           if (!this.isLocalObjectMemberCompatible(tcenv, pos, pf, aidx)) {
             return false
           }
@@ -4084,6 +4151,17 @@ extension class TypeChecker {
       // Once used, the type is frozen - no more fields can be added.
       // This ensures soundness: code that observed the object with N fields
       // won't be invalidated by later additions.
+      // Also strip synthetic object-literal indexes on any second/subsequent
+      // read or any read crossing a loop or function boundary, so non-bindType
+      // positions (calls, returns, assignments, ternaries, casts, closures,
+      // loops) cannot re-grant implicit index or optional-field omission
+      // capabilities outside the `bindType` compatibility gate.
+      stripLocalSynthetic = tcenv.localObjectState(local) match {
+      | Some(LOUsed _) -> true
+      | Some(LOCanGrow _) ->
+        tcenv.scope.isThroughLoop(local) || tcenv.scope.isThroughFunction(local)
+      | None() -> false
+      };
       tcenv.markLocalObjectUsed(local);
       tcenv.scope.maybeGet(local) match {
       | None() ->
@@ -4192,7 +4270,15 @@ extension class TypeChecker {
             }
           }
         }
-      | Some(localDef) -> localDef
+      | Some(localDef) ->
+        if (stripLocalSynthetic) {
+          (mutable StripSyntheticIndexes(None(), mutable Set[], false)).type(
+            (tcenv.subst, this),
+            localDef,
+          )
+        } else {
+          localDef
+        }
       }
     | Object(efields) ->
       // Worklist of prospective result branches. Starts with one empty branch;
@@ -7448,8 +7534,9 @@ extension class TypeChecker {
     tcenv: mutable TCEnv,
     e: Expr,
     currentType: TType,
+    preserveSynthetic: Bool = false,
   ): TType {
-    e.value match {
+    res = e.value match {
     | Var(source) if (!(tcenv.localObjectState(source) is Some(LOCanGrow _))) ->
       tcenv.scope
         .stableAliasType(source, currentType, tcenv.subst, this)
@@ -7458,7 +7545,19 @@ extension class TypeChecker {
       tcenv.state.stableExprTypes
         .maybeGet((e.pos, currentType))
         .default(currentType)
-    }
+    };
+    if (!preserveSynthetic && res != currentType) {
+      e.value match {
+      | Var(source) if (tcenv.localObjectState(source) is Some(LOUsed _)) ->
+        return (mutable StripSyntheticIndexes(
+          None(),
+          mutable Set[],
+          false,
+        )).type((tcenv.subst, this), res)
+      | _ -> void
+      }
+    };
+    res
   }
 
   fun assign(
