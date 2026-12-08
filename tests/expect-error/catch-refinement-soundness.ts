@@ -1,7 +1,7 @@
-// Pinning tests for object field refinement invalidation on `catch (e)`
-// bindings: `Try` currently binds `e` with `hasDeclaredContract = false`, so
-// `forgetObjectRefinements` skips `e` after `e instanceof Box && e.a !== null`
-// and lets narrowed fields unsoundly survive calls and property writes.
+// Tests for object field refinement invalidation on `catch (e)` bindings:
+// `Try` binds `e` with `hasDeclaredContract = true`, so
+// `forgetObjectRefinements` invalidates narrowed object fields across calls
+// and property writes, matching `function f(e: unknown)`.
 
 class Box {
   a: number | null = 1;
@@ -16,7 +16,7 @@ export function catchCallMutation(
   } catch (e) {
     if (e instanceof Box && e.a !== null) {
       mutate();
-      // Currently UNSOUNDLY accepted: `mutate()` may set `e.a = null`.
+      // @skjs-expect-error Property 'a' does not exist on this type
       return e.a;
     }
   }
@@ -29,7 +29,7 @@ export function catchPropertyWrite(mightThrow: () => void, alias: Box): number {
   } catch (e) {
     if (e instanceof Box && e.a !== null) {
       alias.a = null;
-      // Currently UNSOUNDLY accepted: `alias` may alias `e`.
+      // @skjs-expect-error Property 'a' does not exist on this type
       return e.a;
     }
   }

@@ -715,7 +715,7 @@ extension class TypeChecker {
               | None() -> TType::top(pat.pos)
               };
               tcenv.setExprType((pat.pos, false, true), errorType);
-              this.bind(tcenv, BKLet(), pat, errorType, false, true, false)
+              this.bind(tcenv, BKLet(), pat, errorType, true, true, false)
             | None() -> void
             };
             this.blockStatements(tcenv, catchBlock)
