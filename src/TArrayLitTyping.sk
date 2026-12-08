@@ -63,6 +63,17 @@
 
 module SKJS;
 
+// Describes whether a field's type contains an uncommitted ArrayLit directly
+// or behind an open unconstrained field TVar, so `TFields::isSub_NamedFields`
+// can commit the literal covariantly against the target field type before the
+// contravariant setter check runs.
+base class ArrayLitFieldMode {
+  children =
+  | ALFMNone()
+  | ALFMDirect()
+  | ALFMOpenTVar(bound: TType)
+}
+
 class ArrayLitTyping() {
   // Returns true when `ty` directly contains at least one uncommitted ArrayLit
   // (either as a standalone literal or as an arm of a union).
@@ -78,6 +89,33 @@ class ArrayLitTyping() {
       | _ -> false
       }
     )
+  }
+
+  static fun arrayLitFieldMode(
+    subst: mutable Subst,
+    tenv: TEnv,
+    ty: TType,
+  ): ArrayLitFieldMode {
+    if (ArrayLitTyping::hasUncommittedArrayLit(subst, tenv, ty)) {
+      return ALFMDirect()
+    };
+    ty.getSingleVar() match {
+    | Some(tvar) ->
+      if (subst.isOpen(tvar) && tvar.constraints.isEmpty()) {
+        subst.peek(tenv, tvar) match {
+        | Some(bound) ->
+          if (ArrayLitTyping::hasUncommittedArrayLit(subst, tenv, bound)) {
+            ALFMOpenTVar(bound)
+          } else {
+            ALFMNone()
+          }
+        | None() -> ALFMNone()
+        }
+      } else {
+        ALFMNone()
+      }
+    | None() -> ALFMNone()
+    }
   }
 
   // Returns the single uncommitted ArrayLit in ty, or None if none/committed/multiple.
@@ -394,12 +432,39 @@ class ArrayLitTyping() {
   ): TType {
     if (!ArrayLitTyping::shouldRefineArrayFromIndexType(idxSType)) return ty;
     ArrayLitTyping::getSingleArrayLitUncommitted(tcenv.subst, tenv, ty) match {
-    | None() -> ty
     | Some(arrLit) ->
       // Commit to Array<union(elts)>
       arrayTy = ArrayLitTyping::arrayLitToArrayTType(tcenv.subst, tenv, arrLit);
       ArrayLitTyping::arrayLitCommitType(tcenv.subst, tenv, arrLit, arrayTy);
       arrayTy
+    | None() ->
+      // Also handle a single uncommitted ArrayLit wrapped in a growable object
+      // field TVar (e.g. `const o = { xs: [0, 1] }; o.xs.push(2);`).
+      ty.getSingleVar().each(tvar ->
+        tcenv.subst
+          .peek(tenv, tvar)
+          .flatMap(bound ->
+            ArrayLitTyping::getSingleArrayLitUncommitted(
+              tcenv.subst,
+              tenv,
+              bound,
+            )
+          )
+          .each(arrLit -> {
+            arrayTy = ArrayLitTyping::arrayLitToArrayTType(
+              tcenv.subst,
+              tenv,
+              arrLit,
+            );
+            ArrayLitTyping::arrayLitCommitType(
+              tcenv.subst,
+              tenv,
+              arrLit,
+              arrayTy,
+            )
+          })
+      );
+      ty
     }
   }
 
@@ -869,6 +934,17 @@ class ArrayLitTyping() {
         defaultTy = ArrayLitTyping::arrayLitDefaultType(arrLit);
         ArrayLitTyping::arrayLitCommitType(subst, tenv, arrLit, defaultTy);
         subst.grow(tenv, tvar, defaultTy, Contravariant());
+        // If `tvar` already held an uncommitted ArrayLit (e.g. a growable
+        // object-literal field reassigned to another array literal), commit
+        // that literal too so post-inference validation sees no unresolved
+        // interpretation.
+        ArrayLitTyping::establishLiteralForms(
+          subst,
+          tenv,
+          u2,
+          defaultTy,
+          Some(Contravariant()),
+        );
         return Some(STOk())
       // Case 2a': constrained type variable → commit based on constraint type
       | Some(tvar) ->
@@ -1201,6 +1277,21 @@ class ArrayLitTyping() {
             }
           };
           return Some(STOk())
+        }
+      } else {
+        // An open unconstrained field TVar wrapping an uncommitted ArrayLit
+        // (e.g. `const o = { xs: [2, 3, 2] }; const p: [0, 1] | (2 | 3)[] = o.xs`):
+        // commit the wrapped literal contextually against `u2` before
+        // `growTVars` / `establishLiteralForms` can seal the TVar or force a
+        // premature tuple/array default, then fall through to the normal check
+        // on the committed TVar.
+        ArrayLitTyping::arrayLitFieldMode(subst, tenv, u1) match {
+        | ALFMOpenTVar(bound) ->
+          TType::isSub(subst, tenv, bound, u2) match {
+          | STOk() -> void
+          | err @ STError _ -> return Some(err)
+          }
+        | _ -> void
         }
       }
     };

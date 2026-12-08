@@ -1084,6 +1084,42 @@ extension class TypeChecker {
     )
   }
 
+  // Whether a fresh object literal's field value may be wrapped in a growable
+  // `FromObjectField` TVar so its precise inferred type can widen to a wider
+  // declared field type under invariant mutable-field subtyping (see the
+  // FDNormal arm of `Object`). Excludes tracked local objects (whose own field
+  // TVars stay observable) and values that already stand for a single TVar.
+  private fun isGrowableFieldValue(
+    tcenv: mutable TCEnv,
+    y: Expr,
+    ttype: ?TType,
+  ): Bool {
+    y.value match {
+    | Object _
+    | EArray _
+    | Closure _
+    | Async(Expr(_, Closure _))
+    | Number _
+    | BigInt _
+    | EString _ ->
+      true
+    | AsConst(inner) -> this.isGrowableFieldValue(tcenv, inner, None())
+    | EIf(_, thenE, elseE) ->
+      this.isGrowableFieldValue(tcenv, thenE, None()) &&
+        this.isGrowableFieldValue(tcenv, elseE, None())
+    | Var(n) ->
+      tcenv.localObjectState(n).isNone() &&
+        (ttype match {
+        | Some(t) -> t.getSingleVar().isNone()
+        | None() ->
+          tcenv.scope.lookupRefType(n.value).maybe(true, t ->
+            t.getSingleVar().isNone()
+          )
+        })
+    | _ -> ttype.map(t -> t.isConcretePrimitive()).default(false)
+    }
+  }
+
   // Widen open `FromObjectField` TVars holding unbranded primitive literals
   // (e.g. `{ a: 1 }` -> `{ a: number }`) inside an unannotated `var` binding
   // so redeclarations across branches (`if (c) { var o = { a: 1 }; } else {
@@ -4574,18 +4610,7 @@ extension class TypeChecker {
           //     wrapped twice: the inner variable then grows to the outer
           //     one's bound and loses the literal it was solved to (#520, see
           //     tests/expect-error/tvar-widening-in-constraint-check.ts).
-          if (
-            y.value is Object _ ||
-            y.value is Closure _ ||
-            y.value is Async(Expr(_, Closure _)) ||
-            (y.value match {
-            | Var(n) ->
-              tcenv.localObjectState(n).isNone() &&
-                ttype.getSingleVar().isNone()
-            | _ -> false
-            }) ||
-            ttype.isConcretePrimitive()
-          ) {
+          if (this.isGrowableFieldValue(tcenv, y, Some(ttype))) {
             !growableFieldOrigin = Some(FromObjectField(y.pos))
           };
           (name, ttype)

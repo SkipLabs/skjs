@@ -1930,7 +1930,7 @@ extension class TFields {
   private static fun isSub_NamedFields(
     typeSub: (TType, TType) -> STResult<TType>,
     memberGetterSub: (TType, TType) -> STResult<TType>,
-    hasUncommittedArrayLit: TType -> Bool,
+    arrayLitFieldMode: TType -> ArrayLitFieldMode,
     namedFields1: InternalKeyedArrayMap<FieldNameString, TField>,
     namedFields2: InternalKeyedArrayMap<FieldNameString, TField>,
     indexFor: (TFields, FieldNameString) -> ?TField,
@@ -1960,6 +1960,40 @@ extension class TFields {
           if (fields2.acceptsAnyClosedNamedField) {
             void
           } else {
+            // When `f1` is an open field TVar wrapping an uncommitted ArrayLit,
+            // pre-check its bound against `idx2.get` so the literal commits
+            // contextually while the TVar stays open, then let `idx2.set` grow
+            // the TVar before sealing it with the final getter check.
+            (preGetterOk, setterFirst) = arrayLitFieldMode(f1.set) match {
+            | ALFMOpenTVar(bound) if (f1.get == f1.set) ->
+              memberGetterSub(bound, idx2.get) match {
+              | err @ STErrorOnTType _ ->
+                return STRecFieldsFieldIndex(
+                  err,
+                  f1,
+                  idx2,
+                  FMKGetter(),
+                  fields1,
+                  fields2,
+                )
+              | STOk() -> (true, true)
+              }
+            | _ -> (false, false)
+            };
+            if (setterFirst) {
+              typeSub(idx2.set, f1.set) match {
+              | err @ STErrorOnTType _ ->
+                return STRecFieldsFieldIndex(
+                  err,
+                  f1,
+                  idx2,
+                  FMKSetter(),
+                  fields1,
+                  fields2,
+                )
+              | STOk() -> void
+              }
+            };
             memberGetterSub(f1.get, idx2.get) match {
             | err @ STErrorOnTType _ ->
               return STRecFieldsFieldIndex(
@@ -1971,7 +2005,12 @@ extension class TFields {
                 fields2,
               )
             | STOk() ->
-              typeSub(idx2.set, f1.set) match {
+              setterRes = if (preGetterOk) {
+                STOk()
+              } else {
+                typeSub(idx2.set, f1.set)
+              };
+              setterRes match {
               | err @ STErrorOnTType _ ->
                 return STRecFieldsFieldIndex(
                   err,
@@ -2143,11 +2182,26 @@ extension class TFields {
         // PRESENT key holds a T, so the sub's field -- which describes present
         // values -- must satisfy bare T, never T | undefined (the | undefined
         // of an optional read accounts for ABSENCE only, the Right(f2) case).
-        (setterResult, getterResult) = if (hasUncommittedArrayLit(f1.set)) {
+        (setterResult, getterResult) = arrayLitFieldMode(f1.set) match {
+        | ALFMDirect() ->
           gRes = memberGetterSub(f1.get, f2.get);
           sRes = if (f2.set.isBottom()) STOk() else typeSub(f2.set, f1.set);
           (sRes, gRes)
-        } else {
+        | ALFMOpenTVar(bound) if (f1.get == f1.set) ->
+          // Pre-check the open field TVar's uncommitted array literal bound
+          // directly against `f2.get` without reading `f1.get` covariantly
+          // (which would seal the TVar before the setter can grow it). This
+          // commits the literal contextually against `f2.get` (preserving
+          // union/tuple/array arm selection and clean #935 diagnostics), then
+          // the normal setter-then-getter pass grows and seals the TVar.
+          memberGetterSub(bound, f2.get) match {
+          | STOk() ->
+            sRes = typeSub(f2.set, f1.set);
+            gRes = memberGetterSub(f1.get, f2.get);
+            (sRes, gRes)
+          | err @ STError _ -> (STOk(), err)
+          }
+        | _ ->
           sRes = typeSub(f2.set, f1.set);
           // The getter is checked whether or not the setter passed: its result
           // decides both the getter error and whether `readonly` (which drops
@@ -2212,7 +2266,7 @@ extension class TFields {
     funsSub: (TFuns, TFuns) -> STResult<TFuns>,
     symbolId: (PosRange, String) -> ?String,
     fieldsAdmitsPrimitive: TFields -> Bool,
-    hasUncommittedArrayLit: TType -> Bool,
+    arrayLitFieldMode: TType -> ArrayLitFieldMode,
   ): STResult<TFields> {
     // Function-like views can execute @@hasInstance even when the field is
     // omitted. Width subtyping must not erase that implicit call contract.
@@ -2244,7 +2298,7 @@ extension class TFields {
     TFields::isSub_NamedFields(
       typeSub,
       memberGetterSub,
-      hasUncommittedArrayLit,
+      arrayLitFieldMode,
       fields1.fields,
       fields2.fields,
       (fs, name) -> fs.indexForFieldName(name.value),
@@ -2303,7 +2357,7 @@ extension class TFields {
     TFields::isSub_NamedFields(
       typeSub,
       memberGetterSub,
-      hasUncommittedArrayLit,
+      arrayLitFieldMode,
       fields1.symbolFields,
       fields2.symbolFields,
       (fs, _) -> fs.symbolIndex,
@@ -2937,14 +2991,27 @@ extension class TType {
                 bf.set.isBottom() &&
                 bf.get.hasTopLevelShapeMethod())
             ) ->
-              rConstraintErr = static::growTVars(
-                subst,
-                tenv,
-                bf.get,
-                of.get,
-                variance,
-              );
-              if (constraintErr is None()) !constraintErr = rConstraintErr
+              // Do not pre-grow/seal an open field TVar holding an uncommitted
+              // ArrayLit during the covariant pass: `TFields::isSub_NamedFields`
+              // commits the literal against `f2.get` first before letting
+              // `f2.set` grow the TVar.
+              skipUncommittedArrayLitField =
+                variance is Covariant() &&
+                ArrayLitTyping::arrayLitFieldMode(
+                  subst,
+                  tenv,
+                  of.get,
+                ) is ALFMOpenTVar _;
+              if (!skipUncommittedArrayLitField) {
+                rConstraintErr = static::growTVars(
+                  subst,
+                  tenv,
+                  bf.get,
+                  of.get,
+                  variance,
+                );
+                if (constraintErr is None()) !constraintErr = rConstraintErr
+              }
             | _ -> void
             }
           };
@@ -3137,7 +3204,7 @@ extension class TType {
                   (pos, name) ->
                     tenv.getWellKnownSymbolUniqueId(subst, pos, name),
                   f -> f.admitsAnyPrimitive(subst, tenv),
-                  ty -> ArrayLitTyping::hasUncommittedArrayLit(subst, tenv, ty),
+                  ty -> ArrayLitTyping::arrayLitFieldMode(subst, tenv, ty),
                 )
               )
             ),
@@ -3200,7 +3267,7 @@ extension class TType {
         (left, right) -> static::isSubFuns(subst, tenv, left, right),
         (pos, name) -> tenv.getWellKnownSymbolUniqueId(subst, pos, name),
         f -> f.admitsAnyPrimitive(subst, tenv),
-        ty -> ArrayLitTyping::hasUncommittedArrayLit(subst, tenv, ty),
+        ty -> ArrayLitTyping::arrayLitFieldMode(subst, tenv, ty),
       )
     )
   }

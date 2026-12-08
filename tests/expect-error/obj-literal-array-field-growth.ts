@@ -1,5 +1,5 @@
 // Object-literal fields initialized with array literals (and `as const` or
-// conditional expressions containing them) should route through a growable
+// conditional expressions containing them) route through a growable
 // `FromObjectField` TVar just like object, closure, and primitive fields, so a
 // fresh array/tuple literal can widen to a wider mutable field type (e.g.
 // `readonly [0, 1]`, `[0, 1] | null`, `[0, 1] | (2 | 3)[]`, or an index
@@ -7,49 +7,41 @@
 // diagnostics, and full soundness for aliased elements and escaped objects.
 
 function roTupleField(): void {
-  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const o: { pair: readonly [0, 1] } = { pair: [0, 1] };
   void o;
 }
 
 function nullableTupleField(): void {
-  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const o: { pair: [0, 1] | null } = { pair: [0, 1] };
   o.pair = null;
 }
 
 function unionTupleField(): void {
-  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const o: { pair: [0, 1] | [2, 3] } = { pair: [0, 1] };
   o.pair = [2, 3];
 }
 
 function roArrayField(): void {
-  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const o: { xs: readonly (0 | 1)[] } = { xs: [0, 1] };
   void o;
 }
 
 function nullableArrayField(): void {
-  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const o: { xs: (0 | 1)[] | null } = { xs: [0, 1] };
   o.xs = null;
 }
 
 function tupleOrArrayFieldTupleArm(): void {
-  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const o: { xs: [0, 1] | (2 | 3)[] } = { xs: [0, 1] };
   o.xs = [2, 3, 2];
 }
 
 function tupleOrArrayFieldArrayArm(): void {
-  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const o: { xs: [0, 1] | (2 | 3)[] } = { xs: [2, 3, 2] };
   o.xs = [0, 1];
 }
 
 function nestedObjField(): void {
-  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const o: { inner: { pair: readonly [0, 1] | null } } = {
     inner: { pair: [0, 1] },
   };
@@ -57,7 +49,6 @@ function nestedObjField(): void {
 }
 
 function nestedReadonlyArrayOfTuples(): void {
-  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const o: { xs: readonly [0, 1][] } = {
     xs: [
       [0, 1],
@@ -68,25 +59,21 @@ function nestedReadonlyArrayOfTuples(): void {
 }
 
 function nestedNullableArrayOfTuples(): void {
-  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const o: { xs: [0, 1][] | null } = { xs: [[0, 1]] };
   o.xs = null;
 }
 
 function emptyArrayField(): void {
-  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const o: { xs: readonly number[] | null } = { xs: [] };
   o.xs = null;
 }
 
 function spreadArrayInNullableField(xs: number[]): void {
-  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const o: { a: number[] | null } = { a: [...xs] };
   o.a = null;
 }
 
 function conditionalArrayInField(cond: boolean): void {
-  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const o: { pair: readonly [0, 1] | null } = {
     pair: cond ? [0, 1] : null,
   };
@@ -94,7 +81,6 @@ function conditionalArrayInField(cond: boolean): void {
 }
 
 function asConstArrayInField(): void {
-  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const o: { pair: readonly [0, 1] | null } = {
     // @skjs-expect-warning This 'as const' is unnecessary
     pair: [0, 1] as const,
@@ -103,21 +89,17 @@ function asConstArrayInField(): void {
 }
 
 function optionalRoTupleField(): void {
-  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const o: { pair?: readonly [0, 1] } = { pair: [0, 1] };
   void o;
 }
 
 function indexSigMixedUnion(): void {
-  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const m: { [k: string]: [0, 1] | (2 | 3)[] } = { a: [0, 1], b: [2, 3, 2] };
   void m;
 }
 
 function indexSigRoAndNullable(): void {
-  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const m: { [k: string]: readonly [0, 1] } = { a: [0, 1], b: [0, 1] };
-  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const n: { [k: string]: [0, 1] | null } = { a: [0, 1], b: null };
   void m;
   void n;
@@ -128,7 +110,6 @@ function genRoTuple<T extends { pair: readonly [0, 1] }>(x: T): T {
 }
 
 function callGenRoTuple(): void {
-  // @skjs-expect-error Argument is not assignable to the parameter's type
   const r = genRoTuple({ pair: [0, 1] });
   const p: readonly [0, 1] = r.pair;
   void p;
@@ -140,7 +121,6 @@ function genNullableTuple<T extends { pair: [0, 1] | null }>(x: T): T {
 }
 
 function callGenNullableTuple(): void {
-  // @skjs-expect-error Argument is not assignable to the parameter's type
   const r = genNullableTuple({ pair: [0, 1] });
   // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const bad: [0, 1] = r.pair;
@@ -171,7 +151,6 @@ function standaloneFieldUnionRead(): void {
 
 function innerAliasRoSoundness(): void {
   const inner: { x: 1 } = { x: 1 };
-  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const o: { xs: readonly [{ readonly x: number }] } = { xs: [inner] };
   void o;
 }
@@ -240,8 +219,8 @@ function replaceWithRo(x: { pair: readonly [0, 1] }): void {
 
 function escapedMutateToRo(): void {
   const obj = { pair: [0, 1] };
-  // @skjs-expect-error Argument is not assignable to the parameter's type
   replaceWithRo(obj);
+  // @skjs-expect-error Type is not assignable to the assignment target's type
   obj.pair[0] = 1;
 }
 
