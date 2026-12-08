@@ -87,10 +87,74 @@ function readonlyAliasAssert(): string {
   return r.value;
 }
 
+// 6. #869 follow-up: optional -> required, symbol fields, and index-signature
+//    slots narrowed by a type predicate or assertion must also mark a
+//    transient field refinement.
+//    Currently unsoundly accepted (fixed in the next commit).
+declare function hasPresentX(e: { x?: number }): e is { x: number };
+declare function assertPresentX(e: { x?: number }): asserts e is { x: number };
+
+function predOptionalToRequiredSurvivesCall(e: { x?: number }): number {
+  if (hasPresentX(e)) {
+    sideEffect();
+    return e.x;
+  }
+  return 0;
+}
+
+function assertOptionalToRequiredSurvivesCall(e: { x?: number }): number {
+  assertPresentX(e);
+  sideEffect();
+  return e.x;
+}
+
+declare const fieldSym: unique symbol;
+declare function isSymOne(e: { [fieldSym]: number }): e is { [fieldSym]: 1 };
+declare function assertSymOne(e: {
+  [fieldSym]: number;
+}): asserts e is { [fieldSym]: 1 };
+
+function predSymbolFieldSurvivesAliasWrite(
+  e: { [fieldSym]: number },
+  f: { [fieldSym]: number },
+): 1 {
+  if (isSymOne(e)) {
+    f[fieldSym] = 99;
+    return e[fieldSym];
+  }
+  return 1;
+}
+
+function assertSymbolFieldSurvivesAliasWrite(
+  e: { [fieldSym]: number },
+  f: { [fieldSym]: number },
+): 1 {
+  assertSymOne(e);
+  f[fieldSym] = 99;
+  return e[fieldSym];
+}
+
+declare function hasIndexKeyA(e: {
+  [k: string]: number;
+}): e is { a: number; [k: string]: number };
+
+function predIndexSlotSurvivesCall(e: { [k: string]: number }): number {
+  if (hasIndexKeyA(e)) {
+    sideEffect();
+    return e.a;
+  }
+  return 0;
+}
+
 export {
   getUser,
   getSubNode,
   getBranchAAfterCall,
   exploitReadonlyAliasTypePred,
   readonlyAliasAssert,
+  predOptionalToRequiredSurvivesCall,
+  assertOptionalToRequiredSurvivesCall,
+  predSymbolFieldSurvivesAliasWrite,
+  assertSymbolFieldSurvivesAliasWrite,
+  predIndexSlotSurvivesCall,
 };
