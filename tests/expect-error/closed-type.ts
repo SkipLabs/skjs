@@ -808,3 +808,39 @@ interface UnexpandedBadClosedFields {
   // @skjs-expect-error Closed<T> requires an object type without index signatures
   readonly idx: Closed<{ [k: string]: number }>;
 }
+
+// ============================================================================
+// Call-site error anchoring for Closed<T> in generic function signatures:
+// Invalid instantiations of generic functions referencing Closed<T> in a
+// parameter or return type should anchor at the call site rather than at the
+// function declaration.
+// ============================================================================
+
+// @skjs-expect-error Closed<T> requires a statically known object type
+declare function acceptClosedCallPrim<T>(x: Closed<T>): T;
+
+function testGenericCallClosedPrim(): void {
+  const r = acceptClosedCallPrim(1);
+}
+
+// @skjs-expect-error Closed<T> requires an object type without index signatures
+declare function acceptClosedCallIndexed<T>(x: Closed<T>): T;
+
+function testGenericCallClosedIndexed(idx: { [k: string]: number }): void {
+  const r = acceptClosedCallIndexed(idx);
+}
+
+// @skjs-expect-error Closed<T> is not supported on array or tuple types
+declare function acceptClosedCallArray<T>(x: Closed<T>): T;
+
+function testGenericCallClosedArray(arr: number[]): void {
+  const r = acceptClosedCallArray(arr);
+}
+
+// @skjs-expect-error Closed<T> requires a statically known object type
+declare function freezeClosedCallReturn<T>(x: T): Closed<T>;
+
+function testGenericCallClosedReturn(): void {
+  const r = freezeClosedCallReturn(1);
+  const n: number = r;
+}
