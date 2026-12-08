@@ -399,6 +399,7 @@ fun testFiles(
   update: UpdateMode = UMValidateOnly(),
   buildCfg: Bool = false,
   compilerOptions: SKJS.TsCompilerOptions = SKJS.TsCompilerOptions{},
+  fs: SKJS.Fs = SKJS.Fs::disk(),
 ): void {
   reportExpectationErrors(
     checkFilesWithRoot(
@@ -409,6 +410,7 @@ fun testFiles(
       buildCfg,
       update,
       compilerOptions,
+      fs,
     ),
   )
 }
@@ -421,8 +423,8 @@ fun checkFilesWithRoot(
   buildCfg: Bool,
   update: UpdateMode = UMValidateOnly(),
   compilerOptions: SKJS.TsCompilerOptions = SKJS.TsCompilerOptions{},
+  fs: SKJS.Fs = SKJS.Fs::disk(),
 ): Array<SKTest.ExpectationError> {
-  fs = SKJS.Fs::disk();
   context = SKStore.Context::mcreate{};
 
   files =
@@ -547,11 +549,12 @@ fun testTypeScriptConformance(shard: SKTest.Shard): void {
   // so they need the relaxed restrictions (`var`, top-level let/var, ...).
   testFiles(
     cases,
-    Array["./import-stubs"],
+    Array[kBuiltinsStubDir],
     validateTSConformance,
     UMValidateOnly(),
     false,
     SKJS.TsCompilerOptions{conformance => true},
+    builtinsOnlyOverlayFs(),
   );
 }
 
@@ -568,11 +571,25 @@ fun testNotSupportedTypeScriptConformance(shard: SKTest.Shard): void {
   }
 }
 
+fun sharedStubPackages(): Array<String> {
+  FileSystem.readDirectory("./import-stubs").filter(entry ->
+    entry != "." && entry != ".." && entry != "@types"
+  )
+}
+
+fun projectUsesSharedStubs(srcFiles: Array<String>): Bool {
+  pkgs = sharedStubPackages();
+  srcFiles.any(f -> {
+    content = FileSystem.readTextFile(f);
+    pkgs.any(pkg -> content.contains(pkg))
+  })
+}
+
 fun testProject(projectDir: String, update: UpdateMode): void {
-  fs = SKJS.Fs::disk();
+  diskFs = SKJS.Fs::disk();
   dir = Path.resolve(projectDir);
   configPath = Path.join(dir, "tsconfig.json");
-  (config, diagnostics) = SKJS.loadTsConfig(fs, configPath);
+  (config, diagnostics) = SKJS.loadTsConfig(diskFs, configPath);
 
   // Validate tsconfig lint diagnostics against @skjs-expect-error annotations
   rawContents = FileSystem.readTextFile(configPath);
@@ -583,7 +600,7 @@ fun testProject(projectDir: String, update: UpdateMode): void {
     update,
   );
 
-  srcFiles = SKJS.resolveConfigFiles(fs, config);
+  srcFiles = SKJS.resolveConfigFiles(diskFs, config);
   configDirStr = config.configDir.toString();
   root = config.compilerOptions.baseUrl match {
   | Some(bu) -> Path.join(configDirStr, bu)
@@ -593,11 +610,14 @@ fun testProject(projectDir: String, update: UpdateMode): void {
     | None() -> configDirStr
     }
   };
+  useSharedStubs = projectUsesSharedStubs(srcFiles);
+  fs = if (useSharedStubs) diskFs else builtinsOnlyOverlayFs();
+  primaryStub = if (useSharedStubs) "./import-stubs" else kBuiltinsStubDir;
   nodeModulesDir = Path.join(dir, "node_modules");
-  importStubs = if (fs.isDirectory(nodeModulesDir)) {
-    Array["./import-stubs", nodeModulesDir]
+  importStubs = if (diskFs.isDirectory(nodeModulesDir)) {
+    Array[primaryStub, nodeModulesDir]
   } else {
-    Array["./import-stubs"]
+    Array[primaryStub]
   };
   fileErrors = checkFilesWithRoot(
     root,
@@ -607,6 +627,7 @@ fun testProject(projectDir: String, update: UpdateMode): void {
     false,
     update,
     config.compilerOptions,
+    fs,
   );
   reportExpectationErrors(tsconfigDiagErrors.concat(fileErrors))
 }
