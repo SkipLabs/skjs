@@ -868,21 +868,7 @@ fun testUpdateFileAnnotations(): void {
 
 @test
 fun testLineNValidation(): void {
-  fs = SKJS.Fs::disk();
-  compilerOptions: SKJS.TsCompilerOptions = SKJS.TsCompilerOptions{};
   context = SKStore.Context::mcreate{};
-  files =
-    SKJS.Files::create(context, fs, ".", Array[], Array["./import-stubs"]) |>
-    expectFilesSuccess;
-  SKJS.writeConfig(
-    context,
-    SKJS.CheckerConfig{
-      compilerOptions,
-      errorHandling => SKJS.EHKeepGoing(),
-      errorDetailConfig => SKJS.ErrorDetailConfig::minimal(),
-    },
-  );
-  _checker = SKJS.Checker::create{context, fs, files}.fromSuccess();
   ref = findExpectErrors(
     lines(Array["// @skjs-expect-error-line2 Hint only", "testFoo();"]),
   )[0];
