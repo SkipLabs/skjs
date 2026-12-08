@@ -236,32 +236,30 @@ fun templatePatternType(
   SKJS.TType::single(SKJS.TPrimString(SKJS.PDMixed(None(), pats), pos))
 }
 
-// Compact rendering strips layout whitespace outside word-character pairs,
-// which currently also strips spaces inside double-quoted string literals and
-// backtick template literal patterns.
+// Compact rendering strips layout whitespace outside word-character pairs
+// while preserving spaces inside string literals, template literal patterns,
+// and property names verbatim.
 @test
 fun testCompactPreservesSpacesInStringLiterals(): void {
-  // FIXME: spaces inside string and template literals are stripped in compact mode.
-  SKTest.expectEq("\"\"", renderCompact(stringLiteral(" ")));
-  SKTest.expectEq("\"a:b\"", renderCompact(stringLiteral("a: b")));
-  SKTest.expectEq("\"ab\"", renderCompact(stringLiteral("a  b")));
+  SKTest.expectEq("\" \"", renderCompact(stringLiteral(" ")));
+  SKTest.expectEq("\"a: b\"", renderCompact(stringLiteral("a: b")));
+  SKTest.expectEq("\"a  b\"", renderCompact(stringLiteral("a  b")));
   SKTest.expectEq(
-    "\"\"|\"a\\\"b\"",
+    "\" \"|\"a \\\" b\"",
     renderCompact(stringLiteralUnion(SortedSet[" ", "a \" b"])),
   );
   SKTest.expectEq(
-    "\"\"|\"a\\\\\"",
+    "\" \"|\"a\\\\\"",
     renderCompact(stringLiteralUnion(SortedSet[" ", "a\\"])),
   );
   SKTest.expectEq(
-    "`a:${string}`",
+    "`a: ${string}`",
     renderCompact(
       templatePatternType(Array["a: ", ""], Array[SKJS.PHString()]),
     ),
   );
-  // Spaces inside property names are also stripped in compact mode today.
   SKTest.expectEq(
-    "{ab:number;}",
+    "{a  b:number;}",
     renderCompact(singleFieldObject("a  b", numberType())),
   );
   // Escaped quote or backtick in a property name must not affect compacting
