@@ -1,6 +1,8 @@
 import { tag } from "foo";
 import { sharedVal } from "shared";
 import { onlyA } from "nested-only";
+import { dtTag } from "dt-pkg";
+import { dtSub } from "dt-pkg/sub";
 
 function useFooFromA(): "nested-a" {
   return tag();
@@ -12,6 +14,14 @@ function useSharedFromA(): number {
 
 function useNestedOnlyFromA(): boolean {
   return onlyA;
+}
+
+function useDtFromA(): "nested-dt" {
+  return dtTag();
+}
+
+function useDtSubFromA(): number {
+  return dtSub;
 }
 
 function badFooFromA(): "root" {

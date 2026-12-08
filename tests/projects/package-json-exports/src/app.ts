@@ -5,9 +5,27 @@ import { helper } from "dual-pkg/sub/helper";
 import { secret } from "dual-pkg/internal";
 import { rootTag } from "@acme/exported";
 import { format } from "@acme/exported/tools/fmt";
+import { realVal } from "real-js-pkg";
+import { fromJsOnly } from "js-only-exports";
 
-function checkAll(): ["from-exports", number, number, "acme-root", string] {
-  return [mainEntry(), utilFn(1), helper("abc"), rootTag, format(42)];
+function checkAll(): [
+  "from-exports",
+  number,
+  number,
+  "acme-root",
+  string,
+  number,
+  string,
+] {
+  return [
+    mainEntry(),
+    utilFn(1),
+    helper("abc"),
+    rootTag,
+    format(42),
+    realVal,
+    fromJsOnly,
+  ];
 }
 
 function badUtil(): number {

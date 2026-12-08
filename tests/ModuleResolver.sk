@@ -600,4 +600,356 @@ fun testResolveRelativeAndPathAliasEdgeCases(): void {
   );
 }
 
+@test
+fun testNodeModulesWalkNestedInStub(): void {
+  // Case 1: Root node_modules is passed via --import-stubs (RootId::stub(1)),
+  // and foo inside it has a nested node_modules/bar dependency.
+  fsInProj = mkStubMem(
+    Array[
+      ("/proj/node_modules/bar/index.d.ts", `export declare const v: "v1";`),
+      (
+        "/proj/node_modules/foo/node_modules/bar/index.d.ts",
+        `export declare const v: "v2";`,
+      ),
+      (
+        "/proj/node_modules/foo/index.d.ts",
+        `import { v } from "bar"; export declare const x: typeof v;`,
+      ),
+    ],
+  );
+  rootMapInProj = SKJS.RootMap(
+    SKJS.DAbsolute::create("/proj"),
+    Array[
+      SKJS.DAbsolute::create("/stubs"),
+      SKJS.DAbsolute::create("/proj/node_modules"),
+    ],
+  );
+  fooInStubDir = SKJS.DPath(
+    SKJS.RootId::stub(1),
+    SKJS.DRelative::create("foo"),
+  );
+  // Nested /proj/node_modules/foo/node_modules is owned by RootId::stub(1),
+  // matching the key Files.sk loaded it under.
+  SKTest.expectEq(
+    SKJS.resolveBareModule(fsInProj, fooInStubDir, rootMapInProj, "bar"),
+    SKJS.StubFound(
+      SKJS.FPath::create(
+        SKJS.RootId::stub(1),
+        "foo/node_modules/bar/index.d.ts",
+      ),
+    ),
+    "nested node_modules inside stub root resolves under owning RootId::stub",
+  );
+
+  // Case 2: --import-stubs points at a node_modules directory OUTSIDE projectRoot.
+  fsExternal = mkStubMem(
+    Array[
+      ("/ext/node_modules/bar/index.d.ts", `export declare const v: "v1";`),
+      (
+        "/ext/node_modules/foo/node_modules/bar/index.d.ts",
+        `export declare const v: "v2";`,
+      ),
+      (
+        "/ext/node_modules/foo/index.d.ts",
+        `import { v } from "bar"; export declare const x: typeof v;`,
+      ),
+    ],
+  );
+  rootMapExternal = SKJS.RootMap(
+    SKJS.DAbsolute::create("/proj"),
+    Array[
+      SKJS.DAbsolute::create("/stubs"),
+      SKJS.DAbsolute::create("/ext/node_modules"),
+    ],
+  );
+  // External stub root walks up to its own stub root, finding nested bar first.
+  SKTest.expectEq(
+    SKJS.resolveBareModule(fsExternal, fooInStubDir, rootMapExternal, "bar"),
+    SKJS.StubFound(
+      SKJS.FPath::create(
+        SKJS.RootId::stub(1),
+        "foo/node_modules/bar/index.d.ts",
+      ),
+    ),
+    "external stub root walks up to stub root and finds nested dependency",
+  );
+}
+
+@test
+fun testNodeModulesWalkAtTypes(): void {
+  fs = mkStubMem(
+    Array[
+      (
+        "/proj/node_modules/@types/untyped/index.d.ts",
+        `export declare const v: "root-dt";`,
+      ),
+      (
+        "/proj/node_modules/@types/untyped/sub.d.ts",
+        `export declare const sub: number;`,
+      ),
+      (
+        "/proj/node_modules/@types/acme__pkg/sub.d.ts",
+        `export declare const acmeSub: string;`,
+      ),
+      (
+        "/proj/packages/a/node_modules/@types/untyped/index.d.ts",
+        `export declare const v: "nested-dt";`,
+      ),
+      (
+        "/proj/packages/a/node_modules/@types/nested-dt/index.d.ts",
+        `export declare const n: boolean;`,
+      ),
+      (
+        "/proj/node_modules/shadow-own/index.d.ts",
+        `export declare const s: "root-own";`,
+      ),
+      (
+        "/proj/packages/a/node_modules/@types/shadow-own/index.d.ts",
+        `export declare const s: "nested-dt";`,
+      ),
+      (
+        "/proj/packages/a/node_modules/same-level/index.d.ts",
+        `export declare const k: "own";`,
+      ),
+      (
+        "/proj/packages/a/node_modules/@types/same-level/index.d.ts",
+        `export declare const k: "dt";`,
+      ),
+    ],
+  );
+  projectRoot = SKJS.DAbsolute::create("/proj");
+  rootMap = SKJS.RootMap(
+    projectRoot,
+    Array[
+      SKJS.DAbsolute::create("/stubs"),
+      SKJS.DAbsolute::create("/proj/node_modules"),
+    ],
+  );
+  rootMapNoNmStub = SKJS.RootMap(
+    projectRoot,
+    Array[SKJS.DAbsolute::create("/stubs")],
+  );
+  dirA = SKJS.DPath(
+    SKJS.RootId::project,
+    SKJS.DRelative::create("packages/a/src"),
+  );
+  dirB = SKJS.DPath(
+    SKJS.RootId::project,
+    SKJS.DRelative::create("packages/b/src"),
+  );
+
+  // Nested @types/untyped shadows root @types/untyped for package A.
+  SKTest.expectEq(
+    SKJS.resolveBareModule(fs, dirA, rootMap, "untyped"),
+    SKJS.StubFound(
+      SKJS.FPath::create(
+        SKJS.RootId::project,
+        "packages/a/node_modules/@types/untyped/index.d.ts",
+      ),
+    ),
+    "nested @types shadows root @types",
+  );
+
+  // Nested-only @types package resolves from its own subtree.
+  SKTest.expectEq(
+    SKJS.resolveBareModule(fs, dirA, rootMap, "nested-dt"),
+    SKJS.StubFound(
+      SKJS.FPath::create(
+        SKJS.RootId::project,
+        "packages/a/node_modules/@types/nested-dt/index.d.ts",
+      ),
+    ),
+    "nested-only @types package resolves",
+  );
+
+  // Closer @types/shadow-own beats ancestor own types (matches tsc).
+  SKTest.expectEq(
+    SKJS.resolveBareModule(fs, dirA, rootMap, "shadow-own"),
+    SKJS.StubFound(
+      SKJS.FPath::create(
+        SKJS.RootId::project,
+        "packages/a/node_modules/@types/shadow-own/index.d.ts",
+      ),
+    ),
+    "closer @types beats ancestor own types",
+  );
+
+  // Regression: at the same node_modules level, own types beats @types.
+  SKTest.expectEq(
+    SKJS.resolveBareModule(fs, dirA, rootMap, "same-level"),
+    SKJS.StubFound(
+      SKJS.FPath::create(
+        SKJS.RootId::project,
+        "packages/a/node_modules/same-level/index.d.ts",
+      ),
+    ),
+    "same-level own types beats @types",
+  );
+
+  // Even without --import-stubs ./node_modules, walk finds root @types.
+  SKTest.expectEq(
+    SKJS.resolveBareModule(fs, dirB, rootMapNoNmStub, "untyped"),
+    SKJS.StubFound(
+      SKJS.FPath::create(
+        SKJS.RootId::project,
+        "node_modules/@types/untyped/index.d.ts",
+      ),
+    ),
+    "root @types resolves via walk when node_modules is not in importStubs",
+  );
+
+  // Subpath imports fall back to @types/*/<subpath>.
+  SKTest.expectEq(
+    SKJS.resolveBareModule(fs, dirB, rootMap, "untyped/sub"),
+    SKJS.StubFound(
+      SKJS.FPath::create(SKJS.RootId::stub(1), "@types/untyped/sub.d.ts"),
+    ),
+    "unscoped @types subpath resolves",
+  );
+  SKTest.expectEq(
+    SKJS.resolveBareModule(fs, dirB, rootMap, "@acme/pkg/sub"),
+    SKJS.StubFound(
+      SKJS.FPath::create(SKJS.RootId::stub(1), "@types/acme__pkg/sub.d.ts"),
+    ),
+    "scoped @types subpath resolves",
+  );
+}
+
+@test
+fun testPackageTargetEdgeCases(): void {
+  stubs = Array[SKJS.DAbsolute::create("/stubs")];
+
+  // 1. Real npm package where exports.default points to an existing .js file
+  // alongside its sibling .d.ts file.
+  fsJsSibling = mkStubMem(
+    Array[
+      (
+        "/stubs/realpkg/package.json",
+        `{"exports": { ".": { "default": "./lib/entry.js" } }}`,
+      ),
+      ("/stubs/realpkg/lib/entry.js", "export const x = 1;"),
+      ("/stubs/realpkg/lib/entry.d.ts", "export declare const x: number;"),
+    ],
+  );
+  // Existing .js file maps to its sibling .d.ts instead of returning .js.
+  SKTest.expectEq(
+    SKJS.resolveStubs(fsJsSibling, stubs, "realpkg"),
+    SKJS.StubFound(
+      SKJS.FPath::create(SKJS.RootId::stub(0), "realpkg/lib/entry.d.ts"),
+    ),
+    "existing .js file maps to sibling .d.ts",
+  );
+
+  // 2. Non-TS file referenced in `types` (e.g. README.md).
+  fsNonTs = mkStubMem(
+    Array[
+      ("/stubs/docpkg/package.json", `{"types": "./README.md"}`),
+      ("/stubs/docpkg/README.md", "# docs"),
+    ],
+  );
+  // Non-TS files are rejected by tryPackageTarget.
+  SKTest.expectEq(
+    SKJS.resolveStubs(fsNonTs, stubs, "docpkg"),
+    SKJS.StubNotFound(),
+    "non-TS file rejected by tryPackageTarget",
+  );
+
+  // 3. Nested node_modules package escaping into projectRoot via JS->TS mapping.
+  fsEscapeJs = mkStubMem(
+    Array[
+      (
+        "/proj/packages/a/node_modules/esc/package.json",
+        `{"exports": { ".": { "default": "../../../../src/secret.js" } }}`,
+      ),
+      ("/proj/src/secret.ts", "export const secret: string = 's';"),
+    ],
+  );
+  rootMapEsc = SKJS.RootMap(
+    SKJS.DAbsolute::create("/proj"),
+    Array[SKJS.DAbsolute::create("/stubs")],
+  );
+  dirA = SKJS.DPath(
+    SKJS.RootId::project,
+    SKJS.DRelative::create("packages/a/src"),
+  );
+  // JS-extension branch checks boundaryStr, rejecting escape into projectRoot.
+  SKJS.resolveBareModule(fsEscapeJs, dirA, rootMapEsc, "esc") match {
+  | SKJS.StubError(msg) ->
+    SKTest.expectTrue(
+      msg.contains("resolved to missing target"),
+      `unexpected error message: ${msg}`,
+    )
+  | other -> SKTest.fail(`Expected StubError for escaping target, got ${other}`)
+  };
+
+  // 4. JS-only package with exports pointing to existing .js (no .d.ts) and
+  // sibling @types/<pkg> providing types.
+  fsJsOnlyDt = mkStubMem(
+    Array[
+      ("/stubs/jsonly/package.json", `{"exports": { ".": "./lib/entry.js" }}`),
+      ("/stubs/jsonly/lib/entry.js", "export const y = 'hi';"),
+      ("/stubs/@types/jsonly/index.d.ts", "export declare const y: string;"),
+    ],
+  );
+  // JS-only exports falls through to @types/jsonly.
+  SKTest.expectEq(
+    SKJS.resolveStubs(fsJsOnlyDt, stubs, "jsonly"),
+    SKJS.StubFound(
+      SKJS.FPath::create(SKJS.RootId::stub(0), "@types/jsonly/index.d.ts"),
+    ),
+    "JS-only exports falls back to @types/<pkg>",
+  );
+}
+
+@test
+fun testExportsNullExclusionAndMultiWildcard(): void {
+  stubs = Array[SKJS.DAbsolute::create("/stubs")];
+
+  // 1. Pattern exclusion: "./internal/*": null must override broader "./*".
+  fsNullPat = mkStubMem(
+    Array[
+      (
+        "/stubs/patpkg/package.json",
+        `{
+          "exports": {
+            "./*": "./dist/*.d.ts",
+            "./internal/*": null
+          }
+        }`,
+      ),
+      ("/stubs/patpkg/dist/pub.d.ts", "export declare const ok: number;"),
+      (
+        "/stubs/patpkg/dist/internal/sec.d.ts",
+        "export declare const secret: string;",
+      ),
+    ],
+  );
+  SKTest.expectEq(
+    SKJS.resolveStubs(fsNullPat, stubs, "patpkg/pub"),
+    SKJS.StubFound(
+      SKJS.FPath::create(SKJS.RootId::stub(0), "patpkg/dist/pub.d.ts"),
+    ),
+    "non-excluded subpath resolves via wildcard",
+  );
+  // More-specific null pattern overrides shorter "./*" wildcard.
+  SKJS.resolveStubs(fsNullPat, stubs, "patpkg/internal/sec") match {
+  | SKJS.StubError(msg) ->
+    SKTest.expectTrue(
+      msg.contains(
+        "Package subpath './internal/sec' is not defined by 'exports'",
+      ),
+      `unexpected error message: ${msg}`,
+    )
+  | other ->
+    SKTest.fail(`Expected StubError for null-excluded pattern, got ${other}`)
+  };
+
+  // 2. Multi-wildcard pattern in matchPathPattern is rejected.
+  SKTest.expectEq(
+    SKJS.matchPathPattern("./a/x/b/", "./a/*/b/*"),
+    None(),
+    "multi-wildcard pattern rejected",
+  );
+}
+
 module end;

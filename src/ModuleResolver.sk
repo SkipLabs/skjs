@@ -397,6 +397,7 @@ fun matchPathPattern(moduleName: String, pattern: String): ?String {
     if (moduleName == pattern) Some("") else None()
   } else {
     parts = pattern.split("*");
+    if (parts.size() != 2) return None();
     prefix = parts[0];
     suffix = parts[1];
     if (
@@ -487,6 +488,29 @@ private fun tryPackageTarget(
 ): ?FPath {
   boundaryStr = boundaryDir.toString();
   rootStr = rootDir.toString();
+  // If target ends with a JS extension (e.g. "./lib/foo.js" in exports
+  // `default`), map it to its sibling TS declaration/source file instead of
+  // returning the `.js` file itself (which `Files.sk` does not load).
+  if (hasJsLikeExtension(relTarget)) {
+    suffix = Path.extname(relTarget);
+    stripped = relTarget.stripSuffix(suffix);
+    exts = suffix match {
+    | ".mjs" -> Array[".d.mts", ".mts", ".d.ts", ".ts"]
+    | ".cjs" -> Array[".d.cts", ".cts", ".d.ts", ".ts"]
+    | _ -> Array[".d.ts", ".ts", ".tsx"]
+    };
+    for (ext in exts) {
+      candidate = stripped + ext;
+      absPath = Path.resolve(Path.join(pkgDir.toString(), candidate));
+      // Reject paths escaping the stub / node_modules directory (e.g. "../../outside.js").
+      if (!absPath.startsWith(boundaryStr)) continue;
+      if (fs.exists(absPath) && !fs.isDirectory(absPath)) {
+        relToRoot = Path.relativeTo{path => absPath, base => rootStr};
+        return Some(FPath::create(rootId, relToRoot))
+      }
+    };
+    return None()
+  };
   for (ext in Array[
     "",
     ".d.ts",
@@ -501,29 +525,10 @@ private fun tryPackageTarget(
     absPath = Path.resolve(Path.join(pkgDir.toString(), candidate));
     // Reject paths escaping the stub / node_modules directory (e.g. "../../outside.d.ts").
     if (!absPath.startsWith(boundaryStr)) continue;
+    if (!isTsFile(absPath)) continue;
     if (fs.exists(absPath) && !fs.isDirectory(absPath)) {
       relToRoot = Path.relativeTo{path => absPath, base => rootStr};
       return Some(FPath::create(rootId, relToRoot))
-    }
-  };
-  // If target ends with a JS extension (e.g. "./lib/foo.js" in exports `default`),
-  // map it to its sibling TS declaration/source file (matches TS behavior).
-  if (hasJsLikeExtension(relTarget)) {
-    suffix = Path.extname(relTarget);
-    stripped = relTarget.stripSuffix(suffix);
-    exts = suffix match {
-    | ".mjs" -> Array[".d.mts", ".mts", ".d.ts", ".ts"]
-    | ".cjs" -> Array[".d.cts", ".cts", ".d.ts", ".ts"]
-    | _ -> Array[".d.ts", ".ts", ".tsx"]
-    };
-    for (ext in exts) {
-      candidate = stripped + ext;
-      absPath = Path.resolve(Path.join(pkgDir.toString(), candidate));
-      if (!absPath.startsWith(rootStr)) continue;
-      if (fs.exists(absPath) && !fs.isDirectory(absPath)) {
-        relToRoot = Path.relativeTo{path => absPath, base => rootStr};
-        return Some(FPath::create(rootId, relToRoot))
-      }
     }
   };
   None()
@@ -629,27 +634,32 @@ private fun lookupExportsEntry(
       | None() -> void
       };
       // 2. Pattern match (keys containing a single '*'), preferring longest
-      //    matching prefix (matches Node/TS exports pattern specificity).
+      //    matching prefix, then longest suffix (matches Node/TS exports
+      //    pattern specificity). Always update the winner even if the entry
+      //    maps to `null`, so `"./internal/*": null` overrides `"./*"`.
       bestPrefixLen = -1;
+      bestSuffixLen = -1;
       bestTarget: ?String = None();
       for (pattern => entry in obj.value) {
         if (!pattern.contains("*")) continue;
         matchPathPattern(subpathKey, pattern) match {
         | Some(captured) ->
-          prefixLen = pattern.split("*")[0].length();
-          if (prefixLen > bestPrefixLen) {
-            resolveExportTarget(entry) match {
-            | Some(rawTarget) ->
-              !bestPrefixLen = prefixLen;
-              !bestTarget = Some(
-                if (rawTarget.contains("*")) {
-                  rawTarget.replace("*", captured)
-                } else {
-                  rawTarget
-                },
-              )
-            | None() -> void
-            }
+          parts = pattern.split("*");
+          prefixLen = parts[0].length();
+          suffixLen = parts[1].length();
+          if (
+            prefixLen > bestPrefixLen ||
+            (prefixLen == bestPrefixLen && suffixLen > bestSuffixLen)
+          ) {
+            !bestPrefixLen = prefixLen;
+            !bestSuffixLen = suffixLen;
+            !bestTarget = resolveExportTarget(entry).map(rawTarget ->
+              if (rawTarget.contains("*")) {
+                rawTarget.replace("*", captured)
+              } else {
+                rawTarget
+              }
+            )
           }
         | None() -> void
         }
@@ -713,6 +723,19 @@ fun resolvePackageInDir(
         tryPackageTarget(fs, rootId, rootDir, searchDir, pkgDir, target) match {
         | Some(fpath) -> return StubFound(fpath)
         | None() ->
+          // A JS-only package whose `exports` points to an existing JS runtime
+          // file (without a sibling `.d.ts`) has no bundled types; return
+          // `StubNotFound()` so `@types/<pkg>` fallback can still resolve it.
+          if (hasJsLikeExtension(target)) {
+            absJs = Path.resolve(Path.join(pkgDir.toString(), target));
+            if (
+              absJs.startsWith(searchDir.toString()) &&
+              fs.exists(absJs) &&
+              !fs.isDirectory(absJs)
+            ) {
+              return StubNotFound()
+            }
+          };
           return StubError(
             `Package subpath '${subpathKey}' in '${pkgName}' resolved to missing target '${target}'`,
           )
@@ -763,24 +786,29 @@ fun resolvePackageInDir(
   }
 }
 
-// Map a bare package name to its DefinitelyTyped `@types/` package name:
-//   - "foo"        -> Some("@types/foo")
-//   - "@scope/pkg" -> Some("@types/scope__pkg")
-//   - "@types/..." -> None() (already a @types package)
+// Map a bare package specifier (with optional subpath) to its DefinitelyTyped
+// `@types/` equivalent:
+//   - "foo"            -> Some("@types/foo")
+//   - "foo/sub"        -> Some("@types/foo/sub")
+//   - "@scope/pkg"     -> Some("@types/scope__pkg")
+//   - "@scope/pkg/sub" -> Some("@types/scope__pkg/sub")
+//   - "@types/..."     -> None() (already a @types package)
 fun atTypesPackageName(moduleName: String): ?String {
-  if (moduleName.startsWith("@types/")) return None();
-  if (moduleName.startsWith("@")) {
-    rest = moduleName.stripPrefix("@");
-    parts = rest.split("/");
-    if (parts.size() == 2 && parts[0] != "" && parts[1] != "") {
-      Some(`@types/${parts[0]}__${parts[1]}`)
-    } else {
-      None()
-    }
-  } else if (moduleName != "" && !moduleName.contains("/")) {
-    Some(`@types/${moduleName}`)
+  (pkgName, subpathKey) = splitBarePackageSpecifier(moduleName) match {
+  | Some(pair) -> pair
+  | None() -> return None()
+  };
+  if (pkgName.startsWith("@types/")) return None();
+  dtPkg = if (pkgName.startsWith("@")) {
+    parts = pkgName.stripPrefix("@").split("/");
+    `@types/${parts[0]}__${parts[1]}`
   } else {
-    None()
+    `@types/${pkgName}`
+  };
+  if (subpathKey == ".") {
+    Some(dtPkg)
+  } else {
+    Some(`${dtPkg}/${subpathKey.stripPrefix("./")}`)
   }
 }
 
@@ -796,17 +824,39 @@ fun isInNodeModules(fpath: FPath): Bool {
   fpath.relative.dirName.path.any(seg -> seg == "node_modules")
 }
 
-// Walk ancestor directories starting from `fromDir` up to `rootMap.projectRoot`
+// Find which loaded root owns `nmDir`: if `nmDir` is equal to or nested inside
+// an entry in `rootMap.importStubs` (e.g. `<projectRoot>/node_modules` or
+// `<stub>/foo/node_modules`), return the deepest matching `RootId::stub(i)` so
+// resolved `FPath`s match the keys loaded by `Files::create`. Otherwise return
+// `(RootId::project, rootMap.projectRoot)`.
+private fun findOwningRoot(
+  nmDir: DAbsolute,
+  rootMap: RootMap,
+): (RootId, DAbsolute) {
+  bestDepth = -1;
+  best: ?(RootId, DAbsolute) = None();
+  for (i => stubDir in rootMap.importStubs) {
+    if (isDirWithin(nmDir, stubDir)) {
+      depth = stubDir.path.size();
+      if (depth > bestDepth) {
+        !bestDepth = depth;
+        !best = Some((RootId::stub(i), stubDir))
+      }
+    }
+  };
+  best.default((RootId::project, rootMap.projectRoot))
+}
+
+// Walk ancestor directories starting from `fromDir` up to `walkBound`
 // (inclusive), checking `<ancestor>/node_modules/<moduleName>` at each level
 // and short-circuiting on the first `StubFound` or `StubError`.
 //
-// Bound: the walk stops at `rootMap.projectRoot` (rather than the filesystem
-// root) for predictability and because SKStore only loads files under the
-// project root and explicit `--import-stubs` roots. When an ancestor's
-// `node_modules` directory matches an entry in `rootMap.importStubs` (e.g.
-// `<projectRoot>/node_modules`), resolution uses that `RootId::stub(i)` so the
-// returned `FPath` matches the loaded stub key. Otherwise it uses
-// `RootId::project` relative to `projectRoot`.
+// Bound: for files inside `projectRoot`, the walk stops at `projectRoot`
+// (rather than the filesystem root) for predictability and because SKStore
+// only loads files under the project root and explicit `--import-stubs` roots.
+// For files inside an external `--import-stubs` root outside `projectRoot`,
+// the walk is bounded by that stub root so nested dependencies inside the stub
+// root (e.g. `<stub>/foo/node_modules/bar`) still resolve.
 fun resolveNodeModulesWalk(
   fs: Fs,
   fromDir: DPath,
@@ -815,34 +865,41 @@ fun resolveNodeModulesWalk(
 ): StubResolveResult {
   projectRoot = rootMap.projectRoot;
   absDir = fromDir.toAbsolute(rootMap);
-  if (!isDirWithin(absDir, projectRoot)) {
+  walkBound = if (isDirWithin(absDir, projectRoot)) {
+    projectRoot
+  } else if (!fromDir.rootId.isProject()) {
+    rootMap.get(fromDir.rootId)
+  } else {
     return StubNotFound()
   };
 
   nodeModulesRel = DRelative::create("node_modules");
+  dtModOpt = atTypesPackageName(moduleName);
   cur = absDir;
   loop {
-    nmDir = cur / nodeModulesRel;
-    if (fs.isDirectory(nmDir.toString())) {
-      // If this node_modules dir is also an explicit import-stubs root,
-      // resolve under that stub RootId so the FPath matches its loaded key.
-      (rootId, rootDir) = {
-        matched: ?(RootId, DAbsolute) = None();
-        for (i => stubDir in rootMap.importStubs) {
-          if (stubDir == nmDir) {
-            !matched = Some((RootId::stub(i), stubDir));
-            break void
+    if (cur.basename() != "node_modules") {
+      nmDir = cur / nodeModulesRel;
+      if (fs.isDirectory(nmDir.toString())) {
+        (rootId, rootDir) = findOwningRoot(nmDir, rootMap);
+        resolvePackageInDir(fs, rootId, rootDir, nmDir, moduleName) match {
+        | found @ StubFound _ -> return found
+        | err @ StubError _ -> return err
+        | StubNotFound() ->
+          // Probe @types/<pkg> at the same node_modules level before walking
+          // up to the parent ancestor (matches TypeScript's resolution order).
+          dtModOpt match {
+          | Some(dtMod) ->
+            resolvePackageInDir(fs, rootId, rootDir, nmDir, dtMod) match {
+            | found @ StubFound _ -> return found
+            | err @ StubError _ -> return err
+            | StubNotFound() -> void
+            }
+          | None() -> void
           }
-        };
-        matched.default((RootId::project, projectRoot))
-      };
-      resolvePackageInDir(fs, rootId, rootDir, nmDir, moduleName) match {
-      | found @ StubFound _ -> return found
-      | err @ StubError _ -> return err
-      | StubNotFound() -> void
+        }
       }
     };
-    if (cur == projectRoot || cur.isRoot()) {
+    if (cur == walkBound || cur.isRoot()) {
       break void
     };
     !cur = cur.parent()
