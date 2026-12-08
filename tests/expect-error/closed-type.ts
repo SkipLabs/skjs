@@ -816,31 +816,31 @@ interface UnexpandedBadClosedFields {
 // function declaration.
 // ============================================================================
 
-// @skjs-expect-error Closed<T> requires a statically known object type
 declare function acceptClosedCallPrim<T>(x: Closed<T>): T;
 
 function testGenericCallClosedPrim(): void {
+  // @skjs-expect-error Closed<T> requires a statically known object type
   const r = acceptClosedCallPrim(1);
 }
 
-// @skjs-expect-error Closed<T> requires an object type without index signatures
 declare function acceptClosedCallIndexed<T>(x: Closed<T>): T;
 
 function testGenericCallClosedIndexed(idx: { [k: string]: number }): void {
+  // @skjs-expect-error Closed<T> requires an object type without index signatures
   const r = acceptClosedCallIndexed(idx);
 }
 
-// @skjs-expect-error Closed<T> is not supported on array or tuple types
 declare function acceptClosedCallArray<T>(x: Closed<T>): T;
 
 function testGenericCallClosedArray(arr: number[]): void {
+  // @skjs-expect-error Closed<T> is not supported on array or tuple types
   const r = acceptClosedCallArray(arr);
 }
 
-// @skjs-expect-error Closed<T> requires a statically known object type
 declare function freezeClosedCallReturn<T>(x: T): Closed<T>;
 
 function testGenericCallClosedReturn(): void {
+  // @skjs-expect-error Closed<T> requires a statically known object type
   const r = freezeClosedCallReturn(1);
   const n: number = r;
 }

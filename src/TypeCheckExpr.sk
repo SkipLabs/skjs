@@ -9301,7 +9301,7 @@ extension class TypeChecker {
         | None() -> void
         | Some(cstr) ->
           tArg = targs[i];
-          cstrTy = (mutable Instantiate()).type(
+          cstrTy = (mutable Instantiate(Some(pos))).type(
             (tcenv.subst, this, frozenMap),
             cstr,
           );
@@ -9327,7 +9327,7 @@ extension class TypeChecker {
         }
       }
     };
-    !tfun = (mutable Instantiate()).fun_(
+    !tfun = (mutable Instantiate(Some(pos))).fun_(
       (tcenv.subst, this, frozenMap),
       tfun with {tparams => Array[]},
     );

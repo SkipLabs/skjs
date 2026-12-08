@@ -143,11 +143,32 @@ mutable base class ApplyType(
     insts.filterMap(inst -> this.inst(env, inst))
   }
 
+  overridable deferred mutable fun anchorClosedPos(
+    _env: this::Env,
+    _nameOpt: ?Name,
+    pos: PosRange,
+    _changed: Bool,
+  ): PosRange {
+    pos
+  }
+
   overridable deferred mutable fun inst(
     env: this::Env,
     inst: TInst,
   ): Result<TInst, TType> {
     inst match {
+    | TSInst(
+      name @ Name(namePos, "Closed"),
+      targs,
+    ) if (targs.targs.size() == 1) ->
+      mappedTargs = this.targs(env, targs);
+      anchoredPos = this.anchorClosedPos(
+        env,
+        Some(name),
+        namePos,
+        mappedTargs != targs,
+      );
+      Success(TSInst(Name(anchoredPos, "Closed"), mappedTargs))
     | TSInst(name, targs) -> Success(TSInst(name, this.targs(env, targs)))
     | tInter @ TInter _ -> tInter.map(x -> this.type(env, x))
     | TClosed(pos, inner) ->
@@ -156,7 +177,12 @@ mutable base class ApplyType(
       | Some(TClosed(_, innerInner)) -> innerInner
       | None() -> mapped
       };
-      Success(TClosed(pos, unwrapped))
+      Success(
+        TClosed(
+          this.anchorClosedPos(env, None(), pos, mapped != inner),
+          unwrapped,
+        ),
+      )
     | TAwaited(pos, inner) ->
       mapped = this.type(env, inner);
       unwrapped = mapped.getSingleAwaited() match {
@@ -210,8 +236,27 @@ mutable class RenameClauses() extends ApplyType {
   }
 }
 
-mutable class Instantiate() extends ApplyType {
+mutable class Instantiate(instantiateAt: ?PosRange = None()) extends ApplyType {
   type Env = (mutable Subst, TEnv, SortedMap<Id, TType>);
+
+  // Re-anchor builtin `Closed<T>` / `TClosed` to the generic call site when
+  // substituting type parameters changed its argument. Only the global builtin
+  // `Closed` alias and synthetic `TClosed` are re-anchored because user-defined
+  // `TSInst` names carry their declaring file for cross-module resolution.
+  mutable fun anchorClosedPos(
+    env: this::Env,
+    nameOpt: ?Name,
+    pos: PosRange,
+    changed: Bool,
+  ): PosRange {
+    if (!changed) return pos;
+    (subst, tenv, _) = env;
+    isBuiltinClosed = nameOpt match {
+    | Some(name) -> tenv.isBuiltinClosedAlias(subst.context, name)
+    | None() -> true
+    };
+    if (isBuiltinClosed) this.instantiateAt.default(pos) else pos
+  }
 
   mutable fun type_(env: this::Env, ty: TType): TType {
     !ty = ty.rawMap(

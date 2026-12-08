@@ -6399,6 +6399,18 @@ base class TEnv{
     tFields
   }
 
+  fun isBuiltinClosedAlias(context: mutable SKStore.Context, name: Name): Bool {
+    name.value == "Closed" &&
+      (this.maybeGetTypeDef(context, name) match {
+      | Some(td) ->
+        this.getTypeDefBody(context, td).value match {
+        | TAInst(Name(_, "SKJS_Closed"), bodyArgs) -> bodyArgs.size() == 1
+        | _ -> false
+        }
+      | None() -> false
+      })
+  }
+
   // Shallow, non-expanding validation of `Closed<inner>` / `SKJS_Closed<inner>`
   // at its reference site. Rejects arguments that are already concretely
   // invalid (`number`, `never`, `unknown`, arrays/tuples, indexed objects, or
