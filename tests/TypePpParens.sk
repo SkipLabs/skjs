@@ -376,4 +376,16 @@ fun testBrandEntriesOrderIndependentOfHash(): void {
   );
 }
 
+// TemplatePattern::render currently leaves control characters (\n, \r, \t, \0)
+// unescaped, which causes TypePp::out to crash with "unexpected character"
+// whenever such a template pattern is pretty-printed in a diagnostic.
+@test
+fun testTemplatePatternRenderControlChars(): void {
+  patNlTab = SKJS.TemplatePattern(Array["a\n", "\tb"], Array[SKJS.PHString()]);
+  patCrNul = SKJS.TemplatePattern(Array["a\r\0", ""], Array[SKJS.PHNumber()]);
+  // FIXME: raw control characters are not escaped by TemplatePattern::render.
+  SKTest.expectEq("`a\n${string}\tb`", patNlTab.render());
+  SKTest.expectEq("`a\r\0${number}`", patCrNul.render());
+}
+
 module end;
