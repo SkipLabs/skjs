@@ -3193,6 +3193,7 @@ base class TEnv{
       // alias recursion guard, and anchors errors at the outermost
       // instantiation site.
       inner = this.normalize(tcenvb, targs[0]);
+      this.validateClosedArgShallow(tcenvb, closedPos, inner);
       errPos = this.instantiateAt.default(closedPos);
       TType::closed(errPos, inner)
     | TAInst(Name(awaitedPos, "SKJS_Awaited"), targs) if (targs.size() == 1) ->
@@ -3367,6 +3368,20 @@ base class TEnv{
               selfTd,
               fillDefaults,
             )
+          };
+          if (
+            n.value == "Closed" &&
+            normTargs.size() == 1 &&
+            (selfTd match {
+            | Some(td) ->
+              this.getTypeDefBody(tcenvb.context, td).value match {
+              | TAInst(Name(_, "SKJS_Closed"), bodyArgs) -> bodyArgs.size() == 1
+              | _ -> false
+              }
+            | None() -> false
+            })
+          ) {
+            this.validateClosedArgShallow(tcenvb, n.pos, normTargs[0])
           }
         };
         TType::inst(n, TArgs(normTargs))
@@ -6382,6 +6397,113 @@ base class TEnv{
       call => Callability::fromSig(call),
     };
     tFields
+  }
+
+  // Shallow, non-expanding validation of `Closed<inner>` / `SKJS_Closed<inner>`
+  // at its reference site. Rejects arguments that are already concretely
+  // invalid (`number`, `never`, `unknown`, arrays/tuples, indexed objects, or
+  // unions containing such a concrete branch) even when never expanded (unused
+  // type aliases, unused parameters, ambient declarations, interface fields),
+  // while leaving aliases, intersections, and abstract type parameters
+  // unexpanded so #814's shallow semantics and generic signatures stay intact.
+  private fun validateClosedArgShallow(
+    tcenvb: mutable TCEnvBase,
+    closedPos: PosRange,
+    inner: TType,
+  ): void {
+    errPos = this.instantiateAt.default(closedPos);
+    // Priority order matches `closedObjectFrom` so expansion-time diagnostics
+    // emit the same message and deduplicate cleanly under `--keep-going`:
+    //   1. concrete non-object / top / bottom
+    //   2. concrete array / tuple / delayed array literal
+    //   3. concrete non-closed object with a declared (non-synthetic) index
+    hasNonObject =
+      inner.isBottom() ||
+      inner.clauses.any(clause ->
+        clause.vars.isEmpty() &&
+          (clause.stypes match {
+          | None() -> true
+          | Some(stypes) -> stypes.any(st -> !(st is TObject _))
+          })
+      );
+    if (hasNonObject) {
+      tcenvb.error(
+        Array[(errPos, "Closed<T> requires a statically known object type")],
+        SKJSCode(9033),
+      );
+      return void
+    };
+    hasArrayOrTuple =
+      inner.insts.any(inst ->
+        inst match {
+        | TSInst(Name(_, "Array"), TArgs(args)) if (args.size() == 1) -> true
+        | TSInst(Name(_, "ReadonlyArray"), TArgs(args)) if (args.size() == 1) ->
+          true
+        | TSInst(name, TArgs(args)) ->
+          tupleKind(name.value) match {
+          | Some(kind) -> kind.arity == args.size()
+          | None() -> false
+          }
+        | TArrayLit _ -> true
+        | _ -> false
+        }
+      ) ||
+      inner.clauses.any(clause ->
+        clause.vars.isEmpty() &&
+          (clause.stypes match {
+          | Some(stypes) ->
+            stypes.any(st ->
+              st match {
+              | obj @ TObject _ ->
+                obj.getBranches().any(b -> b.isArray == Some(true))
+              | _ -> false
+              }
+            )
+          | None() -> false
+          })
+      );
+    if (hasArrayOrTuple) {
+      tcenvb.error(
+        Array[(errPos, "Closed<T> is not supported on array or tuple types")],
+        SKJSCode(9033),
+      );
+      return void
+    };
+    hasDeclaredIndex = (idx: ?TField) ->
+      idx match {
+      | Some(i) -> !i.isSynthetic()
+      | None() -> false
+      };
+    hasIndexSig = inner.clauses.any(clause ->
+      clause.vars.isEmpty() &&
+        (clause.stypes match {
+        | Some(stypes) ->
+          stypes.any(st ->
+            st match {
+            | obj @ TObject _ ->
+              obj.getBranches().any(b ->
+                !b.isClosedObject() &&
+                  (hasDeclaredIndex(b.stringIndex) ||
+                    hasDeclaredIndex(b.numberIndex) ||
+                    hasDeclaredIndex(b.symbolIndex))
+              )
+            | _ -> false
+            }
+          )
+        | None() -> false
+        })
+    );
+    if (hasIndexSig) {
+      tcenvb.error(
+        Array[
+          (
+            errPos,
+            "Closed<T> requires an object type without index signatures",
+          ),
+        ],
+        SKJSCode(9033),
+      )
+    }
   }
 
   // Closed<T> (SKJS extension): close an object type by setting its string

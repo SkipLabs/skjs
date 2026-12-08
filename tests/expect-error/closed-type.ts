@@ -752,36 +752,59 @@ function testClosedWithMappedTypes(): void {
 // parameters unexpanded.
 // ============================================================================
 
+// @skjs-expect-error Closed<T> requires a statically known object type
 type UnexpandedBadClosedPrim = Closed<number>;
+// @skjs-expect-error Closed<T> requires a statically known object type
 type UnexpandedBadClosedNever = Closed<never>;
+// @skjs-expect-error Closed<T> requires a statically known object type
 type UnexpandedBadClosedUnknown = Closed<unknown>;
+// @skjs-expect-error Closed<T> requires an object type without index signatures
 type UnexpandedBadClosedStringIdx = Closed<{ [k: string]: number }>;
+// @skjs-expect-error Closed<T> requires an object type without index signatures
 type UnexpandedBadClosedNumIdx = Closed<{ [k: number]: number }>;
+// @skjs-expect-error Closed<T> requires an object type without index signatures
 type UnexpandedBadClosedSymIdx = Closed<{ [k: symbol]: number }>;
+// @skjs-expect-error Closed<T> requires an object type without index signatures
 type UnexpandedBadClosedPartialNever = Closed<{
   readonly a: number;
   readonly [k: string]: never;
 }>;
+// @skjs-expect-error Closed<T> is not supported on array or tuple types
 type UnexpandedBadClosedArray = Closed<number[]>;
+// @skjs-expect-error Closed<T> is not supported on array or tuple types
 type UnexpandedBadClosedROArray = Closed<readonly number[]>;
+// @skjs-expect-error Closed<T> is not supported on array or tuple types
 type UnexpandedBadClosedROArrayGeneric = Closed<ReadonlyArray<number>>;
+// @skjs-expect-error Closed<T> is not supported on array or tuple types
 type UnexpandedBadClosedTuple = Closed<[number, string]>;
+// @skjs-expect-error Closed<T> is not supported on array or tuple types
 type UnexpandedBadClosedROTuple = Closed<readonly [number, string]>;
+// @skjs-expect-error Closed<T> requires a statically known object type
 type UnexpandedBadClosedPrimUnion = Closed<{ a: number } | number>;
+// @skjs-expect-error Closed<T> is not supported on array or tuple types
 type UnexpandedBadClosedArrUnion = Closed<{ a: number } | number[]>;
+// @skjs-expect-error Closed<T> requires an object type without index signatures
 type UnexpandedBadClosedIdxUnion = Closed<
   { a: number } | { [k: string]: number }
 >;
+// @skjs-expect-error Closed<T> requires a statically known object type
 type UnexpandedBadClosedPrimAndArr = Closed<number | number[]>;
+// @skjs-expect-error Closed<T> requires a statically known object type
 type UnexpandedBadClosedPartialAbstract<T> = Closed<T | number>;
+// @skjs-expect-error Closed<T> requires a statically known object type
 type UnexpandedBadDirectClosed = SKJS_Closed<number>;
 
+// @skjs-expect-error Closed<T> requires a statically known object type
 function testUnusedBadClosedParam(x: Closed<number>): void {}
 
+// @skjs-expect-error Closed<T> requires a statically known object type
 declare function ambientBadClosedParam(x: Closed<number>): void;
 
 interface UnexpandedBadClosedFields {
+  // @skjs-expect-error Closed<T> requires a statically known object type
   readonly prim: Closed<number>;
+  // @skjs-expect-error Closed<T> is not supported on array or tuple types
   readonly arr: Closed<number[]>;
+  // @skjs-expect-error Closed<T> requires an object type without index signatures
   readonly idx: Closed<{ [k: string]: number }>;
 }
