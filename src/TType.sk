@@ -4758,6 +4758,8 @@ class TFields protected {
   // time access checks for `owner` and clear class identity. Own data fields
   // (`mayBeOmittedByCopy == false`) are left untouched; inherited private
   // methods belonging to a superclass stay `FAPrivate(superOwner)`.
+  // A class instance under construction is always a non-primitive object, so
+  // preserve `isNonPrimitive => true` when clearing `classIds`.
   fun forConstruction(owner: Name, inFieldInit: Bool): TFields {
     mapField = (field: TField) -> {
       if (!field.mayBeOmittedByCopy) return field;
@@ -4782,6 +4784,7 @@ class TFields protected {
       fields => this.fields.mapKeyed(mapField),
       symbolFields => this.symbolFields.mapKeyed(mapField),
       classIds => None(),
+      isNonPrimitive => true,
     }
   }
 
