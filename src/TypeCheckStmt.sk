@@ -1332,6 +1332,9 @@ extension class TypeChecker {
           SKJSCode(2016),
         )
       };
+      hasContentsContract =
+        !varType.isFieldFree() &&
+        varType.getSingleVar().isNone();
       for (binding in bindings) {
         tcenv.setExprType((binding.pat.pos, false, true), varType);
         this.bind(
@@ -1339,7 +1342,7 @@ extension class TypeChecker {
           kind,
           binding.pat,
           varType,
-          binding.type.isSome(),
+          binding.type.isSome() || hasContentsContract,
           true,
           false,
         )

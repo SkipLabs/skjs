@@ -1,7 +1,7 @@
-// Pinning tests for object field refinement invalidation on `for..of` loop
-// bindings: `bindLoopVar` currently passes `hasDeclaredContract = false`, so
-// `forgetObjectRefinements` skips `for (const/let o of objs)` bindings and
-// lets narrowed fields unsoundly survive calls and property writes.
+// Tests for object field refinement invalidation on `for..of` loop bindings:
+// `bindLoopVar` attaches a contents contract for non-field-free element types
+// so `forgetObjectRefinements` invalidates narrowed fields across calls and
+// property writes.
 
 interface Box {
   a: number | null;
@@ -14,7 +14,7 @@ export function forOfConstCallMutation(
   for (const o of objs) {
     if (o.a !== null) {
       mutate();
-      // Currently UNSOUNDLY accepted: `mutate()` may set `o.a = null`.
+      // @skjs-expect-error Type of returned value is not assignable to the function's return type
       return o.a;
     }
   }
@@ -25,7 +25,7 @@ export function forOfConstPropertyWrite(objs: Box[], alias: Box): number {
   for (const o of objs) {
     if (o.a !== null) {
       alias.a = null;
-      // Currently UNSOUNDLY accepted: `alias` may alias `o`.
+      // @skjs-expect-error Type of returned value is not assignable to the function's return type
       return o.a;
     }
   }
@@ -36,7 +36,7 @@ export function forOfLetCallMutation(objs: Box[], mutate: () => void): number {
   for (let o of objs) {
     if (o.a !== null) {
       mutate();
-      // Currently UNSOUNDLY accepted: `mutate()` may set `o.a = null`.
+      // @skjs-expect-error Type of returned value is not assignable to the function's return type
       return o.a;
     }
   }
@@ -50,7 +50,7 @@ export function forOfDestructuredCallMutation(
   for (const { box } of wrappers) {
     if (box.a !== null) {
       mutate();
-      // Currently UNSOUNDLY accepted: `mutate()` may set `box.a = null`.
+      // @skjs-expect-error Type of returned value is not assignable to the function's return type
       return box.a;
     }
   }
