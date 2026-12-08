@@ -1,0 +1,22 @@
+# Dynamic Buildkite CI entrypoint for skjs.
+#
+# Generates and uploads the pipeline via .buildkite/generate_pipeline.sh,
+# reusing bin/ci_classify_changes.sh (shared with CircleCI). Deployment-specific
+# queues, resource classes, image mirrors, and companion skip URL can be
+# injected via environment variables in the pipeline bootstrap.
+
+steps:
+  - label: ":pipeline: Generate CI pipeline"
+    key: setup
+    timeout_in_minutes: 10
+    agents:
+      queue: "${BUILDKITE_QUEUE_K8S:-default}"
+    image: "${CI_IMAGE_PREFIX:+${CI_IMAGE_PREFIX}/}skiplabs/skip:latest"
+    retry:
+      automatic:
+        - exit_status: -1
+          limit: 2
+    command: |
+      set -euo pipefail
+      .buildkite/generate_pipeline.sh > /tmp/buildkite-pipeline.yml
+      buildkite-agent pipeline upload --no-interpolation /tmp/buildkite-pipeline.yml
