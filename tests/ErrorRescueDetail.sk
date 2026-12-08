@@ -181,7 +181,7 @@ fun testSyntheticPosRangeNoneReanchors(): void {
     // Reuse a real project error's savedSubst/tenv and project fallback
     // positions, but construct an STRecType whose ty1/ty2 carry PosRange::none.
     nilPos = SKJS.PosRange::none;
-    ty1 = SKJS.TType::single(SKJS.TPrimValue(SKJS.TNum(), None(), nilPos));
+    ty1 = SKJS.TType::single(SKJS.TPrimNum::full(nilPos));
     ty2 = SKJS.TType::single(SKJS.TPrimString::full(nilPos));
     stErr = SKJS.STRecType(
       SKJS.STRecClauses(
