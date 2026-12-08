@@ -14,7 +14,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 
 const DEFAULT_TARGETS = ["examples/src"];
@@ -131,6 +130,37 @@ export function diffBaseline(results, baseline) {
   return { newCandidates, baselined, stale };
 }
 
+export function normalizeReason(detail) {
+  const firstLine = (detail || "").split(/\r?\n/)[0].trim().replace(/\s+/g, " ");
+  if (!firstLine) return "(no detail)";
+  return firstLine
+    .replace(/(?:\/[^\s():]+)+\.tsx?/g, "<file>")
+    .replace(/\(line \d+, col \d+\)/g, "(line <n>, col <n>)")
+    .replace(/\[\d+,\d+\)/g, "[<span])")
+    .replace(/\|/g, "\\|")
+    .slice(0, 140);
+}
+
+export function summarizeTopReasons(results, limit = 10) {
+  const grouped = new Map();
+  for (const r of results) {
+    if (r.classification !== "unsupported" && r.classification !== "inconclusive") {
+      continue;
+    }
+    const reason = normalizeReason(r.detail);
+    const key = `${r.classification}\0${reason}`;
+    const prev = grouped.get(key);
+    if (prev) {
+      prev.count += 1;
+    } else {
+      grouped.set(key, { classification: r.classification, reason, count: 1 });
+    }
+  }
+  return [...grouped.values()]
+    .sort((a, b) => b.count - a.count || a.reason.localeCompare(b.reason))
+    .slice(0, limit);
+}
+
 export function renderMarkdownReport(report) {
   const { counts, skipped, diff, targets } = report;
   const lines = [
@@ -174,6 +204,17 @@ export function renderMarkdownReport(report) {
       lines.push(
         `- \`${s.file}\`: baseline expected \`${s.expected.skjs} / ${s.expected.tscert}\`, observed \`${actualDesc}\``,
       );
+    }
+    lines.push("");
+  }
+
+  const topReasons = summarizeTopReasons(report.results);
+  if (topReasons.length > 0) {
+    lines.push("### Top Unsupported / Inconclusive Reasons", "");
+    lines.push("| Count | Classification | Reason |");
+    lines.push("| ---: | --- | --- |");
+    for (const item of topReasons) {
+      lines.push(`| ${item.count} | \`${item.classification}\` | ${item.reason} |`);
     }
     lines.push("");
   }
@@ -279,11 +320,16 @@ function resolveTscertBin(explicitBin, cwd) {
   return bin;
 }
 
-function runBatch(tscertBin, files, projectPath, stepLimit, cwd) {
+export function buildBatchArgs(files, projectPath) {
   const args = ["--batch", ...files];
   if (projectPath) {
     args.push("--project", projectPath);
   }
+  return args;
+}
+
+function runBatch(tscertBin, files, projectPath, stepLimit, cwd) {
+  const args = buildBatchArgs(files, projectPath);
   const env = {
     ...process.env,
     TSCERT_STEP_LIMIT: String(stepLimit),
@@ -318,6 +364,16 @@ function runSelftest() {
   assert.equal(inferSkjsVerdict("  // @ts-expect-error bad\nconst x: number = 'a';"), "reject");
   assert.equal(inferSkjsVerdict("// @skjs-expect-warning warn\nconst x = 1;"), "accept");
   assert.equal(inferSkjsVerdict("// @skjs-expect-error-line2 detail\nconst x = 1;"), "accept");
+
+  // Batch CLI arguments (omit --project for standalone files so TScert uses
+  // its built-in per-file strict snapshot rather than an empty temp tsconfig).
+  assert.deepEqual(buildBatchArgs(["a.ts", "b.ts"], null), ["--batch", "a.ts", "b.ts"]);
+  assert.deepEqual(buildBatchArgs(["a.ts"], "tsconfig.json"), [
+    "--batch",
+    "a.ts",
+    "--project",
+    "tsconfig.json",
+  ]);
 
   // Batch output parsing
   const parsed = parseBatchOutput(
@@ -401,17 +457,54 @@ function runSelftest() {
   assert.equal(diff.stale.length, 1);
   assert.equal(diff.stale[0].file, "c.ts");
 
+  // Reason normalization & top-reason grouping
+  assert.equal(
+    normalizeReason("gate: TypeScript did not load /home/runner/work/skjs/examples/src/a.ts (line 8, col 3)"),
+    "gate: TypeScript did not load <file> (line <n>, col <n>)",
+  );
+  const topReasons = summarizeTopReasons([
+    {
+      classification: "unsupported",
+      detail: "gate: TypeScript did not load /a/b.ts (line 1, col 2)",
+    },
+    {
+      classification: "unsupported",
+      detail: "gate: TypeScript did not load /a/c.ts (line 9, col 4)",
+    },
+    {
+      classification: "inconclusive",
+      detail: "timeout after 30s",
+    },
+    {
+      classification: "agree-accept",
+      detail: "ignored",
+    },
+  ]);
+  assert.equal(topReasons.length, 2);
+  assert.equal(topReasons[0].count, 2);
+  assert.equal(topReasons[0].classification, "unsupported");
+
   // Markdown rendering
   const md = renderMarkdownReport({
     targets: ["examples/src"],
-    results,
+    results: [
+      ...results,
+      {
+        file: "d.ts",
+        skjs: "accept",
+        tscertStatus: "unsupported",
+        classification: "unsupported",
+        detail: "gate: top-level statement outside the fragment (ExportDeclaration) (line 10, col 1)",
+      },
+    ],
     skipped: [],
-    counts: { "soundness-audit-candidate": 2, "agree-accept": 1 },
+    counts: { "soundness-audit-candidate": 2, "agree-accept": 1, unsupported: 1 },
     diff,
   });
   assert.ok(md.includes("TScert Advisory Audit Summary"));
   assert.ok(md.includes("`b.ts`"));
   assert.ok(md.includes("Stale Baseline Entries"));
+  assert.ok(md.includes("Top Unsupported / Inconclusive Reasons"));
 
   console.log("devtools/run-tscert.mjs: selftest passed");
 }
@@ -425,7 +518,7 @@ function main() {
         "",
         "Options:",
         "  --tscert-bin <path>      Explicit tscert binary (default: devtools/tscert.sh --print-bin)",
-        "  --project <path>         tsconfig.json or project dir (default: generated strict tsconfig)",
+        "  --project <path>         Optional tsconfig.json or project dir (omit for standalone files)",
         "  --baseline <path>        Optional baseline JSON manifest",
         "  --write-json <path>      Write full JSON report to path",
         "  --write-markdown <path>  Write Markdown summary to path",
@@ -457,94 +550,69 @@ function main() {
     }
   }
 
-  let tempProjectDir = null;
-  let projectPath = opts.project;
-  if (!projectPath) {
-    tempProjectDir = fs.mkdtempSync(path.join(os.tmpdir(), "skjs-tscert-project-"));
-    projectPath = path.join(tempProjectDir, "tsconfig.json");
-    fs.writeFileSync(
+  // When --project is omitted, TScert creates its own isolated per-file strict
+  // snapshot tsconfig (`strict: true, target: "es2022"`). Passing an empty
+  // temp tsconfig in os.tmpdir() causes TypeScript to load zero repo files.
+  const projectPath = opts.project;
+  const tscertBin = resolveTscertBin(opts.tscertBin, cwd);
+  const results = [];
+
+  for (let i = 0; i < eligible.length; i += opts.batchSize) {
+    const chunk = eligible.slice(i, i + opts.batchSize);
+    const { bySource } = runBatch(
+      tscertBin,
+      chunk.map((c) => c.file),
       projectPath,
-      JSON.stringify(
-        {
-          compilerOptions: {
-            strict: true,
-            target: "es2022",
-            module: "esnext",
-            moduleResolution: "bundler",
-            noEmit: true,
-          },
-        },
-        null,
-        2,
-      ) + "\n",
+      opts.stepLimit,
+      cwd,
     );
-  }
 
-  try {
-    const tscertBin = resolveTscertBin(opts.tscertBin, cwd);
-    const results = [];
-
-    for (let i = 0; i < eligible.length; i += opts.batchSize) {
-      const chunk = eligible.slice(i, i + opts.batchSize);
-      const { bySource } = runBatch(
-        tscertBin,
-        chunk.map((c) => c.file),
-        projectPath,
-        opts.stepLimit,
-        cwd,
-      );
-
-      for (const item of chunk) {
-        const rec = bySource.get(item.file) || null;
-        const classification = classifyResult(item.skjs, rec);
-        results.push({
-          file: item.file,
-          skjs: item.skjs,
-          tscertStatus: rec ? rec.status : "error",
-          phase: rec ? rec.phase || null : null,
-          classification,
-          detail: rec ? rec.detail || "" : "no verdict returned by tscert",
-          units: rec ? summarizeUnits(rec.units) : null,
-        });
-      }
-    }
-
-    const counts = {};
-    for (const r of results) {
-      counts[r.classification] = (counts[r.classification] || 0) + 1;
-    }
-
-    let baseline = null;
-    if (opts.baseline) {
-      baseline = JSON.parse(fs.readFileSync(path.resolve(cwd, opts.baseline), "utf8"));
-    }
-    const diff = diffBaseline(results, baseline);
-
-    const report = {
-      generatedAt: new Date().toISOString(),
-      targets: opts.targets,
-      counts,
-      skipped,
-      diff,
-      results,
-    };
-
-    const markdown = renderMarkdownReport(report);
-    if (opts.writeJson) {
-      fs.mkdirSync(path.dirname(path.resolve(cwd, opts.writeJson)), { recursive: true });
-      fs.writeFileSync(path.resolve(cwd, opts.writeJson), JSON.stringify(report, null, 2) + "\n");
-    }
-    if (opts.writeMarkdown) {
-      fs.mkdirSync(path.dirname(path.resolve(cwd, opts.writeMarkdown)), { recursive: true });
-      fs.writeFileSync(path.resolve(cwd, opts.writeMarkdown), markdown + "\n");
-    }
-
-    console.log(markdown);
-  } finally {
-    if (tempProjectDir) {
-      fs.rmSync(tempProjectDir, { recursive: true, force: true });
+    for (const item of chunk) {
+      const rec = bySource.get(item.file) || null;
+      const classification = classifyResult(item.skjs, rec);
+      results.push({
+        file: item.file,
+        skjs: item.skjs,
+        tscertStatus: rec ? rec.status : "error",
+        phase: rec ? rec.phase || null : null,
+        classification,
+        detail: rec ? rec.detail || "" : "no verdict returned by tscert",
+        units: rec ? summarizeUnits(rec.units) : null,
+      });
     }
   }
+
+  const counts = {};
+  for (const r of results) {
+    counts[r.classification] = (counts[r.classification] || 0) + 1;
+  }
+
+  let baseline = null;
+  if (opts.baseline) {
+    baseline = JSON.parse(fs.readFileSync(path.resolve(cwd, opts.baseline), "utf8"));
+  }
+  const diff = diffBaseline(results, baseline);
+
+  const report = {
+    generatedAt: new Date().toISOString(),
+    targets: opts.targets,
+    counts,
+    skipped,
+    diff,
+    results,
+  };
+
+  const markdown = renderMarkdownReport(report);
+  if (opts.writeJson) {
+    fs.mkdirSync(path.dirname(path.resolve(cwd, opts.writeJson)), { recursive: true });
+    fs.writeFileSync(path.resolve(cwd, opts.writeJson), JSON.stringify(report, null, 2) + "\n");
+  }
+  if (opts.writeMarkdown) {
+    fs.mkdirSync(path.dirname(path.resolve(cwd, opts.writeMarkdown)), { recursive: true });
+    fs.writeFileSync(path.resolve(cwd, opts.writeMarkdown), markdown + "\n");
+  }
+
+  console.log(markdown);
 }
 
 main();
