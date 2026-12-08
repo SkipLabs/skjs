@@ -844,3 +844,15 @@ function testGenericCallClosedReturn(): void {
   const r = freezeClosedCallReturn(1);
   const n: number = r;
 }
+
+declare function acceptClosedCallArrayLit<T>(x: Closed<T>): T;
+
+function testGenericCallClosedArrayLiteral(): void {
+  // @skjs-expect-error A type projection or expansion could not be established without changing inference; add an explicit type annotation
+  const r = acceptClosedCallArrayLit([1, 2]);
+}
+
+function testGenericCallClosedObjectWithArrayField(): void {
+  const r = acceptClosedCallArrayLit({ a: [1, 2] });
+  const xs: number[] = r.a;
+}
