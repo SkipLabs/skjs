@@ -2840,6 +2840,9 @@ extension class TypeChecker {
         idxSType,
       )
     };
+    if (accessKind is AKLValue _) {
+      ArrayLitTyping::invalidateFreshForWrite(tcenv, this, objType2)
+    };
     baseStypes = if (objType2.isBottom() && tcenv.inOverloadTrial) {
       // Inside an overload trial, member access on a `never` receiver (a
       // parameter narrowed to never in a branch unreachable through this
@@ -5125,6 +5128,11 @@ extension class TypeChecker {
           // Under mostPrecise the element types are already precise, so fresh
           // literal tracking would be redundant.
           arr.map(x -> if (mostPrecise) None() else this.freshLiteralType(x)),
+          // Track which elements were written as direct primitive literals even
+          // under mostPrecise so readonly tuple inference widens fresh literals
+          // in base-type positions while preserving non-fresh literal elements
+          // (`two: 2`, `2 as const`).
+          arr.map(x -> this.directLiteralSType(x).isSome()),
         )
       }
 
@@ -7818,6 +7826,7 @@ extension class TypeChecker {
               inner.pos,
               restElts,
               restElts.map(_ -> None()),
+              restElts.map(_ -> false),
             )
           }
         };

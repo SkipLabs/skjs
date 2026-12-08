@@ -604,3 +604,214 @@ function roAliasedMutationOutOfConstraint(): void {
   // @skjs-expect-error Type is not assignable to the assignment target's type
   arr[0] = 99;
 }
+
+// Mutating a literal numeric index on an uncommitted `let` array literal
+// invalidates its fresh literal elements (`freshElts`): subsequent tuple,
+// array, or readonly-tuple-constrained uses must not treat the mutated slot as
+// still holding its initial literal value.
+function mutatedLetArrayLitToTuple(): void {
+  let arr = [2, 3];
+  arr[0] = 99;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  const bad: [2, 3] = arr;
+}
+function mutatedLetArrayLitWrongKind(): void {
+  let arr = [2, 3];
+  arr[0] = "oops";
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  const bad: [2, 3] = arr;
+}
+function mutatedLetArrayLitToArray(): void {
+  let arr = [2, 3];
+  arr[0] = 99;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  const bad: (2 | 3)[] = arr;
+}
+function mutatedLetArrayLitToReadonlyConstraint(): void {
+  let arr = [2, 3];
+  arr[0] = 99;
+  // @skjs-expect-error Argument is not assignable to the parameter's type
+  const r: [2, 3] = roUnionLit(arr);
+}
+function mutatedLetArrayLitNestedAlias(): void {
+  let arr = [2, 3];
+  const outer = [arr];
+  arr[0] = 99;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  const bad: [[2, 3]] = outer;
+}
+// Preservation: valid widened uses after a numeric-index write stay accepted.
+function mutatedLetArrayLitValidUses(): void {
+  let a1 = [2, 3];
+  a1[0] = 99;
+  a1.push(100);
+
+  let a2 = [2, 3];
+  a2[0] = 99;
+  const okTuple: [number, number] = a2;
+
+  let a3 = [2, 3];
+  a3[0] = 99;
+  const okArr: number[] = a3;
+}
+
+// Non-fresh literal elements (`two: 2`, `2 as const`, `a: "a"`, `t: true`,
+// `one: 1n`) under a readonly tuple constraint with base-type positions should
+// stay narrow (matching tsc), while direct fresh literals (`5`, `"b"`, `false`,
+// `2n`) widen to their base primitive types.
+declare function roNumPair<K extends readonly [number, number]>(x: K): K;
+declare function roStrPair<K extends readonly [string, string]>(x: K): K;
+declare function roBoolPair<K extends readonly [boolean, boolean]>(x: K): K;
+declare function roBigPair<K extends readonly [bigint, bigint]>(x: K): K;
+declare function roTplPair<K extends readonly [`#${string}`, number]>(x: K): K;
+
+function roNonFreshNumberVar(): void {
+  const two: 2 = 2;
+  const r = roNumPair([two, 5]);
+  const ok: [2, number] = r;
+}
+function roNonFreshNumberVarLet(): void {
+  const two: 2 = 2;
+  let r = roNumPair([two, 5]);
+  const ok: [2, number] = r;
+}
+function roNonFreshAsConstLet(): void {
+  let r = roNumPair([2 as const, 5]);
+  const ok: [2, number] = r;
+}
+function roNonFreshStringVar(): void {
+  const a: "a" = "a";
+  const r = roStrPair([a, "b"]);
+  const ok: ["a", string] = r;
+}
+function roNonFreshBoolVar(): void {
+  const t: true = true;
+  const r = roBoolPair([t, false]);
+  const ok: [true, boolean] = r;
+}
+function roNonFreshBigIntVar(): void {
+  const one: 1n = 1n;
+  const r = roBigPair([one, 2n]);
+  const ok: [1n, bigint] = r;
+}
+function roFreshSecondElementStillWidens(): void {
+  const two: 2 = 2;
+  const r = roNumPair([two, 5]);
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  // @skjs-expect-error-line2 Full type 'number'
+  const bad: [2, 5] = r;
+}
+function roNonFreshUnionAndTemplateVars(u: 0 | 2, s: `#${string}`): void {
+  const r1: [0 | 2, number] = roNumPair([u, 5]);
+  const r2: [`#${string}`, string] = roStrPair([s, "hi"]);
+  const r3 = roTplPair(["#abc", 5]);
+  const r3Ok: ["#abc", number] = r3;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  // @skjs-expect-error-line2 Full type 'number'
+  // @skjs-expect-error-line3 is not assignable to specific type '5'
+  const r3Bad: ["#abc", 5] = r3;
+}
+
+// Nested union-of-tuples under a readonly outer tuple constraint:
+//   - Different-arity inner union arms (`readonly [0 | 2] | readonly [4 | 6, 5 | 7]`)
+//   - Same-arity inner union arms with per-arm literal expectations
+//     (`readonly [0 | 2, number] | readonly [number, 1 | 3]`)
+//   - Mixed readonly/mutable inner union (`readonly [0 | 2, 1 | 3] | [4 | 6, 5 | 7]`)
+//     where the readonly arm narrows and the mutable arm commits to that arm's
+//     element types (staying wide for soundness).
+declare function roNestedDiffArity<
+  K extends readonly [readonly [0 | 2] | readonly [4 | 6, 5 | 7]],
+>(x: K): K;
+declare function roNestedSameArityMixedLit<
+  K extends readonly [readonly [0 | 2, number] | readonly [number, 1 | 3]],
+>(x: K): K;
+declare function roNestedMixedMut<
+  K extends readonly [readonly [0 | 2, 1 | 3] | [4 | 6, 5 | 7]],
+>(x: K): K;
+
+function roNestedDiffArityFirstArm(): void {
+  const r = roNestedDiffArity([[2]]);
+  const ok: [[2]] = r;
+}
+function roNestedDiffAritySecondArm(): void {
+  const r = roNestedDiffArity([[6, 7]]);
+  const ok: [[6, 7]] = r;
+}
+function roNestedDiffArityRejectCrossProduct(): void {
+  // @skjs-expect-error Argument is not assignable to the parameter's type
+  const bad = roNestedDiffArity([[2, 7]]);
+}
+function roNestedSameArityMixedLitInference(): void {
+  const r1 = roNestedSameArityMixedLit([[2, 5]]);
+  const ok1: [[2, number]] = r1;
+  const r2 = roNestedSameArityMixedLit([[5, 3]]);
+  const ok2: [[number, 3]] = r2;
+}
+function roNestedMixedMutReadonlyArm(): void {
+  const r = roNestedMixedMut([[2, 3]]);
+  const ok: [[2, 3]] = r;
+}
+function roNestedMixedMutMutableArmStaysWide(): void {
+  const r = roNestedMixedMut([[6, 7]]);
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  const tooNarrow: [[6, 7]] = r;
+  const wide: [[4 | 6, 5 | 7]] = r;
+}
+
+// Object literals with synthetic index signatures inside tuple-constrained
+// generics (`readonly [{ [k: string]: number }]` and `[{ [k: string]: number }]`):
+// Case 2a' must pass `boundBeforeConstraint` to `subst.grow` so synthetic
+// indexes freshly bound by the constraint check are sealed into real indexes
+// instead of stripped.
+declare function roIdxTuple<K extends readonly [{ [k: string]: number }]>(
+  x: K,
+): K;
+declare function mutIdxTuple<K extends [{ [k: string]: number }]>(x: K): K;
+
+function roIdxTupleFreshObjLit(): void {
+  const r = roIdxTuple([{ a: 1 }]);
+  const okIdx: [{ [k: string]: number }] = r;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  const badLit: [{ a: 1 }] = r;
+}
+function mutIdxTupleFreshObjLit(): void {
+  const r = mutIdxTuple([{ a: 1 }]);
+  const okIdx: [{ [k: string]: number }] = r;
+  // Mutable outer tuple allows `x[0] = { b: 2 }`, so `a` cannot be guaranteed.
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  const badProp: [{ a: number }] = r;
+}
+
+// Additional edge cases: explicit type arguments, null/undefined elements,
+// negative/string/boolean/bigint literal positions, and mutated `const` array
+// literal passed to a readonly tuple constraint.
+declare function roNullablePair<
+  K extends readonly [number | null, string | undefined],
+>(x: K): K;
+declare function roPrimLitQuad<
+  K extends readonly [-5 | 5, "a" | "b", true | "yes", 1n | 2n],
+>(x: K): K;
+
+function roExplicitTypeArgs(): void {
+  const ok: [2, 3] = roUnionLit<[2, 3]>([2, 3]);
+  // @skjs-expect-error Argument is not assignable to the parameter's type
+  const bad = roUnionLit<[2, 3]>([0, 1]);
+}
+function roNullableElements(): void {
+  const n1: [null, undefined] = roNullablePair([null, undefined]);
+  const n2 = roNullablePair([5, "a"]);
+  const n2Ok: [number, string] = n2;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  // @skjs-expect-error-line2 Full type 'number'
+  // @skjs-expect-error-line3 is not assignable to specific type '5'
+  const n2Bad: [5, "a"] = n2;
+}
+function roAllPrimitiveLiteralKinds(): void {
+  const p: [-5, "a", true, 1n] = roPrimLitQuad([-5, "a", true, 1n]);
+}
+function mutatedConstArrayLitRejectedByReadonlyConstraint(): void {
+  const arr = [2, 3];
+  arr[0] = 0;
+  // @skjs-expect-error Argument is not assignable to the parameter's type
+  const bad = roUnionLit(arr);
+}

@@ -171,12 +171,13 @@ mutable base class ApplyType(
         TAssignMerge(pos, this.type(env, target), this.type(env, sources)),
       )
     | tvar @ TVar _ -> Success(tvar.mapConstraints(ty -> this.type(env, ty)))
-    | TArrayLit(selector, tupleElts, freshElts) ->
+    | TArrayLit(selector, tupleElts, freshElts, directFreshLits) ->
       Success(
         TArrayLit(
           selector,
           tupleElts.map(ty -> this.type(env, ty)),
           freshElts.map(opt -> opt.map(ty -> this.type(env, ty))),
+          directFreshLits,
         ),
       )
     }
@@ -236,7 +237,7 @@ mutable class EscapingTypeParams(
     for (inst in ty.insts) {
       inst match {
       | tv @ TVar _ -> this.boundType(subst, subst.snapshot().peekRaw(tv))
-      | TArrayLit(selector, _, _) ->
+      | TArrayLit(selector, _, _, _) ->
         this.boundType(subst, selector.peekSnapshot(subst.snapshot()))
       // Named arguments and intersections are traversed by rawMap below.
       | _ -> void
@@ -321,12 +322,13 @@ mutable class StripSyntheticIndexes(
         TAssignMerge(pos, this.type(env, target), this.type(env, sources)),
       )
     | tvar @ TVar _ -> Success(tvar.mapConstraints(ty -> this.type(env, ty)))
-    | TArrayLit(selector, tupleElts, freshElts) ->
+    | TArrayLit(selector, tupleElts, freshElts, directFreshLits) ->
       Success(
         TArrayLit(
           selector,
           tupleElts.map(ty -> this.type(env, ty)),
           freshElts.map(opt -> opt.map(ty -> this.type(env, ty))),
+          directFreshLits,
         ),
       )
     }

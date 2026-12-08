@@ -486,10 +486,12 @@ class TType private {
     selector: ArrayLiteralSelector,
     tupleElts: Array<TType>,
     freshElts: Array<?TType>,
+    directFreshLits: ?Array<Bool> = None(),
   ): TType {
+    freshFlags = directFreshLits.default(freshElts.map(f -> f.isSome()));
     TType::create(
       selector.pos(),
-      TInsts::single(TArrayLit(selector, tupleElts, freshElts)),
+      TInsts::single(TArrayLit(selector, tupleElts, freshElts, freshFlags)),
       Clauses::empty(),
     )
   }
@@ -5842,6 +5844,16 @@ class ArrayLiteralSelector private (
   fun commit(owner: mutable Subst, tenv: TEnv, type: TType): void {
     owner.grow(tenv, this.binding, type, Covariant())
   }
+
+  // Marks the literal's fresh primitive element types as stale after an
+  // element-index write (`arr[0] = ...`) while uncommitted.
+  fun invalidateFresh(owner: mutable Subst): void {
+    owner.invalidateFresh(this.binding)
+  }
+
+  fun isFreshInvalidated(owner: readonly Subst): Bool {
+    owner.isFreshInvalidated(this.binding)
+  }
 }
 
 /* Array literal with delayed typing.
@@ -5851,11 +5863,17 @@ class ArrayLiteralSelector private (
  * None otherwise. Such "fresh" literals are kept on the side so that
  * committing the array literal against a target that demands literal precision
  * (a literal type, or an inference variable constrained by one) can check the
- * precise type, while every other exit widens to tupleElts[i] as before. */
+ * precise type, while every other exit widens to tupleElts[i] as before.
+ * `directFreshLits[i]` records whether element i was written as a direct
+ * primitive literal expression (even under `mostPrecise`, where `freshElts`
+ * is `None()`), distinguishing fresh literals (`5`) that widen in non-literal
+ * positions from non-fresh literal-typed expressions (`two: 2`, `2 as const`)
+ * that stay narrow. */
 class TArrayLit(
   selector: ArrayLiteralSelector,
   tupleElts: Array<TType>,
   freshElts: Array<?TType>,
+  directFreshLits: Array<Bool>,
 ) extends TInst {}
 
 /* Unexpanded named type */

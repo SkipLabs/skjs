@@ -255,11 +255,13 @@ class ArrayLitTyping() {
     pos: PosRange,
     elementTypes: Array<TType>,
     freshElts: Array<?TType>,
+    directFreshLits: Array<Bool>,
   ): TType {
     invariant(!elementTypes.isEmpty());
     invariant(elementTypes.size() == freshElts.size());
+    invariant(elementTypes.size() == directFreshLits.size());
     selector = ArrayLiteralSelector::create(tcenv.subst, pos);
-    TType::arrayLit(selector, elementTypes, freshElts)
+    TType::arrayLit(selector, elementTypes, freshElts, Some(directFreshLits))
   }
 
   // True when checking against `target` should keep a fresh literal precise:
@@ -322,8 +324,8 @@ class ArrayLitTyping() {
   }
 
   // The type to check element i against `target`: its precise fresh literal
-  // type when the target demands literal precision, the widened element type
-  // otherwise.
+  // type when the target demands literal precision and freshness has not been
+  // invalidated by an element write, the widened element type otherwise.
   static private fun effectiveElt(
     subst: mutable Subst,
     tenv: TEnv,
@@ -331,6 +333,9 @@ class ArrayLitTyping() {
     i: Int,
     target: TType,
   ): TType {
+    if (arrLit.selector.isFreshInvalidated(subst)) {
+      return arrLit.tupleElts[i]
+    };
     arrLit.freshElts[i] match {
     | Some(precise) ->
       if (ArrayLitTyping::targetExpectsLiteral(subst, tenv, target)) {
@@ -354,6 +359,7 @@ class ArrayLitTyping() {
     // target, which is expensive for large unions and wasted when nothing is
     // fresh.
     keepFresh =
+      !arrLit.selector.isFreshInvalidated(subst) &&
       arrLit.freshElts.any(f -> f.isSome()) &&
       ArrayLitTyping::targetExpectsLiteral(subst, tenv, target);
     eltType = TType::bottom(arrLit.selector.pos());
@@ -394,6 +400,32 @@ class ArrayLitTyping() {
       arrayTy = ArrayLitTyping::arrayLitToArrayTType(tcenv.subst, tenv, arrLit);
       ArrayLitTyping::arrayLitCommitType(tcenv.subst, tenv, arrLit, arrayTy);
       arrayTy
+    }
+  }
+
+  // Invalidates fresh literal element precision on any uncommitted array
+  // literal at the head of `ty` when writing through an element index
+  // (`arr[0] = ...`), so subsequent tuple/array checks read the actual
+  // mutated `tupleElts` rather than stale `freshElts`.
+  static fun invalidateFreshForWrite(
+    tcenv: mutable TCEnv,
+    tenv: TEnv,
+    ty: TType,
+  ): void {
+    for (inst in ty.insts) {
+      inst match {
+      | arrLit @ TArrayLit _ ->
+        if (
+          ArrayLitTyping::arrayLitCommittedType(
+            tcenv.subst,
+            tenv,
+            arrLit,
+          ) is None()
+        ) {
+          arrLit.selector.invalidateFresh(tcenv.subst)
+        }
+      | _ -> void
+      }
     }
   }
 
@@ -525,63 +557,38 @@ class ArrayLitTyping() {
         eltTy,
       ) match {
       | Some(innerLit) ->
-        // Nested uncommitted array literal: if `targetElt` is a single tuple
-        // of matching arity, try inferring the inner literal's own element
-        // types first when every tuple branch is readonly (for nested readonly
-        // tuples like `readonly [readonly [0 | 2, 1 | 3]]`), skipping directly
-        // to contextual widening (`checkTupleTarget`) when the inner position
-        // is mutable (avoiding wasted whole-tuple invariant checks under
-        // frozen candidates).
-        innerTargetOpt = targetElt
-          .getSTypes(subst, tenv, Covariant())
-          .flatMap(stypes ->
-            stypes.getSingleTuple(subst, tenv).flatMap(innerTargets ->
-              if (innerTargets.size() == innerLit.tupleElts.size()) {
-                isReadonly = stypes.all(stype ->
-                  stype match {
-                  | obj @ TObject _ ->
-                    obj.getBranches().all(fields -> fields.isReadonlyTuple())
-                  | _ -> false
-                  }
-                );
-                Some((innerTargets, isReadonly))
-              } else {
-                None()
-              }
-            )
-          );
-        innerTargetOpt match {
-        | Some((innerTargets, isReadonly)) ->
-          inferredOpt = if (isReadonly) {
-            ArrayLitTyping::inferTupleFromArgument(
-              subst,
-              tenv,
-              innerLit,
-              innerTargets,
-              Array[targetElt],
-            )
-          } else {
-            None()
-          };
-          inferredOpt match {
-          | Some(innerTuple) -> innerTuple
-          | None() ->
-            ArrayLitTyping::checkTupleTarget(
-              subst,
-              tenv,
-              innerLit,
-              innerTargets,
-            ) match {
-            | STOk() ->
-              TType::tuple(innerLit.selector.pos(), innerTargets, false)
-            | STError _ ->
-              subst.restore(savedSubst);
-              return None()
-            }
+        // Nested uncommitted array literal: try each readonly matching-arity
+        // tuple arm of `targetElt` separately so union-of-tuples targets (of
+        // the same or different arities) preserve per-arm literal expectations
+        // and never merge arms positionally. Mutable arms cannot narrow and
+        // are skipped directly to `TType::isSub`, which commits `innerLit` to
+        // the matching wide tuple/array arm via Case 2b/2c.
+        innerArms = ArrayLitTyping::matchingTupleArms(
+          subst,
+          tenv,
+          targetElt,
+          innerLit.tupleElts.size(),
+        );
+        inferredInnerOpt: ?TType = None();
+        for (innerArm in innerArms) {
+          (innerTargets, isReadonly) = innerArm;
+          if (!isReadonly) continue;
+          ArrayLitTyping::inferTupleFromArgument(
+            subst,
+            tenv,
+            innerLit,
+            innerTargets,
+            Array[targetElt],
+          ) match {
+          | Some(innerTuple) ->
+            !inferredInnerOpt = Some(innerTuple);
+            break void
+          | None() -> void
           }
+        };
+        inferredInnerOpt match {
+        | Some(innerTuple) -> innerTuple
         | None() ->
-          // Non-tuple nested target (e.g. `readonly number[]`): let ordinary
-          // subtyping commit the inner literal and read its committed form.
           TType::isSub(subst, tenv, eltTy, targetElt) match {
           | STOk() ->
             ArrayLitTyping::arrayLitCommittedType(
@@ -608,10 +615,13 @@ class ArrayLitTyping() {
         | Some(eltVar) if (eltVar.isForContextualElement()) ->
           subst.peekRaw(eltVar) match {
           | Some(raw) if (raw.isConcretePrimitive()) ->
-            if (ArrayLitTyping::targetExpectsLiteral(subst, tenv, targetElt)) {
-              raw
-            } else {
+            if (
+              arrLit.directFreshLits[i] &&
+              !ArrayLitTyping::targetExpectsLiteral(subst, tenv, targetElt)
+            ) {
               ArrayLitTyping::widenConcretePrimitive(subst, tenv, raw)
+            } else {
+              raw
             }
           | _ -> eltTy
           }
@@ -707,6 +717,35 @@ class ArrayLitTyping() {
     )
   }
 
+  // Extracts each tuple branch of `ty` whose arity matches `arity`, together
+  // with whether the branch is readonly, keeping union arms separate rather
+  // than merging them position-wise (unlike `getSingleTuple`, which merges
+  // same-arity unions and returns `None()` on mixed-arity unions).
+  static private fun matchingTupleArms(
+    subst: mutable Subst,
+    tenv: TEnv,
+    ty: TType,
+    arity: Int,
+  ): Array<(Array<TType>, Bool)> {
+    arms = mutable Vector[];
+    ty.getSTypes(subst, tenv, Covariant()).each(stypes -> {
+      for (stype in stypes) {
+        stype match {
+        | obj @ TObject _ ->
+          for (fields in obj.getAllFields()) {
+            fields.asTuple().each(elts -> {
+              if (elts.size() == arity) {
+                arms.push((elts, fields.isReadonlyTuple()))
+              }
+            })
+          }
+        | _ -> void
+        }
+      }
+    });
+    arms.toArray()
+  }
+
   // Returns the faithful tuple arms of matching arity, one per tuple branch
   // of the constraints -- NOT a positional merge of them. A union of tuples
   // like `[0, 1] | [2, 3]` yields the two arms `[0, 1]` and `[2, 3]`; merging
@@ -724,21 +763,9 @@ class ArrayLitTyping() {
   ): Array<(Array<TType>, Bool)> {
     candidates = mutable Vector[];
     constraints.values().each(cstr -> {
-      cstr.getSTypes(subst, tenv, Covariant()).each(stypes -> {
-        for (stype in stypes) {
-          stype match {
-          | obj @ TObject _ ->
-            for (fields in obj.getAllFields()) {
-              fields.asTuple().each(elts -> {
-                if (elts.size() == arity) {
-                  candidates.push((elts, fields.isReadonlyTuple()))
-                }
-              })
-            }
-          | _ -> void
-          }
-        }
-      })
+      for (arm in ArrayLitTyping::matchingTupleArms(subst, tenv, cstr, arity)) {
+        candidates.push(arm)
+      }
     });
     allConstraints = constraints.collect(Array);
     arms = mutable Vector[];
@@ -875,6 +902,11 @@ class ArrayLitTyping() {
           // commitment variables are not candidates, so they still commit
           // normally. The flag is push/popped so the binding of `tvar` below
           // -- and any enclosing check -- is unaffected.
+          // Snapshot bindings before checking the tuple arm so `subst.grow`
+          // seals synthetic object-literal index signatures freshly bound by
+          // the constraint check instead of stripping them (mirroring
+          // `TTypeSubtyping.sk`'s constrained-TVar check).
+          boundBeforeConstraint = Some(subst.bindingsForExport());
           wasFreezing = subst.freezeCandidates;
           subst.!freezeCandidates = true;
           // For covariant (readonly) tuple arms, first try inferring the
@@ -896,7 +928,13 @@ class ArrayLitTyping() {
           argTupleOpt match {
           | Some(argTuple) ->
             subst.!freezeCandidates = wasFreezing;
-            subst.grow(tenv, tvar, argTuple, Contravariant());
+            subst.grow(
+              tenv,
+              tvar,
+              argTuple,
+              Contravariant(),
+              boundBeforeConstraint,
+            );
             return Some(STOk())
           | None() -> void
           };
@@ -914,7 +952,23 @@ class ArrayLitTyping() {
               targetElts,
               false,
             );
-            subst.grow(tenv, tvar, committedTy, Contravariant());
+            // Seal synthetic object-literal index signatures freshly bound on
+            // `arrLit`'s elements by `checkTupleTarget` before they escape;
+            // `committedTy` carries `targetElts` rather than `arrLit.tupleElts`,
+            // so `subst.grow` below alone would not visit them.
+            _ = subst.stripEscapedSynthetics(
+              tenv,
+              tvar,
+              u1,
+              boundBeforeConstraint,
+            );
+            subst.grow(
+              tenv,
+              tvar,
+              committedTy,
+              Contravariant(),
+              boundBeforeConstraint,
+            );
             return Some(STOk())
           | STError _ ->
             // Not necessarily a rejection: the element check runs frozen, so
