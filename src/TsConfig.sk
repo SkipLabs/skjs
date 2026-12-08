@@ -265,6 +265,39 @@ base class TRelaxed() extends Truthiness {
   | TTypeScript() // like tsc: reject only void and always-truthy function refs
 }
 
+// SKJS-specific: ownership scope required for branding `as` casts that
+// introduce new phantom brands (issues #1232, #1261).
+base class BrandOwnership uses Equality, Show {
+  children =
+  | BOOff() // disabled (default)
+  | BOFile() // only the defining file may introduce a brand
+  | BODirectory() // any file in the defining file's directory may introduce a brand
+
+  const default: BrandOwnership = BOOff();
+
+  static fun all(): String {
+    modes: Array<BrandOwnership> = Array[BOOff(), BOFile(), BODirectory()];
+    modes.map(m -> m.toString()).join(", ")
+  }
+
+  static fun fromString(s: String): ?BrandOwnership {
+    s.lowercase() match {
+    | "off" | "false" -> Some(BOOff())
+    | "file" | "true" -> Some(BOFile())
+    | "directory" -> Some(BODirectory())
+    | _ -> None()
+    }
+  }
+
+  fun toString(): String {
+    this match {
+    | BOOff() -> "off"
+    | BOFile() -> "file"
+    | BODirectory() -> "directory"
+    }
+  }
+}
+
 class TsCompilerOptions{
   rootDir: ?String = None(),
   baseUrl: ?String = None(),
@@ -311,9 +344,10 @@ class TsCompilerOptions{
   // only syntactic inline literals are exempt.
   exemptConstantRechecks: Bool = false,
   // SKJS-specific option, not a tsc one: restrict branding `as` casts that add
-  // phantom brands to the file that defines the branded type (SKJS2089). Off
-  // by default. See issue #1232.
-  strictBrandOwnership: Bool = false,
+  // phantom brands to the defining file (`true` / `"file"`) or defining
+  // directory (`"directory"`), reporting SKJS2089. Off (`false` / `"off"`) by
+  // default. See issues #1232, #1261.
+  strictBrandOwnership: BrandOwnership = BrandOwnership::default,
   // SKJS-specific option, not a tsc one: allow direct use of SKJS-internal
   // identifiers (`SKJS_*`, `__SKJS_*`) outside '@types/skjs' (for tests and
   // debugging). Off by default.
@@ -801,11 +835,34 @@ fun loadTsConfig(fs: Fs, path: String): (TsConfig, Array<TsConfigDiag>) {
       .default(false);
 
     // SKJS-specific option, not a tsc one: restrict branding `as` casts to the
-    // file defining the branded type (see
-    // TsCompilerOptions.strictBrandOwnership).
-    strictBrandOwnership = co
-      .maybeGetBool("strictBrandOwnership")
-      .default(false);
+    // defining file or directory (see TsCompilerOptions.strictBrandOwnership).
+    strictBrandOwnership = co.maybeGet("strictBrandOwnership") match {
+    | None() -> BrandOwnership::default
+    | Some(JSON.Bool(true)) -> BOFile()
+    | Some(JSON.Bool(false)) -> BOOff()
+    | Some(JSON.String(v)) ->
+      BrandOwnership::fromString(v) match {
+      | Some(mode) -> mode
+      | None() ->
+        diags.push(
+          TsConfigDiag{
+            line => findKeyLine(rawContents, "strictBrandOwnership"),
+            message => `Unknown 'strictBrandOwnership' value '${v}'. Expected boolean or one of: ${BrandOwnership::all()}.`,
+            isWarning => false,
+          },
+        );
+        BrandOwnership::default
+      }
+    | Some(_) ->
+      diags.push(
+        TsConfigDiag{
+          line => findKeyLine(rawContents, "strictBrandOwnership"),
+          message => `Invalid 'strictBrandOwnership' value. Expected boolean or one of: ${BrandOwnership::all()}.`,
+          isWarning => false,
+        },
+      );
+      BrandOwnership::default
+    };
 
     allowInternalNames = co.maybeGetBool("allowInternalNames").default(false);
 
