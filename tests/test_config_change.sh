@@ -80,7 +80,7 @@ expect_not_contains() {
   local test_name="$1"
   local needle="$2"
   local output="$3"
-  if echo "$output" | grep -qF "$needle"; then
+  if echo "$output" | grep -qF -- "$needle"; then
     echo "$FAIL ConfigChange $test_name"
     echo "  expected diagnostics NOT to contain: $needle"
     echo "  got:"
@@ -288,6 +288,47 @@ else
   echo "  expected empty output for first-match-wins override, got: $overlap_out"
   failures=$((failures + 1))
 fi
+
+# Project with rootDir: "./src" and node_modules/ at the tsconfig directory.
+ROOTDIR_PROJ="$TMPDIR/rootdir-proj"
+mkdir -p "$ROOTDIR_PROJ/node_modules/foo" \
+  "$ROOTDIR_PROJ/node_modules/@types/auto-root" \
+  "$ROOTDIR_PROJ/src"
+cat > "$ROOTDIR_PROJ/tsconfig.json" <<'EOF'
+{
+  "compilerOptions": {
+    "exactOptionalPropertyTypes": true,
+    "strict": true,
+    "target": "ES2020",
+    "rootDir": "./src"
+  },
+  "include": ["src/**/*.ts"]
+}
+EOF
+cat > "$ROOTDIR_PROJ/node_modules/foo/index.d.ts" <<'EOF'
+export declare function greet(): string;
+EOF
+cat > "$ROOTDIR_PROJ/node_modules/@types/auto-root/index.d.ts" <<'EOF'
+declare const AUTO_FROM_ROOT: string;
+EOF
+cat > "$ROOTDIR_PROJ/src/app.ts" <<'EOF'
+import { greet } from "foo";
+export function useBoth(): [string, string] {
+  return [greet(), AUTO_FROM_ROOT];
+}
+EOF
+
+# Pre-fix: walking stops at rootDir (src/) and misses <configDir>/node_modules.
+rootdir_out=$("$SKJS_ABS" check -p "$ROOTDIR_PROJ" --keep-going \
+  --import-stubs "$STUBS_ABS" 2>&1 || true)
+expect_contains "rootDirWalkPreFixMissesFoo" \
+  "Cannot find module 'foo'" "$rootdir_out"
+expect_contains "rootDirTypeRootsPreFixMissesAmbient" \
+  "Cannot find name" "$rootdir_out"
+
+rootdir_missing_stubs=$("$SKJS_ABS" check -p "$ROOTDIR_PROJ" 2>&1 || true)
+expect_not_contains "rootDirMissingStubsPreFixNoHint" \
+  "--import-stubs ./node_modules" "$rootdir_missing_stubs"
 
 # allowUnreachableCode: toggling --allow-unreachable-code against a persisted
 # cache must recompute TS7027 diagnostics instead of serving stale ones.

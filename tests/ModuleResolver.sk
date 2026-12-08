@@ -1288,4 +1288,24 @@ fun testExportsNestedConditionsAndMtsLoading(): void {
   );
 }
 
+@test
+fun testNodeModulesWalkWithWalkRoot(): void {
+  fs = mkStubMem(
+    Array[
+      ("/proj/node_modules/foo/index.d.ts", "export declare const x: number;"),
+    ],
+  );
+  srcRoot = SKJS.DAbsolute::create("/proj/src");
+  rootMap = SKJS.RootMap(srcRoot, Array[SKJS.DAbsolute::create("/stubs")]);
+  dir = SKJS.DPath(SKJS.RootId::project, SKJS.DRelative::create(""));
+
+  // Pre-fix: when rootDir/baseUrl moves projectRoot into /proj/src, the walk
+  // stops at /proj/src and misses /proj/node_modules/foo.
+  SKTest.expectEq(
+    SKJS.resolveBareModule(fs, dir, rootMap, "foo"),
+    SKJS.StubNotFound(),
+    "pre-fix: walk stops at rootDir (/proj/src) and misses /proj/node_modules",
+  );
+}
+
 module end;
