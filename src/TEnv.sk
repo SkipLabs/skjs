@@ -3730,8 +3730,13 @@ base class TEnv{
         // An abstract type parameter, as in `type Wrap<T> = \`a${T}b\``.
         if (!clause.vars.isEmpty()) !irreducible = true;
         if (!clause.brands.isEmpty()) !branded = true;
+        // An unconstrained type parameter (or `T extends unknown`) has
+        // `clause.stypes is None()` and is not assignable to
+        // `string | number | bigint | boolean | null | undefined` (tsc TS2322).
+        // Mark `notStringifiable` rather than only `irreducible` so a sibling
+        // `string` arm in `${string | T}` cannot silently absorb it (#76).
         clause.stypes match {
-        | None() -> !irreducible = true
+        | None() -> !notStringifiable = true
         | Some(stypes) ->
           for (stype in stypes) {
             stype match {
@@ -4305,6 +4310,28 @@ base class TEnv{
     }
   }
 
+  static fun typeofMemberField(fields: TFields, propName: String): ?TField {
+    fields.maybeGet(propName) match {
+    | some @ Some _ -> some
+    | None() ->
+      if (fields.isTuple().isSome() && isJSNumberKeyName(propName)) {
+        None()
+      } else {
+        fields.indexForFieldName(propName).flatMap(idx ->
+          if (
+            idx.isSynthetic() ||
+            idx.isSpreadExcessIndex() ||
+            idx.get.isBottom()
+          ) {
+            None()
+          } else {
+            Some(idx.asNamed(FieldNameString(propName)))
+          }
+        )
+      }
+    }
+  }
+
   private fun readTypeofProperty(
     subst: mutable Subst,
     baseType: TType,
@@ -4313,8 +4340,19 @@ base class TEnv{
   ): TType {
     TEnv::typeOfPropertyWith(
       propertyName,
-      baseType.getSTypes(subst, this, Covariant()),
-      obj -> obj.getType(subst, this, propertyName.value, pos),
+      baseType.expandToClauses(subst, this, Covariant()),
+      obj ->
+        obj.projectBranches(
+          pos,
+          fields ->
+            TEnv::typeofMemberField(fields, propertyName.value).map(fd ->
+              TFields::resolveFieldType(subst, this, fd, pos, false)
+            ),
+          (p, ts) -> TType::unionStructuralN(p, ts),
+        ) match {
+        | Some(ty) -> ty
+        | None() -> obj.getTypeTypingError(propertyName.value, pos)
+        },
       name -> this.newObject(subst, name, Array[]),
       type -> this.extractedMethodType(subst, type),
       () -> quoteRenderedType(prettyPrintType(false, baseType, subst, this)),
@@ -4323,33 +4361,13 @@ base class TEnv{
 
   static fun typeOfPropertyWith(
     propertyName: Name,
-    types: ?STypes,
+    clauses: Clauses,
     member: TObject -> TType,
     boxedClass: Name -> TObject,
     extractMethod: TType -> TType,
     describeBase: () -> String,
   ): TType {
-    objsOpt = types match {
-    | Some(sTypes) if (!sTypes.isEmpty()) ->
-      objs = mutable Vector<TObject>[];
-      ok = true;
-      for (stype in sTypes) {
-        stype match {
-        | obj @ TObject _ -> objs.push(obj)
-        | prim @ TPrimBoxable _ -> objs.push(boxedClass(prim.asClassName()))
-        | TPrimUnit _ ->
-          !ok = false;
-          break void
-        }
-      };
-      if (ok) Some(objs) else None()
-    | _ -> None()
-    };
-    objsOpt match {
-    | Some(objs) ->
-      resultTys = objs.map(obj -> extractMethod(member(obj)));
-      TType::unionStructuralN(propertyName.pos, resultTys)
-    | None() ->
+    failNonObject = () -> {
       fatalError(
         Array[
           (
@@ -4359,7 +4377,58 @@ base class TEnv{
         ],
         TSCode(2339),
       )
-    }
+    };
+    if (clauses.isTop() || clauses.isEmpty()) {
+      failNonObject()
+    };
+    for (clause in clauses) {
+      clause.stypes match {
+      | Some(sTypes) if (!sTypes.isEmpty()) ->
+        for (stype in sTypes) {
+          if (stype is TPrimUnit _) failNonObject()
+        }
+      | _ -> failNonObject()
+      }
+    };
+    lookupBrandProp = (brands: ArraySet<TBrandEntry>) -> {
+      acc: ?TType = None();
+      for (brand in brands) {
+        if (!brand.isSymbol && brand.name.value == propertyName.value) {
+          ty = if (brand.isOptional) {
+            TType::unionStructural(
+              brand.type,
+              TType::single(TPrimUnit(TUndefined(), propertyName.pos)),
+            )
+          } else {
+            brand.type
+          };
+          !acc = acc match {
+          | None() -> Some(ty)
+          | Some(prev) -> Some(TType::unexpandedInter(prev, ty))
+          }
+        }
+      };
+      acc
+    };
+    resultTys = mutable Vector<TType>[];
+    for (clause in clauses) {
+      brandTyOpt = lookupBrandProp(clause.brands);
+      for (stype in clause.stypes.fromSome()) {
+        stype match {
+        | obj @ TObject _ -> resultTys.push(extractMethod(member(obj)))
+        | prim @ TPrimBoxable _ ->
+          brandTyOpt match {
+          | Some(brandTy) -> resultTys.push(extractMethod(brandTy))
+          | None() ->
+            resultTys.push(
+              extractMethod(member(boxedClass(prim.asClassName()))),
+            )
+          }
+        | TPrimUnit _ -> invariant_violation("checked above")
+        }
+      }
+    };
+    TType::unionStructuralN(propertyName.pos, resultTys)
   }
 
   // Runtime protocols use the intrinsic Symbol even in a scope that shadows it.
@@ -4518,25 +4587,38 @@ base class TEnv{
     )
   }
 
-  // An explicit `this: void` / `this: undefined` declares a function that
-  // ignores its receiver. Its body may not use `this` (funDefSetup enforces
-  // this), so it is sound to treat it as a genuinely free function (`NoThis`):
-  // assignable to a no-`this` type and callable with any receiver.
+  // An explicit concrete `this: void` / `this: undefined` declares a function
+  // that ignores its receiver. Its body may not use `this` (funDefSetup
+  // enforces this), so it is sound to treat it as a genuinely free function
+  // (`NoThis`): assignable to a no-`this` type and callable with any receiver.
+  // `this: never` (empty clauses) and abstract `this: T` (e.g. `T extends
+  // void`, non-empty `clause.vars`) must NOT collapse to `NoThis`: `never` is
+  // uncallable and `T` may be instantiated with `never`.
   static fun isReceiverlessThis(
     subst: mutable Subst,
     tenv: TEnv,
     thisTy: TType,
   ): Bool {
-    TEnv::receiverlessThisFrom(thisTy.getSTypes(subst, tenv, Covariant()))
+    TEnv::receiverlessThisFrom(thisTy.expandToVectors(subst, tenv, None()))
   }
 
-  static fun receiverlessThisFrom(types: ?STypes): Bool {
-    types match {
-    | Some(sTypes) ->
-      sTypes.all(st ->
-        st is TPrimUnit(TVoid(), _) || st is TPrimUnit(TUndefined(), _)
+  static fun receiverlessThisFrom(
+    expanded: ?(mutable Vector<TInst>, mutable Vector<Clause>),
+  ): Bool {
+    expanded match {
+    | Some((insts, clauses)) if (insts.isEmpty() && !clauses.isEmpty()) ->
+      clauses.all(clause ->
+        clause.vars.isEmpty() &&
+          clause.brands.isEmpty() &&
+          (clause.stypes match {
+          | Some(sTypes) if (!sTypes.isEmpty()) ->
+            sTypes.all(st ->
+              st is TPrimUnit(TVoid(), _) || st is TPrimUnit(TUndefined(), _)
+            )
+          | _ -> false
+          })
       )
-    | None() -> false
+    | _ -> false
     }
   }
 
@@ -4698,7 +4780,7 @@ base class TEnv{
           tcenvb,
           t.pos,
           context ->
-            TEnv::receiverlessThisFrom(context.concreteTypes(t, Covariant())),
+            TEnv::receiverlessThisFrom(context.expandVectors(t, None())),
           (scratch, readEnv) -> TEnv::isReceiverlessThis(scratch, readEnv, t),
         );
         if (receiverless) {
@@ -4776,6 +4858,9 @@ base class TEnv{
   }
 
   // Resolve a computed key expression to a FieldKey.
+  // Abstract type parameters (non-empty `clause.vars`) and branded literals
+  // (non-empty `clause.brands`) are rejected with TS1170 rather than silently
+  // stripping their parameter/brand into a concrete literal key (#76).
   protected fun resolveComputedKeyFieldKey(
     tcenvb: mutable TCEnvBase,
     keyExpr: Expr,
@@ -4787,21 +4872,41 @@ base class TEnv{
       context ->
         TEnv::computedKeyFrom(
           keyExpr.pos,
-          context.concreteTypes(keyType, Covariant()),
+          context.expandVectors(keyType, Some(Covariant())),
         ),
       (scratch, readEnv) ->
         TEnv::computedKeyFrom(
           keyExpr.pos,
-          keyType.getSTypes(scratch, readEnv, Covariant()),
+          keyType.expandToVectors(scratch, readEnv, Some(Covariant())),
         )
       ,
     )
   }
 
-  static fun computedKeyFrom(pos: PosRange, types: ?STypes): FieldKey {
-    types
-      .flatMap(stypes -> stypes.singleElt())
-      .flatMap(stype -> FieldKey::ofSType(pos, stype)) match {
+  static fun tryComputedKeyFrom(
+    pos: PosRange,
+    expanded: ?(mutable Vector<TInst>, mutable Vector<Clause>),
+  ): ?FieldKey {
+    expanded match {
+    | Some((insts, clauses)) if (insts.isEmpty()) ->
+      Clauses::unionN(clauses).clauses.singleElt().flatMap(clause ->
+        if (clause.vars.isEmpty() && clause.brands.isEmpty()) {
+          clause.stypes
+            .flatMap(stypes -> stypes.singleElt())
+            .flatMap(stype -> FieldKey::ofSType(pos, stype))
+        } else {
+          None()
+        }
+      )
+    | _ -> None()
+    }
+  }
+
+  static fun computedKeyFrom(
+    pos: PosRange,
+    expanded: ?(mutable Vector<TInst>, mutable Vector<Clause>),
+  ): FieldKey {
+    TEnv::tryComputedKeyFrom(pos, expanded) match {
     | Some(res) -> res
     | None() ->
       fatalError(
@@ -6917,7 +7022,7 @@ base class TEnv{
   // Deterministic synthetic TParam representing `Awaited<vars>` for a clause's
   // abstract type-parameter intersection. Idempotent when `vars` is already a
   // single awaited synthetic parameter.
-  private static fun awaitedParamFor(vars: ArraySet<TParam>): TParam {
+  static fun awaitedParamFor(vars: ArraySet<TParam>): TParam {
     vars.getUnique() match {
     | Some(p) if (p.id.toString().startsWith("synthetic:awaited:")) -> return p
     | _ -> void

@@ -809,9 +809,11 @@ mutable class TypeReadContext private {
     this.lifetime.checkActive();
     TEnv::typeOfPropertyWith(
       name,
-      this.concreteTypes(base, Covariant()),
+      this.expandClauses(base, Covariant()),
       obj ->
-        this.readMember(obj, pos, fields -> fields.maybeGet(name.value)) match {
+        this.readMember(obj, pos, fields ->
+          TEnv::typeofMemberField(fields, name.value)
+        ) match {
         | Some(type) -> type
         | None() -> obj.getTypeTypingError(name.value, pos)
         },

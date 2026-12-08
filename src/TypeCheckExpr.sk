@@ -4486,10 +4486,10 @@ extension class TypeChecker {
           keyType = this.expr(tcenv, keyExpr, true);
           currentType = this.expr(tcenv, valueExpr, mostPrecise);
           valueTy = this.stableAliasExprType(tcenv, valueExpr, currentType);
-          keyType
-            .getSTypes(tcenv.subst, this, Covariant())
-            .flatMap(stypes -> stypes.singleElt())
-            .flatMap(stype -> FieldKey::ofSType(keyExpr.pos, stype)) match {
+          TEnv::tryComputedKeyFrom(
+            keyExpr.pos,
+            keyType.expandToVectors(tcenv.subst, this, Some(Covariant())),
+          ) match {
           | Some(FKName(name, _)) -> (name, valueTy)
           | Some(FKSymbol(_, uniqueId)) ->
             field = TField::create{
@@ -6093,60 +6093,52 @@ extension class TypeChecker {
       // Unwrap the thenable branches and pass the non-thenable parts
       // through unchanged, like the runtime does (and like tsc types it).
       // Non-thenable parts produce a lint warning; checking continues
-      // with the combined result type.
-      resultTys = mutable Vector[];
-      hasThenable = false;
-      hasNonThenable = false;
-      aeType.getSTypes(tcenv.subst, this, Covariant()) match {
-      | None() -> !hasNonThenable = true
-      | Some(stypes) ->
-        for (stype in stypes) {
-          stype match {
-          | obj @ TObject _ ->
-            branches = obj.getBranches();
-            for (fields in branches) {
-              fields.getAwaitedType(tcenv.subst, this, pos) match {
-              | Some(ty) ->
-                !hasThenable = true;
-                ty.maybeAwaited(tcenv.subst, this, pos) match {
-                | Some(awaited) -> resultTys.push(awaited)
-                | None() ->
-                  // Continue with an unconstrained type: the unflattened
-                  // type would re-trigger TS1062 at every later use.
-                  this.errorSelfReferentialThenable(tcenv, pos);
-                  resultTys.push(TType::top(pos))
+      // Compute the awaited type via `maybeAwaited` (which mirrors `Awaited<T>`:
+      // sound thenable probing, brand/type-parameter preservation, and cycle
+      // detection), and separately classify whether the operand is a thenable
+      // for the `@typescript-eslint/await-thenable` lint warning.
+      awaitedType = aeType.maybeAwaited(tcenv.subst, this, pos) match {
+      | Some(awaited) ->
+        hasThenable = false;
+        hasNonThenable = false;
+        clauses = aeType.expandToClauses(tcenv.subst, this, Covariant());
+        if (clauses.isTop()) {
+          !hasNonThenable = true
+        } else {
+          for (clause in clauses) {
+            clause.stypes match {
+            | None() -> !hasNonThenable = true
+            | Some(stypes) ->
+              if (
+                !clause.brands.isEmpty() &&
+                stypes.all(st -> !(st is TObject _))
+              ) {
+                !hasNonThenable = true
+              } else {
+                for (stype in stypes) {
+                  stype match {
+                  | obj @ TObject _ ->
+                    for (fields in obj.getBranches()) {
+                      probe = fields.probeThenable(tcenv.subst, this, pos);
+                      if (!probe.fulfills.isEmpty()) !hasThenable = true;
+                      if (probe.passThrough) !hasNonThenable = true
+                    }
+                  | _ -> !hasNonThenable = true
+                  }
                 }
-              | None() ->
-                !hasNonThenable = true;
-                passedThrough = if (branches.size() == 1) {
-                  obj
-                } else {
-                  TObject::createSingleBranch(fields, None(), obj.pos)
-                };
-                resultTys.push(TType::single(passedThrough))
               }
             }
-          | _ ->
-            !hasNonThenable = true;
-            resultTys.push(TType::single(stype))
           }
-        }
-      };
-      awaitedType = if (!hasThenable) {
-        // `await` of a non-thenable yields the value itself (the runtime and
-        // tsc pass it through), so this is a lint concern (`await-thenable`,
-        // where SKJS is deliberately stricter than tsc), not a soundness error.
-        // Warn and recover with the operand type.
-        tcenv.warning(
-          Array[
-            (pos, "'await' can only be applied to a Promise"),
-            (aeType.pos, "This is not a promise"),
-          ],
-          ESLintCode("@typescript-eslint/await-thenable"),
-        );
-        aeType
-      } else {
-        if (hasNonThenable) {
+        };
+        if (!hasThenable && hasNonThenable) {
+          tcenv.warning(
+            Array[
+              (pos, "'await' can only be applied to a Promise"),
+              (aeType.pos, "This is not a promise"),
+            ],
+            ESLintCode("@typescript-eslint/await-thenable"),
+          )
+        } else if (hasThenable && hasNonThenable) {
           tcenv.warning(
             Array[
               (pos, "'await' can only be applied to a Promise"),
@@ -6155,7 +6147,12 @@ extension class TypeChecker {
             ESLintCode("@typescript-eslint/await-thenable"),
           )
         };
-        TType::unionN(tcenv.subst, this, pos, resultTys)
+        awaited
+      | None() ->
+        // Continue with an unconstrained type: the unflattened type would
+        // re-trigger TS1062 at every later use.
+        this.errorSelfReferentialThenable(tcenv, pos);
+        TType::top(pos)
       };
       stableOperand = this.stableAliasExprType(tcenv, ae, aeType);
       if (stableOperand != aeType) {

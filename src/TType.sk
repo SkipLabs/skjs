@@ -1319,7 +1319,7 @@ class TType private {
     };
     Some(
       if (tys.isEmpty()) {
-        this
+        TType::bottom(pos)
       } else {
         TType::unionN(subst, tenv, pos, tys)
       },
@@ -1332,6 +1332,10 @@ class TType private {
   // holds every type already flattened into `tys`, so a hit there is a
   // diamond revisit contributing nothing new. The chain check must come
   // first: an ancestor is also in `visited`, but reaching it is a cycle.
+  // Mirrors `TEnv::awaitedRec` (preserving branded primitives, probing
+  // thenables soundly via `probeThenable`, and keeping non-thenable-constrained
+  // type parameters opaque as `Awaited<T>`), while preserving unbound `TVar`s
+  // so inference in unannotated async lambdas is not forced prematurely.
   private fun awaitedRec(
     subst: mutable Subst,
     tenv: TEnv,
@@ -1373,23 +1377,99 @@ class TType private {
       | _ -> invariant_violation("unexpected unexpanded inst")
       }
     };
-    stypes = Clauses::unionN(clausesVec).getSTypes() match {
-    | None() ->
-      tys.push(this);
+    clauses = Clauses::unionN(clausesVec);
+    if (clauses.isTop()) {
+      tys.push(TType::top(pos));
       return true
-    | Some(x) -> x
     };
+    for (clause in clauses) {
+      if (clause.vars.isEmpty()) {
+        clause.stypes match {
+        | None() -> tys.push(TType::top(pos))
+        | Some(stypes) ->
+          if (
+            !clause.brands.isEmpty() &&
+            stypes.all(st -> !(st is TObject _))
+          ) {
+            tys.push(TType::fromClause(pos, clause))
+          } else if (
+            !TType::awaitedSTypes(subst, tenv, stypes, pos, tys, chain, visited)
+          ) {
+            return false
+          }
+        }
+      } else {
+        isDefinitelyNonObject = clause.stypes match {
+        | Some(stypes) -> stypes.all(st -> !(st is TObject _))
+        | None() -> false
+        };
+        if (isDefinitelyNonObject) {
+          tys.push(TType::fromClause(pos, clause))
+        } else {
+          opaqueParam = TEnv::awaitedParamFor(clause.vars);
+          opaqueTy = TType::fromTParam(pos, opaqueParam);
+          clause.stypes match {
+          | None() -> tys.push(opaqueTy)
+          | Some(stypes) ->
+            allThenableOrPrim = stypes.all(st ->
+              st match {
+              | obj @ TObject _ ->
+                obj.getBranches().all(fields ->
+                  !fields.probeThenable(subst, tenv, pos).fulfills.isEmpty()
+                )
+              | _ -> true
+              }
+            );
+            if (!allThenableOrPrim) {
+              tys.push(opaqueTy)
+            } else {
+              cstrParts = mutable Vector<TType>[];
+              if (
+                !TType::awaitedSTypes(
+                  subst,
+                  tenv,
+                  stypes,
+                  pos,
+                  cstrParts,
+                  chain,
+                  mutable Set[],
+                )
+              ) {
+                return false
+              };
+              if (!cstrParts.isEmpty()) {
+                awaitedCstr = TType::unionN(subst, tenv, pos, cstrParts);
+                tys.push(TType::inter(subst, tenv, opaqueTy, awaitedCstr))
+              }
+            }
+          }
+        }
+      }
+    };
+    true
+  }
+
+  private static fun awaitedSTypes(
+    subst: mutable Subst,
+    tenv: TEnv,
+    stypes: STypes,
+    pos: PosRange,
+    tys: mutable Vector<TType>,
+    chain: SortedSet<TType>,
+    visited: mutable Set<TType>,
+  ): Bool {
     for (stype in stypes) {
       stype match {
       | obj @ TObject _ ->
         branches = obj.getBranches();
         for (fields in branches) {
-          fields.getAwaitedType(subst, tenv, pos) match {
-          | Some(unwrapped) ->
+          probe = fields.probeThenable(subst, tenv, pos);
+          for (unwrapped in probe.fulfills) {
             if (!unwrapped.awaitedRec(subst, tenv, pos, tys, chain, visited)) {
               return false
             }
-          | None() ->
+          };
+          if (probe.passThrough) {
             tys.push(
               TType::single(
                 if (branches.size() == 1) {
