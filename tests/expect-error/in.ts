@@ -371,12 +371,12 @@ function phantomDoesNotSatisfyRealField(obj: { x: number }): void {
 // #869 follow-up: `in` narrowing that removes optionality or materializes an
 // index-signature field is a transient field refinement that must be
 // invalidated by side-effecting calls, loop calls, and alias escapes.
-// Currently unsoundly accepted (fixed in the next commit).
 declare function inSideEffect(): void;
 
 function inOptionalSurvivesCall(e: { x?: number }): number {
   if ("x" in e) {
     inSideEffect();
+    // @skjs-expect-error Type of returned value is not assignable to the function's return type
     return e.x;
   }
   return 0;
@@ -384,6 +384,7 @@ function inOptionalSurvivesCall(e: { x?: number }): number {
 
 function inOptionalAliasEscape(e: { x?: number }): { x: number } {
   if ("x" in e) {
+    // @skjs-expect-error Type of value is not assignable to the variable's type annotation
     const alias: { x: number } = e;
     return alias;
   }
@@ -393,6 +394,7 @@ function inOptionalAliasEscape(e: { x?: number }): { x: number } {
 function inIndexSurvivesCall(e: { [k: string]: number }): number {
   if ("a" in e) {
     inSideEffect();
+    // @skjs-expect-error Type of returned value is not assignable to the function's return type
     return e.a;
   }
   return 0;
@@ -401,6 +403,7 @@ function inIndexSurvivesCall(e: { [k: string]: number }): number {
 function inIndexSurvivesLoopCall(e: { [k: string]: number }): number {
   if ("a" in e) {
     for (let i = 0; i < 2; i++) {
+      // @skjs-expect-error Type of value is not assignable to the variable's type annotation
       const n: number = e.a;
       inSideEffect();
     }
