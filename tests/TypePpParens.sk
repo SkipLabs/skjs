@@ -11,8 +11,40 @@ fun renderType(ty: SKJS.TType): String {
   SKJS.rawPrettyPrint(false, pp -> pp.type(0, SKJS.Margin{}, ty))
 }
 
+fun renderTypeWithDepth(ty: SKJS.TType, max_depth: Int): String {
+  SKJS.rawPrettyPrint(false, pp -> pp.type(0, SKJS.Margin{max_depth}, ty))
+}
+
 fun namedInst(name: String): SKJS.TType {
   SKJS.TType::inst(SKJS.Name(SKJS.PosRange::none, name), SKJS.TArgs(Array[]))
+}
+
+fun genericInst(name: String, targs: Array<SKJS.TType>): SKJS.TType {
+  SKJS.TType::inst(SKJS.Name(SKJS.PosRange::none, name), SKJS.TArgs(targs))
+}
+
+fun stringLiteral(val: String): SKJS.TType {
+  pos = SKJS.PosRange::none;
+  lits = SKJS.PrimLiterals::ofSet(SortedSet[val], pos).fromSome();
+  SKJS.TType::single(SKJS.TPrimString(SKJS.PDLits(lits), pos))
+}
+
+fun singleFieldObject(fieldName: String, fieldTy: SKJS.TType): SKJS.TType {
+  pos = SKJS.PosRange::none;
+  fields = SKJS.TFields::create{
+    fields => mutable Map[
+      SKJS.FieldNameString(fieldName) => SKJS.TField{
+        name => SKJS.FieldNameString(fieldName),
+        isOptional => false,
+        get => fieldTy,
+        set => fieldTy,
+        access => SKJS.FAPublic(),
+        mayBeOmittedByCopy => false,
+        pos,
+      },
+    ],
+  };
+  SKJS.TType::single(SKJS.TObject::createSingleBranch(fields, None(), pos))
 }
 
 fun numberLiteralUnion(): SKJS.TType {
@@ -121,6 +153,226 @@ fun testInterOrderIndependentOfHash(): void {
   SKTest.expectEq(
     "Cell#T & number",
     renderType(SKJS.TType::unexpandedInter(tpAbove, num)),
+  );
+}
+
+// TypePp::inter sorts members by their unwrapped non-compact display string,
+// preserving whitespace inside string literals (`" "` vs `""`) and unquoted
+// property names (`"a "` vs `"a"`) so sort keys never collide and fall back
+// to XXHash order.
+@test
+fun testInterOrderWithWhitespaceMembersIndependentOfHash(): void {
+  // 1. String literal arguments differing only in a space (`" "` vs `""`).
+  litBelow: ?(SKJS.TType, SKJS.TType) = None();
+  litAbove: ?(SKJS.TType, SKJS.TType) = None();
+  i = 0;
+  while (litBelow.isNone() || litAbove.isNone()) {
+    tp = tparamType("Cell#T", `ws-lit:${i}`);
+    a = genericInst("Box", Array[stringLiteral(" "), tp]);
+    b = genericInst("Box", Array[stringLiteral(""), tp]);
+    if (litBelow.isNone() && a < b) !litBelow = Some((a, b));
+    if (litAbove.isNone() && a > b) !litAbove = Some((a, b));
+    !i = i + 1;
+    invariant(
+      i < 100000,
+      "failed to find hashes straddling Box<\" \"> vs Box<\"\">",
+    )
+  };
+  (la1, lb1) = litBelow.fromSome();
+  (la2, lb2) = litAbove.fromSome();
+  SKTest.expectEq(
+    "Box<\" \", Cell#T> & Box<\"\", Cell#T>",
+    renderTypeWithDepth(SKJS.TType::unexpandedInter(la1, lb1), 3),
+  );
+  SKTest.expectEq(
+    "Box<\" \", Cell#T> & Box<\"\", Cell#T>",
+    renderTypeWithDepth(SKJS.TType::unexpandedInter(la2, lb2), 3),
+  );
+
+  // 2. Unquoted property names differing only in a trailing space (`"a "` vs `"a"`).
+  propBelow: ?(SKJS.TType, SKJS.TType) = None();
+  propAbove: ?(SKJS.TType, SKJS.TType) = None();
+  !i = 0;
+  while (propBelow.isNone() || propAbove.isNone()) {
+    tp = tparamType("Cell#T", `ws-prop:${i}`);
+    a = singleFieldObject("a ", tp);
+    b = singleFieldObject("a", tp);
+    if (propBelow.isNone() && a < b) !propBelow = Some((a, b));
+    if (propAbove.isNone() && a > b) !propAbove = Some((a, b));
+    !i = i + 1;
+    invariant(
+      i < 100000,
+      "failed to find hashes straddling { a : ... } vs { a: ... }",
+    )
+  };
+  (pa1, pb1) = propBelow.fromSome();
+  (pa2, pb2) = propAbove.fromSome();
+  SKTest.expectEq(
+    "{ a : Cell#T; } & { a: Cell#T; }",
+    renderTypeWithDepth(SKJS.TType::unexpandedInter(pa1, pb1), 3),
+  );
+  SKTest.expectEq(
+    "{ a : Cell#T; } & { a: Cell#T; }",
+    renderTypeWithDepth(SKJS.TType::unexpandedInter(pa2, pb2), 3),
+  );
+}
+
+fun renderCompact(ty: SKJS.TType): String {
+  SKJS.rawPrettyPrint(true, pp -> pp.type(0, SKJS.Margin{}, ty))
+}
+
+fun stringLiteralUnion(vals: SortedSet<String>): SKJS.TType {
+  pos = SKJS.PosRange::none;
+  lits = SKJS.PrimLiterals::ofSet(vals, pos).fromSome();
+  SKJS.TType::single(SKJS.TPrimString(SKJS.PDLits(lits), pos))
+}
+
+fun templatePatternType(
+  parts: Array<String>,
+  holes: Array<SKJS.PatHole>,
+): SKJS.TType {
+  pos = SKJS.PosRange::none;
+  pats = SKJS.TemplatePats::single(SKJS.TemplatePattern(parts, holes));
+  SKJS.TType::single(SKJS.TPrimString(SKJS.PDMixed(None(), pats), pos))
+}
+
+// Compact rendering strips layout whitespace outside word-character pairs
+// while preserving spaces inside string literals, template literal patterns,
+// and property names verbatim.
+@test
+fun testCompactPreservesSpacesInStringLiterals(): void {
+  SKTest.expectEq("\" \"", renderCompact(stringLiteral(" ")));
+  SKTest.expectEq("\"a: b\"", renderCompact(stringLiteral("a: b")));
+  SKTest.expectEq("\"a  b\"", renderCompact(stringLiteral("a  b")));
+  SKTest.expectEq(
+    "\" \"|\"a \\\" b\"",
+    renderCompact(stringLiteralUnion(SortedSet[" ", "a \" b"])),
+  );
+  SKTest.expectEq(
+    "\" \"|\"a\\\\\"",
+    renderCompact(stringLiteralUnion(SortedSet[" ", "a\\"])),
+  );
+  SKTest.expectEq(
+    "`a: ${string}`",
+    renderCompact(
+      templatePatternType(Array["a: ", ""], Array[SKJS.PHString()]),
+    ),
+  );
+  SKTest.expectEq(
+    "{a  b:number;}",
+    renderCompact(singleFieldObject("a  b", numberType())),
+  );
+  // Escaped quote or backtick in a property name must not affect compacting
+  // of surrounding punctuation/whitespace.
+  SKTest.expectEq(
+    "{a\\\"b:number;}",
+    renderCompact(singleFieldObject("a\"b", numberType())),
+  );
+  SKTest.expectEq(
+    "{a`b:number;}",
+    renderCompact(singleFieldObject("a`b", numberType())),
+  );
+}
+
+fun stringType(): SKJS.TType {
+  SKJS.TType::single(SKJS.TPrimString(SKJS.PDFull(), SKJS.PosRange::none))
+}
+
+fun undefinedType(): SKJS.TType {
+  SKJS.TType::single(SKJS.TPrimUnit(SKJS.TUndefined(), SKJS.PosRange::none))
+}
+
+fun brandEntry(name: String, brandTy: SKJS.TType): SKJS.TBrandEntry {
+  SKJS.TBrandEntry(
+    false,
+    SKJS.FieldNameString(name),
+    false,
+    brandTy,
+    SKJS.PosRange::none,
+  )
+}
+
+fun brandedString(brandTy: SKJS.TType): SKJS.TType {
+  SKJS.TType::interBrands(
+    stringType(),
+    ArraySet::single(brandEntry("__brand", brandTy)),
+  )
+}
+
+fun findTParamsStraddling(
+  target: SKJS.TType,
+  prefix: String,
+): (SKJS.TType, SKJS.TType) {
+  below: ?SKJS.TType = None();
+  above: ?SKJS.TType = None();
+  i = 0;
+  while (below.isNone() || above.isNone()) {
+    tp = tparamType("Cell#T", `${prefix}:${i}`);
+    if (below.isNone() && tp < target) !below = Some(tp);
+    if (above.isNone() && tp > target) !above = Some(tp);
+    !i = i + 1;
+    invariant(i < 100000, `failed to find synthetic Ids straddling hash`)
+  };
+  (below.fromSome(), above.fromSome())
+}
+
+// Clauses is keyed by ClauseKey(vars, brands), and TBrandEntry::compare
+// compares TBrandEntry.type (TType) by XXHash. TypePp::clauses sorts branded
+// clauses with the same `vars` by display string so output is deterministic.
+@test
+fun testBrandedClausesOrderIndependentOfHash(): void {
+  pos = SKJS.PosRange::none;
+  num = numberType();
+  (tpBelow, tpAbove) = findTParamsStraddling(num, "brand-clause");
+  uBelow = SKJS.TType::unionStructuralN(
+    pos,
+    Array[brandedString(num), brandedString(tpBelow)],
+  );
+  uAbove = SKJS.TType::unionStructuralN(
+    pos,
+    Array[brandedString(num), brandedString(tpAbove)],
+  );
+  SKTest.expectEq(
+    "string & { readonly __brand: Cell#T; } | string & { readonly __brand: number; }",
+    renderType(uBelow),
+  );
+  SKTest.expectEq(
+    "string & { readonly __brand: Cell#T; } | string & { readonly __brand: number; }",
+    renderType(uAbove),
+  );
+  // Unbranded clauses stay ahead of branded clauses with the same `vars`
+  // even when alphabetically later (`undefined` > `string & ...`).
+  withUnbranded = SKJS.TType::unionStructuralN(
+    pos,
+    Array[undefinedType(), brandedString(tpBelow)],
+  );
+  SKTest.expectEq(
+    "undefined | string & { readonly __brand: Cell#T; }",
+    renderType(withUnbranded),
+  );
+}
+
+// Clause.brands is an ArraySet<TBrandEntry> ordered by TBrandEntry::compare,
+// which compares `type: TType` by XXHash when `(isSymbol, name, isOptional)`
+// match. TypePp::brandEntries sorts multi-entry sets by display string so
+// output is deterministic.
+@test
+fun testBrandEntriesOrderIndependentOfHash(): void {
+  num = numberType();
+  (tpBelow, tpAbove) = findTParamsStraddling(num, "brand-entry");
+  entriesBelow = ArraySet::createFromMVector(
+    mutable Vector[brandEntry("__brand", num), brandEntry("__brand", tpBelow)],
+  );
+  entriesAbove = ArraySet::createFromMVector(
+    mutable Vector[brandEntry("__brand", num), brandEntry("__brand", tpAbove)],
+  );
+  SKTest.expectEq(
+    "string & { readonly __brand: Cell#T; readonly __brand: number; }",
+    renderType(SKJS.TType::interBrands(stringType(), entriesBelow)),
+  );
+  SKTest.expectEq(
+    "string & { readonly __brand: Cell#T; readonly __brand: number; }",
+    renderType(SKJS.TType::interBrands(stringType(), entriesAbove)),
   );
 }
 

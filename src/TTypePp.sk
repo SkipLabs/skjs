@@ -100,9 +100,11 @@ mutable class PpNames{
   }
 }
 
+value class PpChunk(text: String, verbatim: Bool)
+
 mutable base class TypePpState private {
   mutable cols: Int = 0,
-  mutable buffer: List<String> = List[],
+  mutable buffer: List<PpChunk> = List[],
   mutable expandingTVars: SortedSet<TVarID> = SortedSet[],
   // Set by beginMember for the innermost renderObjectMembers call (which
   // saves and restores it around nested objects), so "did this object print
@@ -307,6 +309,10 @@ fun arrayShorthand(fields: TFields): ?(TType, Bool) {
 
 mutable class TypePp{
   compact: Bool,
+  // Keeps layout on a single line (skipping `branch()` multi-line wrapping)
+  // without compact mode's space-stripping, so display sort keys preserve
+  // whitespace inside string literals and property names verbatim.
+  noWrap: Bool = false,
   // Where emitted type-parameter names are reported, when rendering a
   // diagnostic. None on every other path, which makes the whole mechanism
   // inert outside error rendering.
@@ -322,14 +328,27 @@ mutable class TypePp{
 
   mutable fun render(f: mutable TypePp -> void): String {
     f(this);
-    joined = "".join(this.buffer.reversed());
-    if (!this.compact) return joined;
+    chunks = this.buffer.reversed();
+    if (!this.compact) return "".join(chunks.map(c -> c.text));
     // Compact mode strips layout characters, but a space separating two
     // word characters is load-bearing (`readonly number[]`, `T extends C`)
-    // — dropping it would merge the tokens.
-    chars = joined.getIter().collect(Array);
+    // — dropping it would merge the tokens. Verbatim chunks (string
+    // literals, template literal patterns, and property names) keep all
+    // their characters intact regardless of surrounding punctuation.
+    chars = mutable Vector<Char>[];
+    verbatim = mutable Vector<Bool>[];
+    for (chunk in chunks) {
+      for (c in chunk.text) {
+        chars.push(c);
+        verbatim.push(chunk.verbatim)
+      }
+    };
     kept = mutable Vector[];
     for (i => c in chars) {
+      if (verbatim[i]) {
+        kept.push(c);
+        continue
+      };
       if (c == '\t' || c == '\n') continue;
       if (c == ' ') {
         separatesWords =
@@ -352,7 +371,12 @@ mutable class TypePp{
     isJSIdentifierPart(c)
   }
 
-  mutable fun out(level: Int, margin: Margin, str: String): void {
+  mutable fun out(
+    level: Int,
+    margin: Margin,
+    str: String,
+    verbatim: Bool = false,
+  ): void {
     // The string does not contain special characters
     for (c in str) {
       if (c == '\n' || c == '\r' || c == '\t') {
@@ -366,18 +390,22 @@ mutable class TypePp{
         break void;
       };
       this.!cols = margin.size;
-      this.!buffer = List.Cons(margin.str, this.buffer);
+      this.!buffer = List.Cons(PpChunk(margin.str, false), this.buffer);
     };
     this.!cols = this.cols + str.length();
     if (level != 0 && this.cols > TypePp::MAX_COLS) {
       throw MaxSizeReached()
     };
-    this.!buffer = List.Cons(str, this.buffer);
+    this.!buffer = List.Cons(PpChunk(str, verbatim), this.buffer);
+  }
+
+  mutable fun outVerbatim(level: Int, margin: Margin, str: String): void {
+    this.out(level, margin, str, true)
   }
 
   mutable fun newLine(): void {
     this.!cols = 0;
-    this.!buffer = List.Cons("\n", this.buffer);
+    this.!buffer = List.Cons(PpChunk("\n", false), this.buffer);
   }
 
   mutable fun branch(
@@ -386,7 +414,7 @@ mutable class TypePp{
     f1: (mutable this, Int, Margin) ~> void,
     f2: (mutable this, Int, Margin, Margin) -> void,
   ): void {
-    if (this.compact || level > 0) {
+    if (this.compact || this.noWrap || level > 0) {
       f1(this, level, margin);
       return void
     };
@@ -449,21 +477,31 @@ mutable class TypePp{
         .join(" | ");
       this.out(level, margin, rendered)
     | TPrimString(PDLits(arr), _) ->
-      rendered = arr
-        .values()
-        .map(lit -> TypePp::renderPrimLiteral(TString(), lit))
-        .collect(Array)
-        .join(" | ");
-      this.out(level, margin, rendered)
-    | TPrimString(PDMixed(lits, pats), _) ->
-      members = mutable Vector<String>[];
-      lits.each(ls ->
-        ls.values().each(lit ->
-          members.push(TypePp::renderPrimLiteral(TString(), lit))
+      first = true;
+      for (lit in arr.values()) {
+        if (!first) this.out(level, margin, " | ") else !first = false;
+        this.outVerbatim(
+          level,
+          margin,
+          TypePp::renderPrimLiteral(TString(), lit),
         )
+      }
+    | TPrimString(PDMixed(lits, pats), _) ->
+      first = true;
+      lits.each(ls ->
+        ls.values().each(lit -> {
+          if (!first) this.out(level, margin, " | ") else !first = false;
+          this.outVerbatim(
+            level,
+            margin,
+            TypePp::renderPrimLiteral(TString(), lit),
+          )
+        })
       );
-      pats.values().each(pat -> members.push(pat.render()));
-      this.out(level, margin, members.toArray().join(" | "))
+      pats.values().each(pat -> {
+        if (!first) this.out(level, margin, " | ") else !first = false;
+        this.outVerbatim(level, margin, pat.render())
+      })
     }
   }
 
@@ -820,22 +858,22 @@ mutable class TypePp{
       escapedName = TypePp::escapeName(fieldName);
       if (field.set.isBottom()) {
         this.out(level, margin, "readonly ");
-        this.out(level, margin, escapedName);
+        this.outVerbatim(level, margin, escapedName);
         if (field.isOptional) this.out(level, margin, "?");
         this.out(level, margin, ": ");
         this.type(level, margin, field.get);
       } else if (field.get != field.set) {
         this.out(level, margin, "get ");
-        this.out(level, margin, escapedName);
+        this.outVerbatim(level, margin, escapedName);
         this.out(level, margin, "(): ");
         this.type(level, margin, field.get);
         this.out(level, margin, "; set ");
-        this.out(level, margin, escapedName);
+        this.outVerbatim(level, margin, escapedName);
         this.out(level, margin, "(v: ");
         this.type(level, margin, field.set);
         this.out(level, margin, ")");
       } else {
-        this.out(level, margin, escapedName);
+        this.outVerbatim(level, margin, escapedName);
         if (field.isOptional) this.out(level, margin, "?");
         this.out(level, margin, ": ");
         this.type(level, margin, field.get);
@@ -1088,27 +1126,51 @@ mutable class TypePp{
     }
   }
 
+  private mutable fun brandEntry(
+    level: Int,
+    margin: Margin,
+    entry: TBrandEntry,
+  ): void {
+    this.out(level, margin, " readonly ");
+    if (entry.isSymbol) {
+      this.out(
+        level,
+        margin,
+        `[${TypePp::displayUniqueSymbolId(entry.name.value)}]`,
+      )
+    } else {
+      this.outVerbatim(level, margin, TypePp::escapeName(entry.name.value))
+    };
+    if (entry.isOptional) this.out(level, margin, "?");
+    this.out(level, margin, ": ");
+    this.type(level, margin, entry.type);
+    this.out(level, margin, ";")
+  }
+
+  // `ArraySet<TBrandEntry>` orders entries by `(isSymbol, name, isOptional,
+  // type)`, where `type: TType` compares by `XXHash`. Sort multi-entry sets
+  // by `(isSymbol, displayKey)` so string brands still precede symbol brands
+  // while order never depends on `XXHash`.
   mutable fun brandEntries(
     level: Int,
     margin: Margin,
     brands: ArraySet<TBrandEntry>,
   ): void {
-    this.out(level, margin, "{");
-    for (entry in brands) {
-      this.out(level, margin, " readonly ");
-      if (entry.isSymbol) {
-        this.out(
-          level,
-          margin,
-          `[${TypePp::displayUniqueSymbolId(entry.name.value)}]`,
-        )
-      } else {
-        this.out(level, margin, TypePp::escapeName(entry.name.value))
+    ordered = if (brands.size() <= 1) {
+      brands.collect(Array)
+    } else {
+      keyed = mutable Vector<((Bool, String), TBrandEntry)>[];
+      for (entry in brands) {
+        key = this.renderSortKey(margin, (pp, probeMargin) ->
+          pp.brandEntry(0, probeMargin, entry)
+        );
+        keyed.push(((entry.isSymbol, key), entry))
       };
-      if (entry.isOptional) this.out(level, margin, "?");
-      this.out(level, margin, ": ");
-      this.type(level, margin, entry.type);
-      this.out(level, margin, ";")
+      keyed.sortedBy(pair ~> pair.i0).map(pair -> pair.i1).collect(Array)
+    };
+    this.out(level, margin, "{");
+    for (entry in ordered) {
+      this.brandEntry(level, margin, entry)
     };
     this.out(level, margin, " }")
   }
@@ -1148,18 +1210,48 @@ mutable class TypePp{
     }
   }
 
+  // `Clauses` is keyed by `ClauseKey(vars, brands)`. When all clauses are
+  // unbranded, `vars` alone determines order; when any clause carries brands,
+  // `TBrandEntry::compare` orders by `TBrandEntry.type` (`XXHash`), so sort
+  // by `(vars, isBranded, displayKey)` to preserve unbranded-first ordering
+  // while making branded-clause order independent of `XXHash`.
   mutable fun clauses(level: Int, margin: Margin, clauses: Clauses): void {
     if (clauses.isTop()) {
       this.out(level, margin, "unknown")
     } else if (clauses.isEmpty()) {
       this.out(level, margin, "never")
     } else {
-      for (i => clause in clauses.clauses) {
-        if (i != 0) {
-          this.out(level, margin, " | ");
+      hasBrands =
+        clauses.clauses.size() > 1 &&
+        clauses.clauses.values().any(c -> !c.brands.isEmpty());
+      if (!hasBrands) {
+        for (i => clause in clauses.clauses) {
+          if (i != 0) {
+            this.out(level, margin, " | ");
+          };
+          this.clause(level, margin, clause);
         };
-        this.clause(level, margin, clause);
-      };
+      } else {
+        keyed = mutable Vector<((ArraySet<TParam>, Int, String), Clause)>[];
+        for (clause in clauses.clauses) {
+          brandRank = if (clause.brands.isEmpty()) 0 else 1;
+          key = if (clause.brands.isEmpty()) {
+            ""
+          } else {
+            this.renderSortKey(margin, (pp, probeMargin) ->
+              pp.clause(0, probeMargin, clause)
+            )
+          };
+          keyed.push(((clause.vars, brandRank, key), clause))
+        };
+        sorted = keyed.sortedBy(pair ~> pair.i0);
+        for (i => pair in sorted) {
+          if (i != 0) {
+            this.out(level, margin, " | ");
+          };
+          this.clause(level, margin, pair.i1);
+        }
+      }
     }
   }
 
@@ -1238,7 +1330,7 @@ mutable class TypePp{
         for (inst in insts) {
           pp.buffer match {
           | List.Nil()
-          | List.Cons("\n", _) ->
+          | List.Cons(PpChunk("\n", _), _) ->
             void
           | _ -> pp.newLine()
           };
@@ -1277,31 +1369,42 @@ mutable class TypePp{
     );
   }
 
+  // Computes a deterministic single-line display sort key without compact
+  // mode's space-stripping (which would collapse `" "` with `""` or
+  // `{ a : T; }` with `{ a: T; }`). Passing `names => this.names` lets the
+  // second diagnostic pass order disambiguated type parameters (`T#1`, `T#2`)
+  // by their assigned ordinals too (recording the same names twice is
+  // deduplicated by `PpNames::assignOrdinals`).
+  private mutable fun renderSortKey(
+    margin: Margin,
+    f: (mutable TypePp, Margin) -> void,
+  ): String {
+    probeMargin = Margin{max_depth => margin.max_depth};
+    probe = mutable TypePp{
+      compact => false,
+      noWrap => true,
+      names => this.names,
+      verbose => this.verbose,
+      substValues => this.substValues,
+      applyType => this.applyType,
+      expandingTVars => this.expandingTVars,
+    };
+    probe.render(pp -> f(pp, probeMargin))
+  }
+
   // Renders an unexpanded intersection in a deterministic order independent of
   // `TType::compare` (which compares `XXHash`). `TInter` holds an
   // `ArraySet<TType>` sorted by hash, so iterating it directly flips output
   // order whenever an unrelated edit shifts a member's hash (e.g. a skolem's
-  // Id). Sort by each member's compact display string instead; passing
-  // `names => this.names` lets the second diagnostic pass order disambiguated
-  // type parameters (`T#1 & T#2`) by their assigned ordinals too (recording
-  // the same names twice is deduplicated by `PpNames::assignOrdinals`).
+  // Id). Sort by each member's unwrapped display string instead.
   private mutable fun inter(
     level: Int,
     margin: Margin,
     tys: ArraySet<TType>,
   ): void {
-    probeMargin = Margin{max_depth => margin.max_depth};
     keyed = mutable Vector<(String, TType)>[];
     for (ity in tys) {
-      probe = mutable TypePp{
-        compact => true,
-        names => this.names,
-        verbose => this.verbose,
-        substValues => this.substValues,
-        applyType => this.applyType,
-        expandingTVars => this.expandingTVars,
-      };
-      key = probe.render(pp -> {
+      key = this.renderSortKey(margin, (pp, probeMargin) -> {
         needsParens = pp.compositeNeedsParens(ity);
         if (needsParens) pp.out(0, probeMargin, "(");
         pp.type(0, probeMargin, ity);
