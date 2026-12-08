@@ -440,3 +440,138 @@ function aliasWriteBeforeThrowPreservesNonNull(c: boolean): void {
     }
   }
 }
+
+// ——— #869 follow-up: nested try/catch/finally non-throw abrupt unwinds ———
+// A `return`, `break`, or `continue` from an inner try, catch, or finally
+// bypasses sibling catch absorption and unwinds directly through enclosing
+// `finally` blocks, carrying its writes there without polluting enclosing
+// `catch` clauses.
+// Currently unsoundly accepted (fixed in the next commit).
+
+function nestedTryReturnSkipsCatchToOuterFinally(
+  a: "a",
+  b: "b",
+  c: boolean,
+): void {
+  let y: "a" | "b" = a;
+  y = a;
+  try {
+    try {
+      if (c) {
+        y = b;
+        return;
+      }
+    } catch {
+      y = a;
+    }
+  } finally {
+    const z: "a" = y;
+  }
+}
+
+function nestedCatchCondReturnToOuterFinally(
+  a: "a",
+  b: "b",
+  c: boolean,
+  t: boolean,
+): void {
+  let y: "a" | "b" = a;
+  y = a;
+  try {
+    try {
+      if (t) throw "boom";
+    } catch {
+      if (c) {
+        y = b;
+        return;
+      }
+    }
+  } finally {
+    const z: "a" = y;
+  }
+}
+
+function nestedFinallyCondReturnToOuterFinally(
+  a: "a",
+  b: "b",
+  c: boolean,
+): void {
+  let y: "a" | "b" = a;
+  y = a;
+  try {
+    try {
+      // nothing
+    } finally {
+      if (c) {
+        y = b;
+        // @skjs-expect-warning Unsafe usage of 'return' in 'finally' block
+        return;
+      }
+    }
+  } finally {
+    const z: "a" = y;
+  }
+}
+
+function nestedTryBreakToOuterFinally(a: "a", b: "b", c: boolean): void {
+  for (let i = 0; i < 1; i++) {
+    let y: "a" | "b" = a;
+    y = a;
+    try {
+      try {
+        if (c) {
+          y = b;
+          break;
+        }
+      } catch {
+        y = a;
+      }
+    } finally {
+      const z: "a" = y;
+    }
+  }
+}
+
+function nestedTryContinueToOuterFinally(a: "a", b: "b", c: boolean): void {
+  for (let i = 0; i < 1; i++) {
+    let y: "a" | "b" = a;
+    y = a;
+    try {
+      try {
+        if (c) {
+          y = b;
+          continue;
+        }
+      } catch {
+        y = a;
+      }
+    } finally {
+      const z: "a" = y;
+    }
+  }
+}
+
+// Preservation: a `return` out of an inner try unwinds through outer `finally`
+// but never enters an outer `catch`, so the outer `catch` stays precise.
+function nestedTryReturnDoesNotPolluteOuterCatch(
+  a: "a",
+  b: "b",
+  c: boolean,
+  mayThrow: () => void,
+): void {
+  let y: "a" | "b" = a;
+  y = a;
+  try {
+    try {
+      if (c) {
+        y = b;
+        return;
+      }
+    } catch {
+      y = a;
+    }
+    mayThrow();
+  } catch {
+    const z: "a" = y;
+  }
+}
