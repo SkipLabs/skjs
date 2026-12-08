@@ -93,27 +93,71 @@ fun testMissingIndexErrorDetailLevels(): void {
   );
 }
 
+fun expectNoTypingErrors(source: String): void {
+  virtualPath = "/virtual/error-detail-test.ts";
+  fs = SKJS.OverlayFs{
+    underlying => SKJS.DiskFs(),
+    overlay => mkMem(Array[(virtualPath, source)]),
+  };
+  context = SKStore.Context::mcreate{};
+  files =
+    SKJS.Files::create(
+      context,
+      fs,
+      "/virtual",
+      Array[virtualPath],
+      Array[Path.resolve("./import-stubs")],
+    ) |> expectFilesSuccess;
+  SKJS.writeConfig(
+    context,
+    SKJS.CheckerConfig{
+      errorHandling => SKJS.EHDefault(),
+      errorDetailConfig => SKJS.ErrorDetailConfig::minimal(),
+    },
+  );
+  checker = SKJS.Checker::create{context, fs, files}.fromSuccess();
+  checked = checker.checkFiles(context);
+  filePath = SKJS.FPath::create(SKJS.RootId::project, "error-detail-test.ts");
+  errors = checked.getArray(context, filePath).flatMap(f -> f.errors);
+  SKTest.expectEq(0, errors.size(), `expected 0 errors, got ${errors.size()}`);
+}
+
 @test
 fun testMissingIndexSetterProbeErrorDetail(): void {
   // Target index `{ [k: string]: unknown }`: the getter probe
   // (`unknown <: unknown`) succeeds, and the setter probe (`unknown <: never`)
-  // fails.
+  // fails. Making the target index `readonly` fixes the error.
   source =
     "function f(x: {}): { [k: string]: unknown } {\n" +
     "  return x;\n" +
     "}\n";
 
-  expectedSummary = Array[
-    "Type '{}'",
-    "is not assignable to type '{ [k: string]: unknown; }'",
-    "Missing index signature 'k' in source type",
-  ];
+  // Positive control: adding `readonly` makes all three shapes type-check.
+  expectNoTypingErrors(
+    "function f(x: {}): { readonly [k: string]: unknown } {\n" +
+      "  return x;\n" +
+      "}\n" +
+      "function g(x: { a: unknown }): { readonly [k: string]: unknown } {\n" +
+      "  return x;\n" +
+      "}\n" +
+      "function h(x: {}): { readonly [n: number]: unknown } {\n" +
+      "  return x;\n" +
+      "}\n",
+  );
+
+  // Setter-only missing-index failures suggest making the index readonly.
   SKTest.expectEq(
     renderSingleSubtypingErrorAt(source, SKJS.STErrorDetail::default),
-    expectedSummary,
+    Array[
+      "Type '{}'",
+      "is not assignable to type '{ [k: string]: unknown; }'",
+      "Missing index signature 'k' in source type",
+      "This would not be an error if this field were readonly",
+    ],
     "default detail",
   );
-  // At full detail, the setter-probe witness (`unknown <: never`) is appended.
+  // At full detail, the setter-probe witness (`unknown <: never`) is appended
+  // before the readonly hint.
   SKTest.expectEq(
     renderSingleSubtypingErrorAt(source, SKJS.STErrorDetail::full),
     Array[
@@ -122,8 +166,129 @@ fun testMissingIndexSetterProbeErrorDetail(): void {
       "Missing index signature 'k' in source type",
       "Type 'unknown'",
       "is not assignable to type 'never'",
+      "This would not be an error if this field were readonly",
     ],
     "full detail",
+  );
+
+  // Number index setter-only failure also emits the readonly hint.
+  numSource =
+    "function f(x: {}): { [n: number]: unknown } {\n" +
+    "  return x;\n" +
+    "}\n";
+  SKTest.expectEq(
+    renderSingleSubtypingErrorAt(numSource, SKJS.STErrorDetail::default),
+    Array[
+      "Type '{}'",
+      "is not assignable to type '{ [n: number]: unknown; }'",
+      "Missing index signature 'n' in source type",
+      "This would not be an error if this field were readonly",
+    ],
+    "number index default detail",
+  );
+}
+
+@test
+fun testSyntheticIndexDiagnosticNoInternalName(): void {
+  // 1. STRecFieldsMissingIndex: open source assigned to a local object literal
+  // whose synthetic index was sealed by an earlier index-signature view.
+  missingSynthSource =
+    "function f(x: { a: number }): { [k: string]: number } {\n" +
+    "  let y = { a: 1 };\n" +
+    "  const z: { [k: string]: number } = y;\n" +
+    "  y = x;\n" +
+    "  return z;\n" +
+    "}\n";
+  // Synthetic index omits the internal `__SKJS_internal_index` name.
+  SKTest.expectEq(
+    renderSingleSubtypingErrorAt(
+      missingSynthSource,
+      SKJS.STErrorDetail::default,
+    ),
+    Array[
+      "Type '{ a: number; }'",
+      "is not assignable to type '{ a: number; }'",
+      "Missing index signature in source type",
+    ],
+    "missing synthetic index default detail",
+  );
+  SKTest.expectEq(
+    renderSingleSubtypingErrorAt(missingSynthSource, SKJS.STErrorDetail::full),
+    Array[
+      "Type '{ a: number; }'",
+      "is not assignable to type '{ a: number; }'",
+      "Missing index signature in source type",
+      "Type 'unknown'",
+      "is not assignable to type 'number'",
+      "Type 'unknown'",
+      "is not assignable to type 'number'",
+      "Consider adding a type annotation, e.g., unknown",
+    ],
+    "missing synthetic index full detail",
+  );
+
+  // 2. STRecFieldsIndexValue: object literal sealed to number index, then used
+  // where a string index is expected.
+  indexValueSynthSource =
+    "function f(): { [m: string]: string } {\n" +
+    "  let y = {};\n" +
+    "  const z: { [k: string]: number } = y;\n" +
+    "  void z;\n" +
+    "  return y;\n" +
+    "}\n";
+  indexValueVerbose = renderSingleSubtypingErrorAt(
+    indexValueSynthSource,
+    SKJS.STErrorDetail::verbose,
+  );
+  SKTest.expectTrue(
+    indexValueVerbose.contains("Value type of index field"),
+    `expected sanitized index field line in verbose lines: ${indexValueVerbose}`,
+  );
+  SKTest.expectFalse(
+    indexValueVerbose.any(l -> l.contains("__SKJS_internal_index")),
+    `internal index name leaked in verbose lines: ${indexValueVerbose}`,
+  );
+
+  // 3. STRecFieldsFieldIndex: extra named field checked against a sealed
+  // synthetic target index.
+  fieldIndexSynthSource =
+    "function f(x: { a: number; b: string }): { [k: string]: number } {\n" +
+    "  let y = { a: 1 };\n" +
+    "  const z: { [k: string]: number } = y;\n" +
+    "  y = x;\n" +
+    "  return z;\n" +
+    "}\n";
+  fieldIndexVerbose = renderSingleSubtypingErrorAt(
+    fieldIndexSynthSource,
+    SKJS.STErrorDetail::verbose,
+  );
+  SKTest.expectTrue(
+    fieldIndexVerbose.contains("is not assignable to index field"),
+    `expected sanitized index field line in verbose lines: ${fieldIndexVerbose}`,
+  );
+  SKTest.expectFalse(
+    fieldIndexVerbose.any(l -> l.contains("__SKJS_internal_index")),
+    `internal index name leaked in verbose lines: ${fieldIndexVerbose}`,
+  );
+
+  // 4. STRecFieldsFieldIndex setter failure against a synthetic target index:
+  // does not emit a readonly hint pointing at the object literal `{ a: 1 }`.
+  fieldIndexSetterSynthSource =
+    "function f(x: { a: number; b: 1 }): { [k: string]: number } {\n" +
+    "  let y = { a: 1 };\n" +
+    "  const z: { [k: string]: number } = y;\n" +
+    "  y = x;\n" +
+    "  return z;\n" +
+    "}\n";
+  fieldIndexSetterDefault = renderSingleSubtypingErrorAt(
+    fieldIndexSetterSynthSource,
+    SKJS.STErrorDetail::default,
+  );
+  SKTest.expectFalse(
+    fieldIndexSetterDefault.contains(
+      "This would not be an error if this field were readonly",
+    ),
+    `unexpected readonly hint on synthetic index: ${fieldIndexSetterDefault}`,
   );
 }
 
@@ -524,6 +689,81 @@ fun testObjectUnionBranchDetailLevels(): void {
       "is not assignable to type 'string'",
     ],
     "full detail",
+  );
+}
+
+@test
+fun testUnaliasedObjectUnionBranchDetailLevels(): void {
+  // Same shape as testObjectUnionBranchDetailLevels, except the source type is
+  // written inline (not a type alias). Because neither side has top-level
+  // `insts`, STRecType::toError calls `detail.ensureIntermediateDepth()`,
+  // bumping `maxIntermediateDepth` from 0 to 1 at `normal` and `verbose`.
+  source =
+    "function f(x: { readonly a: string }): { readonly [k: string]: string } | readonly string[] {\n" +
+    "  return x;\n" +
+    "}\n";
+
+  // Default detail filters out the mismatched array branch.
+  SKTest.expectEq(
+    renderSingleSubtypingErrorAt(source, SKJS.STErrorDetail::default),
+    Array[
+      "Type '{ readonly a: string; }'",
+      "is not assignable to type '{ readonly [k: string]: string; }'",
+      "Missing index signature 'k' in source type",
+    ],
+    "default detail",
+  );
+
+  // At normal and verbose detail, `detail.isFullDetail()` stays false even
+  // after `ensureIntermediateDepth()` bumps depth to 1, so the mismatched
+  // `readonly string[]` branch is filtered out and only the object branch's
+  // missing index signature is reported (without the probe witness).
+  normalLines = renderSingleSubtypingErrorAt(
+    source,
+    SKJS.STErrorDetail::normal,
+  );
+  SKTest.expectFalse(
+    normalLines.contains("The field 'every' is missing"),
+    `unexpected array branch at normal detail: ${normalLines}`,
+  );
+  SKTest.expectTrue(
+    normalLines.contains("Missing index signature 'k' in source type"),
+    `expected missing index at normal detail: ${normalLines}`,
+  );
+  SKTest.expectFalse(
+    normalLines.contains("Type 'unknown'"),
+    `unexpected probe witness at normal detail: ${normalLines}`,
+  );
+  verboseLines = renderSingleSubtypingErrorAt(
+    source,
+    SKJS.STErrorDetail::verbose,
+  );
+  SKTest.expectFalse(
+    verboseLines.contains("The field 'every' is missing"),
+    `unexpected array branch at verbose detail: ${verboseLines}`,
+  );
+  SKTest.expectTrue(
+    verboseLines.contains("Missing index signature 'k' in source type"),
+    `expected missing index at verbose detail: ${verboseLines}`,
+  );
+  SKTest.expectFalse(
+    verboseLines.contains("Type 'unknown'"),
+    `unexpected probe witness at verbose detail: ${verboseLines}`,
+  );
+
+  // Full detail keeps both branches and appends the recursive probe witness.
+  fullLines = renderSingleSubtypingErrorAt(source, SKJS.STErrorDetail::full);
+  SKTest.expectTrue(
+    fullLines.contains("The field 'every' is missing"),
+    `expected array branch at full detail: ${fullLines}`,
+  );
+  SKTest.expectTrue(
+    fullLines.contains("Missing index signature 'k' in source type"),
+    `expected missing index at full detail: ${fullLines}`,
+  );
+  SKTest.expectTrue(
+    fullLines.contains("Type 'unknown'"),
+    `expected probe witness at full detail: ${fullLines}`,
   );
 }
 
