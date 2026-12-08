@@ -391,7 +391,6 @@ function badReturnNonBool(x: unknown): x is string {
 // 4j. Field-based negative exclusions (`excludedTypes`) must be invalidated by
 // alias writes, calls, loops, and try/catch writes even when the binding's
 // positive type equals its declared type.
-// Currently unsoundly accepted (fixed in the next commit).
 type ExcludedNumBox = { x: number };
 type ExcludedOneBox = { x: 1 };
 function isExcludedOneBox(b: ExcludedNumBox): b is ExcludedOneBox {
@@ -404,6 +403,7 @@ function badExcludedAliasWrite(
 ): b is ExcludedOneBox {
   if (!isExcludedOneBox(b)) {
     alias.x = 1;
+    // @skjs-expect-error Cannot prove 'b' is not 'ExcludedOneBox' when returning 'false': a value of type '{ get x(): ... & ...; set x(v: number); }' may still reach this return
     return false;
   }
   return true;
@@ -412,6 +412,7 @@ function badExcludedAliasWrite(
 function badExcludedCall(b: ExcludedNumBox): b is ExcludedOneBox {
   if (!isExcludedOneBox(b)) {
     sideEffect();
+    // @skjs-expect-error Cannot prove 'b' is not 'ExcludedOneBox' when returning 'false': a value of type '{ get x(): ... & ...; set x(v: number); }' may still reach this return
     return false;
   }
   return true;
@@ -423,6 +424,7 @@ function badExcludedLoopAliasWrite(
 ): b is ExcludedOneBox {
   if (!isExcludedOneBox(b)) {
     for (let i = 0; i < 2; i++) {
+      // @skjs-expect-error Cannot prove 'b' is not 'ExcludedOneBox' when returning 'false': a value of type '{ get x(): ... & ...; set x(v: number); }' may still reach this return
       if (i === 1) return false;
       alias.x = 1;
     }
@@ -443,6 +445,7 @@ function badExcludedTryCatchAliasWrite(
         throw "boom";
       }
     } catch {
+      // @skjs-expect-error Cannot prove 'b' is not 'ExcludedOneBox' when returning 'false': a value of type '{ get x(): ... & ...; set x(v: number); }' may still reach this return
       return false;
     }
     return b.x === 1;
