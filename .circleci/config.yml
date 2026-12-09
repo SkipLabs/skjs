@@ -10,6 +10,17 @@ jobs:
   build_and_test:
     executor: skip-executor
     steps:
+      - run:
+          name: Skip main builds synced from an external mirror
+          command: |
+            # Commits synced from an external mirror were already validated by
+            # its CI. Enabling CircleCI's "Only build pull requests" skips this
+            # job entirely; this guard is a fast-halt fallback.
+            if [ "${CIRCLE_BRANCH:-}" = "main" ] && [ -n "${MIRROR_SYNC_ACTOR:-}" ] \
+               && [ "${CIRCLE_USERNAME:-}" = "$MIRROR_SYNC_ACTOR" ]; then
+              echo "Main push synced from mirror; halting green."
+              circleci-agent step halt
+            fi
       - checkout
       - run:
           name: Classify changes vs main
@@ -63,13 +74,8 @@ jobs:
           # needs the skip checkout to exist already.
           name: Clone Skip repository (if not cached)
           command: |
-            if [ -d ../skip/.git ]; then
-              echo "Restored ../skip from cache ($(git -C ../skip rev-parse --short HEAD))."
-            else
-              git clone --depth=1 --shallow-submodules --recurse-submodules https://github.com/SkipLabs/skip ../skip
-              git -C ../skip rev-parse HEAD > /tmp/skip-head-sha
-            fi
-            bin/ci_build_cache.sh normalize-skip-mtimes
+            bin/ci_clone_skip.sh
+            git -C ../skip rev-parse HEAD > /tmp/skip-head-sha
       - save_cache:
           key: skip-repo-v1-{{ checksum "/tmp/skip-head-sha" }}
           paths:

@@ -57,8 +57,8 @@ is_docs_path() {
 is_infra_path() {
   case "$1" in
     # Read by the CI job itself — validate changes to them with a full build.
-    bin/ci_build_cache.sh|bin/ci_classify_changes.sh|bin/effective_nproc.sh) return 1 ;;
-    .circleci/*|.gitattributes) return 1 ;;
+    bin/ci_build_cache.sh|bin/ci_classify_changes.sh|bin/ci_clone_skip.sh|bin/effective_nproc.sh) return 1 ;;
+    .circleci/*|.buildkite/*|.gitattributes) return 1 ;;
     bin/*|.vibe/*|.github/*|.vscode/*|.claude/*) return 0 ;;
     scripts/*|devtools/*|npm/*) return 0 ;;
     Makefile|package.json|package-lock.json|.prettierrc|.prettierignore|.gitignore) return 0 ;;
@@ -85,8 +85,15 @@ classify_list() {
 # --- diff against main ---------------------------------------------------------
 
 classify_diff() {
-  # main and tags always get the full build.
-  if [ "${CIRCLE_BRANCH:-}" = "main" ] || [ -n "${CIRCLE_TAG:-}" ]; then
+  # main and tags always get the full build (except Buildkite PRs whose source
+  # branch happens to be named `main`).
+  local is_bk_pr=false
+  if [ -n "${BUILDKITE_PULL_REQUEST:-}" ] && [ "${BUILDKITE_PULL_REQUEST}" != "false" ]; then
+    is_bk_pr=true
+  fi
+  if [ "${CIRCLE_BRANCH:-}" = "main" ] || [ -n "${CIRCLE_TAG:-}" ] \
+     || { [ "${BUILDKITE_BRANCH:-}" = "main" ] && ! $is_bk_pr; } \
+     || [ -n "${BUILDKITE_TAG:-}" ]; then
     echo full
     return 0
   fi
@@ -155,7 +162,8 @@ cmd_selftest() {
   check "generated-examples are full" full generated-examples/blog-post/main.ts
   check "experiment is full" full experiment/helpers-stub-additions.ts
   check "circleci config is full" full .circleci/config.yml
-  check "ci scripts are full" full bin/ci_build_cache.sh bin/ci_classify_changes.sh bin/effective_nproc.sh
+  check "buildkite config is full" full .buildkite/pipeline.yml
+  check "ci scripts are full" full bin/ci_build_cache.sh bin/ci_classify_changes.sh bin/ci_clone_skip.sh bin/effective_nproc.sh
   check "gitattributes is full" full .gitattributes
   check "infra+code mix is full" full Makefile src/TType.sk
   check "docs+ci-script mix is full" full AGENTS.md bin/ci_build_cache.sh

@@ -17,6 +17,14 @@ concurrency:
 
 jobs:
   test-arm64:
+    # Skip push-to-main runs on commits synced from an external mirror whose CI
+    # already ran arm64 tests. Release tags (v*) and direct upstream merges
+    # still run normally.
+    if: >-
+      !(github.event_name == 'push' &&
+        github.ref == 'refs/heads/main' &&
+        vars.MIRROR_SYNC_ACTOR != '' &&
+        github.actor == vars.MIRROR_SYNC_ACTOR)
     runs-on: ubuntu-24.04-arm
     container:
       image: skiplabs/skip:latest
@@ -32,9 +40,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Clone Skip repository
-        run: |
-          git clone --depth=1 --shallow-submodules --recurse-submodules \
-            https://github.com/SkipLabs/skip ../skip
+        run: bin/ci_clone_skip.sh
 
       # Cache the dev binaries keyed on a content hash of their build inputs
       # (see bin/ci_build_cache.sh), so repeat runs skip the multi-minute
