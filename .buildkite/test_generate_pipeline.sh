@@ -15,7 +15,11 @@ check_case() {
   local desc="$1" want="$2"
   shift 2
   local yaml_out got
-  yaml_out=$(env "$@" .buildkite/generate_pipeline.sh)
+  if ! yaml_out=$(env "$@" .buildkite/generate_pipeline.sh); then
+    echo "FAIL $desc (generator failed)"
+    failures=$((failures + 1))
+    return
+  fi
   if python3 -c 'import yaml' 2>/dev/null; then
     got=$(python3 -c '
 import sys, yaml
@@ -48,7 +52,9 @@ check_case "PR infra-only" "fast-checks" \
 check_case "PR full" "build-amd64" \
   BUILDKITE_BRANCH=feature BUILDKITE_TAG="" BUILDKITE_SOURCE=webhook _PIPELINE_RUNTYPE="" SKJS_CI_CLASS_OVERRIDE=full
 check_case "main push runs amd64 + arm64 + sync" "build-amd64 sync-to-upstream test-arm64" \
-  BUILDKITE_BRANCH=main BUILDKITE_TAG="" BUILDKITE_SOURCE=webhook _PIPELINE_RUNTYPE="" SKJS_CI_CLASS_OVERRIDE=full
+  BUILDKITE_BRANCH=main BUILDKITE_PULL_REQUEST=false BUILDKITE_TAG="" BUILDKITE_SOURCE=webhook _PIPELINE_RUNTYPE="" SKJS_CI_CLASS_OVERRIDE=full
+check_case "fork PR from branch main skips sync and arm64" "build-amd64" \
+  BUILDKITE_BRANCH=main BUILDKITE_PULL_REQUEST=123 BUILDKITE_TAG="" BUILDKITE_SOURCE=webhook _PIPELINE_RUNTYPE="" SKJS_CI_CLASS_OVERRIDE=full
 check_case "release tag runs amd64 + arm64 without sync" "build-amd64 test-arm64" \
   BUILDKITE_BRANCH="" BUILDKITE_TAG="v0.5.0" BUILDKITE_SOURCE=webhook _PIPELINE_RUNTYPE="" SKJS_CI_CLASS_OVERRIDE=full
 check_case "scheduled sync emits sync-from-upstream" "sync-from-upstream" \

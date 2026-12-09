@@ -37,6 +37,10 @@ BRANCH="${BUILDKITE_BRANCH:-$(git rev-parse --abbrev-ref HEAD 2>/dev/null || ech
 TAG="${BUILDKITE_TAG:-}"
 SOURCE="${BUILDKITE_SOURCE:-}"
 RUNTYPE="${_PIPELINE_RUNTYPE:-}"
+IS_PR=false
+if [ -n "${BUILDKITE_PULL_REQUEST:-}" ] && [ "${BUILDKITE_PULL_REQUEST}" != "false" ]; then
+  IS_PR=true
+fi
 
 emit_retry() {
   cat <<'YAML'
@@ -154,8 +158,8 @@ YAML
 YAML
     KEYS+=(build-amd64)
 
-    # Exercise the full suite on linux/arm64 for pushes to main and release tags.
-    if [ "$BRANCH" = "main" ] || [[ "$TAG" == v* ]]; then
+    # Exercise the full suite on linux/arm64 for non-PR pushes to main and release tags.
+    if { [ "$BRANCH" = "main" ] && ! $IS_PR; } || [[ "$TAG" == v* ]]; then
       cat <<YAML
   - label: ":muscle: test (arm64)"
     key: test-arm64
@@ -180,9 +184,9 @@ YAML
     ;;
 esac
 
-# Post-merge sync from mirror main -> upstream main (skipped for scheduled sync
-# builds to avoid loops).
-if [ "$BRANCH" = "main" ] && [ -z "$TAG" ] && [ "$SOURCE" != "schedule" ]; then
+# Post-merge sync from mirror main -> upstream main (skipped for PRs, tags, and
+# scheduled sync builds to avoid loops or running sync on fork PRs named main).
+if [ "$BRANCH" = "main" ] && ! $IS_PR && [ -z "$TAG" ] && [ "$SOURCE" != "schedule" ]; then
   cat <<YAML
   - label: ":arrows_counterclockwise: Sync mirror -> upstream (skjs)"
     key: sync-to-upstream
