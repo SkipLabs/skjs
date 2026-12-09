@@ -32,6 +32,16 @@ Both test pipelines cache the dev binaries (`target/host/dev/{skjs,test}`) keyed
 
 The CircleCI job first classifies the branch's diff against `main` (see `bin/ci_classify_changes.sh`, unit-tested via `make check-sh`). A docs-only diff (`docs/`, root `*.md`, `LICENSE`) halts the job green immediately; an infra-only diff (only `bin/`, `.vibe/`, `.github/`, `scripts/`, `devtools/`, `npm/`, `Makefile`, …) still runs the cheap checks (`make check-fmt`, `make check-sh`) and then halts green before the Skip clone, the build and the tests. The job always reports green when it halts, so the required `ci/circleci: build` check stays satisfied and the PR stays mergeable. Anything else — or any uncertainty — gets the full clone + build + test (fail safe).
 
+### Buildkite CI and two-way mirror synchronization
+
+`.buildkite/pipeline.yml` delegates to `.buildkite/generate_pipeline.sh` (tested by `.buildkite/test_generate_pipeline.sh` in `make check-sh`), which reuses `bin/ci_classify_changes.sh` and `bin/ci_clone_skip.sh` to run `build-amd64` on PRs and `build-amd64` + `test-arm64` + `sync-to-upstream` on `main` pushes.
+
+`bin/ci_sync_repos.sh` is a thin wrapper around `../skip/bin/ci_sync_repos.sh` for bidirectional `main` sync between upstream `SkipLabs/skjs` and a downstream mirror:
+
+- **Mirror → upstream** (`--mode to-upstream`): runs on `main` after `build-amd64` and `test-arm64` pass, fast-forwarding upstream `main` with `UPSTREAM_SYNC_TOKEN` (no-op if already equal or behind; fails loudly on divergence).
+- **Upstream → mirror** (`--mode from-upstream`): runs on a schedule (`_PIPELINE_RUNTYPE=sync`), fast-forwarding mirror `main` when possible or opening an idempotent merge PR on `sync/from-upstream` when histories diverged. Always merge sync PRs with a **merge commit** (never squash or rebase) so histories converge on the next sync.
+- **Skipping duplicate upstream CI on synced pushes**: do **not** use `[skip ci]` in commit messages. Instead, enable CircleCI's **"Only build pull requests"** (with `MIRROR_SYNC_ACTOR` as a fast-halt fallback in `.circleci/config.yml`) and set the GitHub repository variable `MIRROR_SYNC_ACTOR` on `SkipLabs/skjs` so `arm64-test.yml` skips push-to-`main` runs from the sync account while keeping `release.yml` and tag builds active.
+
 ## Troubleshooting the release workflow
 
 ### Workflow fails on "Verify tag matches Skargo.toml version"
