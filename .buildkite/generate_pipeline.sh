@@ -42,6 +42,15 @@ if [ -n "${BUILDKITE_PULL_REQUEST:-}" ] && [ "${BUILDKITE_PULL_REQUEST}" != "fal
   IS_PR=true
 fi
 
+yaml_quote() {
+  local escaped
+  escaped=$(printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')
+  printf '"%s"' "$escaped"
+}
+
+IMG_SKIP_Q=$(yaml_quote "$IMG_SKIP")
+SKIP_URL_Q=$(yaml_quote "$SKIP_URL")
+
 emit_retry() {
   cat <<'YAML'
     retry:
@@ -56,9 +65,9 @@ YAML
 emit_agents() {
   local queue="$1" rc="${2:-}"
   echo "    agents:"
-  echo "      queue: ${queue}"
+  echo "      queue: $(yaml_quote "$queue")"
   if [ -n "$rc" ]; then
-    echo "      resource_class: ${rc}"
+    echo "      resource_class: $(yaml_quote "$rc")"
   fi
 }
 
@@ -71,11 +80,11 @@ steps:
     concurrency: 1
     concurrency_group: "skjs/repo-sync"
     env:
-      SKIP_REPO_URL: "${SKIP_URL}"
+      SKIP_REPO_URL: ${SKIP_URL_Q}
 YAML
   emit_agents "$QUEUE_K8S" "$RC_SETUP"
   cat <<YAML
-    image: ${IMG_SKIP}
+    image: ${IMG_SKIP_Q}
 YAML
   emit_retry
   cat <<'YAML'
@@ -114,11 +123,11 @@ case "$class" in
     key: fast-checks
     timeout_in_minutes: 15
     env:
-      SKIP_REPO_URL: "${SKIP_URL}"
+      SKIP_REPO_URL: ${SKIP_URL_Q}
 YAML
     emit_agents "$QUEUE_K8S" "$RC_SMALL"
     cat <<YAML
-    image: ${IMG_SKIP}
+    image: ${IMG_SKIP_Q}
 YAML
     emit_retry
     cat <<'YAML'
@@ -138,11 +147,11 @@ YAML
     timeout_in_minutes: 45
     env:
       SKIP_CAPACITY: "8G"
-      SKIP_REPO_URL: "${SKIP_URL}"
+      SKIP_REPO_URL: ${SKIP_URL_Q}
 YAML
     emit_agents "$QUEUE_K8S" "$RC_LARGE"
     cat <<YAML
-    image: ${IMG_SKIP}
+    image: ${IMG_SKIP_Q}
 YAML
     emit_retry
     cat <<'YAML'
@@ -166,11 +175,11 @@ YAML
     timeout_in_minutes: 45
     env:
       SKIP_CAPACITY: "8G"
-      SKIP_REPO_URL: "${SKIP_URL}"
+      SKIP_REPO_URL: ${SKIP_URL_Q}
 YAML
       emit_agents "$QUEUE_ARM64" "$RC_ARM64"
       cat <<YAML
-    image: ${IMG_SKIP}
+    image: ${IMG_SKIP_Q}
 YAML
       emit_retry
       cat <<'YAML'
@@ -194,7 +203,7 @@ if [ "$BRANCH" = "main" ] && ! $IS_PR && [ -z "$TAG" ] && [ "$SOURCE" != "schedu
     concurrency: 1
     concurrency_group: "skjs/repo-sync"
     env:
-      SKIP_REPO_URL: "${SKIP_URL}"
+      SKIP_REPO_URL: ${SKIP_URL_Q}
 YAML
   if [ "${#KEYS[@]}" -gt 0 ]; then
     echo "    depends_on:"
@@ -204,7 +213,7 @@ YAML
   fi
   emit_agents "$QUEUE_K8S" "$RC_SETUP"
   cat <<YAML
-    image: ${IMG_SKIP}
+    image: ${IMG_SKIP_Q}
     secrets:
       - UPSTREAM_SYNC_TOKEN
 YAML
@@ -229,6 +238,6 @@ if [ "${#KEYS[@]}" -gt 0 ]; then
 fi
 emit_agents "$QUEUE_K8S" "$RC_TINY"
 cat <<YAML
-    image: ${IMG_SKIP}
+    image: ${IMG_SKIP_Q}
     command: "echo 'All CI checks passed'"
 YAML

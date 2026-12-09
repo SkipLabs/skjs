@@ -15,7 +15,7 @@ SYNC_SCRIPT="$SKIP_DIR/bin/ci_sync_repos.sh"
 
 if [ ! -x "$SYNC_SCRIPT" ]; then
   if [ -x "$SCRIPT_DIR/ci_clone_skip.sh" ]; then
-    SKIP_DIR="$SKIP_DIR" "$SCRIPT_DIR/ci_clone_skip.sh"
+    SKIP_NO_SUBMODULES=1 SKIP_DIR="$SKIP_DIR" "$SCRIPT_DIR/ci_clone_skip.sh"
   fi
 fi
 

@@ -85,9 +85,15 @@ classify_list() {
 # --- diff against main ---------------------------------------------------------
 
 classify_diff() {
-  # main and tags always get the full build.
+  # main and tags always get the full build (except Buildkite PRs whose source
+  # branch happens to be named `main`).
+  local is_bk_pr=false
+  if [ -n "${BUILDKITE_PULL_REQUEST:-}" ] && [ "${BUILDKITE_PULL_REQUEST}" != "false" ]; then
+    is_bk_pr=true
+  fi
   if [ "${CIRCLE_BRANCH:-}" = "main" ] || [ -n "${CIRCLE_TAG:-}" ] \
-     || [ "${BUILDKITE_BRANCH:-}" = "main" ] || [ -n "${BUILDKITE_TAG:-}" ]; then
+     || { [ "${BUILDKITE_BRANCH:-}" = "main" ] && ! $is_bk_pr; } \
+     || [ -n "${BUILDKITE_TAG:-}" ]; then
     echo full
     return 0
   fi
