@@ -1,12 +1,35 @@
 // Unit tests for the MemFs / OverlayFs filesystem seam.
 module SKJSTests;
 
+const kBuiltinsStubDir: String = "/__skjs_builtins__";
+
 fun mkMem(files: Array<(String, String)>): SKJS.MemFs {
   m = mutable Map[];
   for (kv in files) {
     m.set(kv.i0, kv.i1)
   };
   SKJS.MemFs::fromMap(m.chill())
+}
+
+// In-memory Fs containing only the @types/skjs builtins stub (omitting the
+// unrelated fastify/pino/@skipruntime stubs in ./import-stubs) plus any
+// virtual test files.
+fun builtinsOnlyMemFs(virtualFiles: Array<(String, String)>): SKJS.MemFs {
+  builtins = FileSystem.readTextFile("./import-stubs/@types/skjs/index.d.ts");
+  mkMem(
+    Array[(`${kBuiltinsStubDir}/@types/skjs/index.d.ts`, builtins)].concat(
+      virtualFiles,
+    ),
+  )
+}
+
+// DiskFs overlaid with a virtual builtins-only stub root at `kBuiltinsStubDir`,
+// for disk-based tests that do not import external packages from ./import-stubs.
+fun builtinsOnlyOverlayFs(): SKJS.Fs {
+  SKJS.OverlayFs{
+    underlying => SKJS.DiskFs(),
+    overlay => builtinsOnlyMemFs(Array[]),
+  }
 }
 
 @test

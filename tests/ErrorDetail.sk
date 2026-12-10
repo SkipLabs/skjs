@@ -2,43 +2,77 @@
 // (default, normal, verbose, full), especially STRecFieldsMissingIndex (#738).
 module SKJSTests;
 
-fun renderSingleSubtypingErrorAt(
-  source: String,
-  detail: SKJS.STErrorDetail,
-): Array<String> {
-  virtualPath = "/virtual/error-detail-test.ts";
-  fs = SKJS.OverlayFs{
-    underlying => SKJS.DiskFs(),
-    overlay => mkMem(Array[(virtualPath, source)]),
-  };
-  context = SKStore.Context::mcreate{};
-  files =
-    SKJS.Files::create(
+mutable class VirtualBatch(
+  context: mutable SKStore.Context,
+  checker: SKJS.Checker,
+  checked: SKStore.EHandle<SKJS.FPath, SKJS.CheckResult>,
+) {
+  static fun check(cases: Array<(String, String)>): mutable VirtualBatch {
+    virtualFiles = cases.map(c -> (`/virtual/${c.i0}`, c.i1));
+    fs = builtinsOnlyMemFs(virtualFiles);
+    context = SKStore.Context::mcreate{};
+    files =
+      SKJS.Files::create(
+        context,
+        fs,
+        "/virtual",
+        virtualFiles.map(vf -> vf.i0),
+        Array[kBuiltinsStubDir],
+      ) |> expectFilesSuccess;
+    SKJS.writeConfig(
       context,
-      fs,
-      "/virtual",
-      Array[virtualPath],
-      Array[Path.resolve("./import-stubs")],
-    ) |> expectFilesSuccess;
-  SKJS.writeConfig(
-    context,
-    SKJS.CheckerConfig{
-      errorHandling => SKJS.EHDefault(),
-      errorDetailConfig => SKJS.ErrorDetailConfig::minimal(),
-    },
-  );
-  checker = SKJS.Checker::create{context, fs, files}.fromSuccess();
-  checked = checker.checkFiles(context);
-  filePath = SKJS.FPath::create(SKJS.RootId::project, "error-detail-test.ts");
-  errors = checked.getArray(context, filePath).flatMap(f -> f.errors);
-  SKTest.expectEq(1, errors.size(), `expected 1 error, got ${errors.size()}`);
-  errors[0] match {
-  | se @ SKJS.SubtypingError _ ->
-    se.renderDetail(context, detail).map(m -> m.i1)
-  | other ->
-    invariant_violation(
-      `expected SubtypingError, got ${checker.errorToString(context, other)}`,
-    )
+      SKJS.CheckerConfig{
+        errorHandling => SKJS.EHDefault(),
+        errorDetailConfig => SKJS.ErrorDetailConfig::minimal(),
+      },
+    );
+    checker = SKJS.Checker::create{context, fs, files}.fromSuccess();
+    checked = checker.checkFiles(context);
+    mutable VirtualBatch(context, checker, checked)
+  }
+
+  mutable fun errors(name: String): Array<SKJS.Error> {
+    filePath = SKJS.FPath::create(SKJS.RootId::project, name);
+    this.checked.getArray(this.context, filePath).flatMap(f -> f.errors)
+  }
+
+  mutable fun expectNoErrors(name: String): void {
+    errs = this.errors(name);
+    SKTest.expectEq(0, errs.size(), `expected 0 errors, got ${errs.size()}`)
+  }
+
+  mutable fun renderSubtyping(
+    name: String,
+    detail: SKJS.STErrorDetail,
+  ): Array<String> {
+    errs = this.errors(name);
+    SKTest.expectEq(1, errs.size(), `expected 1 error, got ${errs.size()}`);
+    errs[0] match {
+    | se @ SKJS.SubtypingError _ ->
+      se.renderDetail(this.context, detail).map(m -> m.i1)
+    | other ->
+      invariant_violation(
+        `expected SubtypingError, got ${this.checker.errorToString(
+          this.context,
+          other,
+        )}`,
+      )
+    }
+  }
+
+  mutable fun namingErrorLines(name: String): Array<String> {
+    errs = this.errors(name);
+    SKTest.expectEq(1, errs.size(), `expected 1 error, got ${errs.size()}`);
+    errs[0] match {
+    | ne @ SKJS.NamingError _ -> ne.messages.map(m -> m.i1)
+    | other ->
+      invariant_violation(
+        `expected NamingError, got ${this.checker.errorToString(
+          this.context,
+          other,
+        )}`,
+      )
+    }
   }
 }
 
@@ -51,6 +85,7 @@ fun testMissingIndexErrorDetailLevels(): void {
     "function f(x: {}): { [k: string]: Val } {\n" +
     "  return x;\n" +
     "}\n";
+  batch = VirtualBatch::check(Array[("case.ts", source)]);
 
   // Default, normal, and verbose surface the enclosing object pair and the
   // missing-index reason without the internal probe witness.
@@ -60,17 +95,17 @@ fun testMissingIndexErrorDetailLevels(): void {
     "Missing index signature 'k' in source type",
   ];
   SKTest.expectEq(
-    renderSingleSubtypingErrorAt(source, SKJS.STErrorDetail::default),
+    batch.renderSubtyping("case.ts", SKJS.STErrorDetail::default),
     expectedSummary,
     "default detail",
   );
   SKTest.expectEq(
-    renderSingleSubtypingErrorAt(source, SKJS.STErrorDetail::normal),
+    batch.renderSubtyping("case.ts", SKJS.STErrorDetail::normal),
     expectedSummary,
     "normal detail",
   );
   SKTest.expectEq(
-    renderSingleSubtypingErrorAt(source, SKJS.STErrorDetail::verbose),
+    batch.renderSubtyping("case.ts", SKJS.STErrorDetail::verbose),
     expectedSummary,
     "verbose detail",
   );
@@ -79,7 +114,7 @@ fun testMissingIndexErrorDetailLevels(): void {
   // witness err.toError(subst, tenv, detailForRec), expanding the aliased
   // index value type.
   SKTest.expectEq(
-    renderSingleSubtypingErrorAt(source, SKJS.STErrorDetail::full),
+    batch.renderSubtyping("case.ts", SKJS.STErrorDetail::full),
     Array[
       "Type '{}'",
       "is not assignable to type '{ [k: string]: Val; }'",
@@ -93,35 +128,6 @@ fun testMissingIndexErrorDetailLevels(): void {
   );
 }
 
-fun expectNoTypingErrors(source: String): void {
-  virtualPath = "/virtual/error-detail-test.ts";
-  fs = SKJS.OverlayFs{
-    underlying => SKJS.DiskFs(),
-    overlay => mkMem(Array[(virtualPath, source)]),
-  };
-  context = SKStore.Context::mcreate{};
-  files =
-    SKJS.Files::create(
-      context,
-      fs,
-      "/virtual",
-      Array[virtualPath],
-      Array[Path.resolve("./import-stubs")],
-    ) |> expectFilesSuccess;
-  SKJS.writeConfig(
-    context,
-    SKJS.CheckerConfig{
-      errorHandling => SKJS.EHDefault(),
-      errorDetailConfig => SKJS.ErrorDetailConfig::minimal(),
-    },
-  );
-  checker = SKJS.Checker::create{context, fs, files}.fromSuccess();
-  checked = checker.checkFiles(context);
-  filePath = SKJS.FPath::create(SKJS.RootId::project, "error-detail-test.ts");
-  errors = checked.getArray(context, filePath).flatMap(f -> f.errors);
-  SKTest.expectEq(0, errors.size(), `expected 0 errors, got ${errors.size()}`);
-}
-
 @test
 fun testMissingIndexSetterProbeErrorDetail(): void {
   // Target index `{ [k: string]: unknown }`: the getter probe
@@ -131,23 +137,34 @@ fun testMissingIndexSetterProbeErrorDetail(): void {
     "function f(x: {}): { [k: string]: unknown } {\n" +
     "  return x;\n" +
     "}\n";
+  readonlyOkSource =
+    "function f(x: {}): { readonly [k: string]: unknown } {\n" +
+    "  return x;\n" +
+    "}\n" +
+    "function g(x: { a: unknown }): { readonly [k: string]: unknown } {\n" +
+    "  return x;\n" +
+    "}\n" +
+    "function h(x: {}): { readonly [n: number]: unknown } {\n" +
+    "  return x;\n" +
+    "}\n";
+  numSource =
+    "function f(x: {}): { [n: number]: unknown } {\n" +
+    "  return x;\n" +
+    "}\n";
+  batch = VirtualBatch::check(
+    Array[
+      ("ok.ts", readonlyOkSource),
+      ("str.ts", source),
+      ("num.ts", numSource),
+    ],
+  );
 
   // Positive control: adding `readonly` makes all three shapes type-check.
-  expectNoTypingErrors(
-    "function f(x: {}): { readonly [k: string]: unknown } {\n" +
-      "  return x;\n" +
-      "}\n" +
-      "function g(x: { a: unknown }): { readonly [k: string]: unknown } {\n" +
-      "  return x;\n" +
-      "}\n" +
-      "function h(x: {}): { readonly [n: number]: unknown } {\n" +
-      "  return x;\n" +
-      "}\n",
-  );
+  batch.expectNoErrors("ok.ts");
 
   // Setter-only missing-index failures suggest making the index readonly.
   SKTest.expectEq(
-    renderSingleSubtypingErrorAt(source, SKJS.STErrorDetail::default),
+    batch.renderSubtyping("str.ts", SKJS.STErrorDetail::default),
     Array[
       "Type '{}'",
       "is not assignable to type '{ [k: string]: unknown; }'",
@@ -159,7 +176,7 @@ fun testMissingIndexSetterProbeErrorDetail(): void {
   // At full detail, the setter-probe witness (`unknown <: never`) is appended
   // before the readonly hint.
   SKTest.expectEq(
-    renderSingleSubtypingErrorAt(source, SKJS.STErrorDetail::full),
+    batch.renderSubtyping("str.ts", SKJS.STErrorDetail::full),
     Array[
       "Type '{}'",
       "is not assignable to type '{ [k: string]: unknown; }'",
@@ -172,12 +189,8 @@ fun testMissingIndexSetterProbeErrorDetail(): void {
   );
 
   // Number index setter-only failure also emits the readonly hint.
-  numSource =
-    "function f(x: {}): { [n: number]: unknown } {\n" +
-    "  return x;\n" +
-    "}\n";
   SKTest.expectEq(
-    renderSingleSubtypingErrorAt(numSource, SKJS.STErrorDetail::default),
+    batch.renderSubtyping("num.ts", SKJS.STErrorDetail::default),
     Array[
       "Type '{}'",
       "is not assignable to type '{ [n: number]: unknown; }'",
@@ -199,12 +212,45 @@ fun testSyntheticIndexDiagnosticNoInternalName(): void {
     "  y = x;\n" +
     "  return z;\n" +
     "}\n";
+  // 2. STRecFieldsIndexValue: object literal sealed to number index, then
+  // assigned a source with a string index.
+  indexValueSynthSource =
+    "function f(x: { [m: string]: string }): { [k: string]: number } {\n" +
+    "  let y = {};\n" +
+    "  const z: { [k: string]: number } = y;\n" +
+    "  y = x;\n" +
+    "  return z;\n" +
+    "}\n";
+  // 3. STRecFieldsFieldIndex: extra named field checked against a sealed
+  // synthetic target index.
+  fieldIndexSynthSource =
+    "function f(x: { a: number; b: string }): { [k: string]: number } {\n" +
+    "  let y = { a: 1 };\n" +
+    "  const z: { [k: string]: number } = y;\n" +
+    "  y = x;\n" +
+    "  return z;\n" +
+    "}\n";
+  // 4. STRecFieldsFieldIndex setter failure against a synthetic target index:
+  // does not emit a readonly hint pointing at the object literal `{ a: 1 }`.
+  fieldIndexSetterSynthSource =
+    "function f(x: { a: number; b: 1 }): { [k: string]: number } {\n" +
+    "  let y = { a: 1 };\n" +
+    "  const z: { [k: string]: number } = y;\n" +
+    "  y = x;\n" +
+    "  return z;\n" +
+    "}\n";
+  batch = VirtualBatch::check(
+    Array[
+      ("missing.ts", missingSynthSource),
+      ("index_value.ts", indexValueSynthSource),
+      ("field_index.ts", fieldIndexSynthSource),
+      ("field_index_setter.ts", fieldIndexSetterSynthSource),
+    ],
+  );
+
   // Synthetic index omits the internal `__SKJS_internal_index` name.
   SKTest.expectEq(
-    renderSingleSubtypingErrorAt(
-      missingSynthSource,
-      SKJS.STErrorDetail::default,
-    ),
+    batch.renderSubtyping("missing.ts", SKJS.STErrorDetail::default),
     Array[
       "Type '{ a: number; }'",
       "is not assignable to type '{ a: number; }'",
@@ -213,7 +259,7 @@ fun testSyntheticIndexDiagnosticNoInternalName(): void {
     "missing synthetic index default detail",
   );
   SKTest.expectEq(
-    renderSingleSubtypingErrorAt(missingSynthSource, SKJS.STErrorDetail::full),
+    batch.renderSubtyping("missing.ts", SKJS.STErrorDetail::full),
     Array[
       "Type '{ a: number; }'",
       "is not assignable to type '{ a: number; }'",
@@ -227,17 +273,8 @@ fun testSyntheticIndexDiagnosticNoInternalName(): void {
     "missing synthetic index full detail",
   );
 
-  // 2. STRecFieldsIndexValue: object literal sealed to number index, then
-  // assigned a source with a string index.
-  indexValueSynthSource =
-    "function f(x: { [m: string]: string }): { [k: string]: number } {\n" +
-    "  let y = {};\n" +
-    "  const z: { [k: string]: number } = y;\n" +
-    "  y = x;\n" +
-    "  return z;\n" +
-    "}\n";
-  indexValueVerbose = renderSingleSubtypingErrorAt(
-    indexValueSynthSource,
+  indexValueVerbose = batch.renderSubtyping(
+    "index_value.ts",
     SKJS.STErrorDetail::verbose,
   );
   SKTest.expectTrue(
@@ -251,17 +288,8 @@ fun testSyntheticIndexDiagnosticNoInternalName(): void {
     `internal index name leaked in verbose lines: ${indexValueVerbose}`,
   );
 
-  // 3. STRecFieldsFieldIndex: extra named field checked against a sealed
-  // synthetic target index.
-  fieldIndexSynthSource =
-    "function f(x: { a: number; b: string }): { [k: string]: number } {\n" +
-    "  let y = { a: 1 };\n" +
-    "  const z: { [k: string]: number } = y;\n" +
-    "  y = x;\n" +
-    "  return z;\n" +
-    "}\n";
-  fieldIndexVerbose = renderSingleSubtypingErrorAt(
-    fieldIndexSynthSource,
+  fieldIndexVerbose = batch.renderSubtyping(
+    "field_index.ts",
     SKJS.STErrorDetail::verbose,
   );
   SKTest.expectTrue(
@@ -273,17 +301,8 @@ fun testSyntheticIndexDiagnosticNoInternalName(): void {
     `internal index name leaked in verbose lines: ${fieldIndexVerbose}`,
   );
 
-  // 4. STRecFieldsFieldIndex setter failure against a synthetic target index:
-  // does not emit a readonly hint pointing at the object literal `{ a: 1 }`.
-  fieldIndexSetterSynthSource =
-    "function f(x: { a: number; b: 1 }): { [k: string]: number } {\n" +
-    "  let y = { a: 1 };\n" +
-    "  const z: { [k: string]: number } = y;\n" +
-    "  y = x;\n" +
-    "  return z;\n" +
-    "}\n";
-  fieldIndexSetterDefault = renderSingleSubtypingErrorAt(
-    fieldIndexSetterSynthSource,
+  fieldIndexSetterDefault = batch.renderSubtyping(
+    "field_index_setter.ts",
     SKJS.STErrorDetail::default,
   );
   SKTest.expectFalse(
@@ -302,9 +321,10 @@ fun testClosedTargetMissingIndexErrorDetail(): void {
     "function f(x: { a: number }): Closed<{ a: number }> {\n" +
     "  return x;\n" +
     "}\n";
+  batch = VirtualBatch::check(Array[("case.ts", source)]);
 
   SKTest.expectEq(
-    renderSingleSubtypingErrorAt(source, SKJS.STErrorDetail::default),
+    batch.renderSubtyping("case.ts", SKJS.STErrorDetail::default),
     Array[
       "Type '{ a: number; }'",
       "is not assignable to type 'Closed<{ a: number; }>'",
@@ -315,7 +335,7 @@ fun testClosedTargetMissingIndexErrorDetail(): void {
   // At full detail, the recursive probe witness (`unknown <: never`) is also
   // surfaced after the closed-target explanation.
   SKTest.expectEq(
-    renderSingleSubtypingErrorAt(source, SKJS.STErrorDetail::full),
+    batch.renderSubtyping("case.ts", SKJS.STErrorDetail::full),
     Array[
       "Type '{ a: number; }'",
       "is not assignable to type 'Closed<{ a: ...; }>'",
@@ -336,8 +356,33 @@ fun testClosedExcessAndNeverIndexSubtypingDetail(): void {
     "function f(): Closed<{ readonly a: number }> {\n" +
     "  return { a: 1, b: 2 };\n" +
     "}\n";
+  // Excess symbol property against Closed<T>
+  excessSymSource =
+    "declare const sym: unique symbol;\n" +
+    "function f(): Closed<{ readonly a: number }> {\n" +
+    "  return { a: 1, [sym]: 2 };\n" +
+    "}\n";
+  // Open object against non-closed `{ [k: string]: never }`
+  partialNeverSource =
+    "function f(x: { readonly a: number }): { readonly a: number; readonly [k: string]: never } {\n" +
+    "  return x;\n" +
+    "}\n";
+  // Indexed source against Closed<T>
+  indexedIntoClosedSource =
+    "function f(x: { readonly a: number; readonly [k: string]: number }): Closed<{ readonly a: number }> {\n" +
+    "  return x;\n" +
+    "}\n";
+  batch = VirtualBatch::check(
+    Array[
+      ("excess_str.ts", excessStrSource),
+      ("excess_sym.ts", excessSymSource),
+      ("partial_never.ts", partialNeverSource),
+      ("indexed_into_closed.ts", indexedIntoClosedSource),
+    ],
+  );
+
   SKTest.expectEq(
-    renderSingleSubtypingErrorAt(excessStrSource, SKJS.STErrorDetail::default),
+    batch.renderSubtyping("excess_str.ts", SKJS.STErrorDetail::default),
     Array[
       "Type '{ a: 1; b: 2; }'",
       "is not assignable to type 'Closed<{ readonly a: number; }>'",
@@ -346,7 +391,7 @@ fun testClosedExcessAndNeverIndexSubtypingDetail(): void {
     "default detail for excess property into Closed<T>",
   );
   SKTest.expectEq(
-    renderSingleSubtypingErrorAt(excessStrSource, SKJS.STErrorDetail::full),
+    batch.renderSubtyping("excess_str.ts", SKJS.STErrorDetail::full),
     Array[
       "Type '{ a: 1; b: 2; }'",
       "is not assignable to type 'Closed<{ readonly a: ...; }>'",
@@ -361,14 +406,8 @@ fun testClosedExcessAndNeverIndexSubtypingDetail(): void {
     "full detail for excess property into Closed<T>",
   );
 
-  // Excess symbol property against Closed<T>
-  excessSymSource =
-    "declare const sym: unique symbol;\n" +
-    "function f(): Closed<{ readonly a: number }> {\n" +
-    "  return { a: 1, [sym]: 2 };\n" +
-    "}\n";
   SKTest.expectEq(
-    renderSingleSubtypingErrorAt(excessSymSource, SKJS.STErrorDetail::default),
+    batch.renderSubtyping("excess_sym.ts", SKJS.STErrorDetail::default),
     Array[
       "Type '{ a: 1; [typeof sym]: 2; }'",
       "is not assignable to type 'Closed<{ readonly a: number; }>'",
@@ -377,16 +416,8 @@ fun testClosedExcessAndNeverIndexSubtypingDetail(): void {
     "default detail for excess symbol property into Closed<T>",
   );
 
-  // Open object against non-closed `{ [k: string]: never }`
-  partialNeverSource =
-    "function f(x: { readonly a: number }): { readonly a: number; readonly [k: string]: never } {\n" +
-    "  return x;\n" +
-    "}\n";
   SKTest.expectEq(
-    renderSingleSubtypingErrorAt(
-      partialNeverSource,
-      SKJS.STErrorDetail::default,
-    ),
+    batch.renderSubtyping("partial_never.ts", SKJS.STErrorDetail::default),
     Array[
       "Type '{ readonly a: number; }'",
       "is not assignable to type '{ readonly a: number; readonly [k: string]: never; }'",
@@ -395,14 +426,9 @@ fun testClosedExcessAndNeverIndexSubtypingDetail(): void {
     "default detail for open object into partial never index",
   );
 
-  // Indexed source against Closed<T>
-  indexedIntoClosedSource =
-    "function f(x: { readonly a: number; readonly [k: string]: number }): Closed<{ readonly a: number }> {\n" +
-    "  return x;\n" +
-    "}\n";
   SKTest.expectEq(
-    renderSingleSubtypingErrorAt(
-      indexedIntoClosedSource,
+    batch.renderSubtyping(
+      "indexed_into_closed.ts",
       SKJS.STErrorDetail::default,
     ),
     Array[
@@ -413,10 +439,7 @@ fun testClosedExcessAndNeverIndexSubtypingDetail(): void {
     "default detail for indexed source into Closed<T>",
   );
   SKTest.expectEq(
-    renderSingleSubtypingErrorAt(
-      indexedIntoClosedSource,
-      SKJS.STErrorDetail::full,
-    ),
+    batch.renderSubtyping("indexed_into_closed.ts", SKJS.STErrorDetail::full),
     Array[
       "Type '{ readonly a: number; readonly [k: string]: number; }'",
       "is not assignable to type 'Closed<{ readonly a: ...; }>'",
@@ -438,11 +461,39 @@ fun testClosedSourceIntoMutableTargetsSubtypingDetail(): void {
     "function f(x: Closed<{ a: number }>): { [k: string]: number } {\n" +
     "  return x;\n" +
     "}\n";
+  // Never-valued source index into mutable index signature.
+  neverIntoMutableIndex =
+    "function f(x: { a: number; readonly [k: string]: never }): { [k: string]: number } {\n" +
+    "  return x;\n" +
+    "}\n";
+  // Closed<T> into mutable optional string field.
+  closedIntoMutableOptField =
+    "function f(x: Closed<{ readonly a: number }>): { readonly a: number; b?: number } {\n" +
+    "  return x;\n" +
+    "}\n";
+  // Closed<T> into mutable optional unique-symbol field.
+  closedIntoMutableOptSym =
+    "declare const sym: unique symbol;\n" +
+    "function f(x: Closed<{ readonly a: number }>): { readonly a: number; [sym]?: number } {\n" +
+    "  return x;\n" +
+    "}\n";
+  // Never-valued source index into mutable optional field.
+  neverIntoMutableOptField =
+    "function f(x: { readonly a: number; readonly [k: string]: never }): { readonly a: number; b?: number } {\n" +
+    "  return x;\n" +
+    "}\n";
+  batch = VirtualBatch::check(
+    Array[
+      ("closed_idx.ts", closedIntoMutableIndex),
+      ("never_idx.ts", neverIntoMutableIndex),
+      ("closed_opt.ts", closedIntoMutableOptField),
+      ("closed_opt_sym.ts", closedIntoMutableOptSym),
+      ("never_opt.ts", neverIntoMutableOptField),
+    ],
+  );
+
   SKTest.expectEq(
-    renderSingleSubtypingErrorAt(
-      closedIntoMutableIndex,
-      SKJS.STErrorDetail::default,
-    ),
+    batch.renderSubtyping("closed_idx.ts", SKJS.STErrorDetail::default),
     Array[
       "Type 'Closed<{ a: number; }>'",
       "is not assignable to type '{ [k: string]: number; }'",
@@ -452,10 +503,7 @@ fun testClosedSourceIntoMutableTargetsSubtypingDetail(): void {
     "default detail for Closed<T> into mutable index",
   );
   SKTest.expectEq(
-    renderSingleSubtypingErrorAt(
-      closedIntoMutableIndex,
-      SKJS.STErrorDetail::full,
-    ),
+    batch.renderSubtyping("closed_idx.ts", SKJS.STErrorDetail::full),
     Array[
       "Type 'Closed<{ a: ...; }>'",
       "is not assignable to type '{ [k: string]: number; }'",
@@ -469,16 +517,8 @@ fun testClosedSourceIntoMutableTargetsSubtypingDetail(): void {
     "full detail for Closed<T> into mutable index",
   );
 
-  // Never-valued source index into mutable index signature.
-  neverIntoMutableIndex =
-    "function f(x: { a: number; readonly [k: string]: never }): { [k: string]: number } {\n" +
-    "  return x;\n" +
-    "}\n";
   SKTest.expectEq(
-    renderSingleSubtypingErrorAt(
-      neverIntoMutableIndex,
-      SKJS.STErrorDetail::default,
-    ),
+    batch.renderSubtyping("never_idx.ts", SKJS.STErrorDetail::default),
     Array[
       "Type '{ a: number; readonly [k: string]: never; }'",
       "is not assignable to type '{ [k: string]: number; }'",
@@ -488,16 +528,8 @@ fun testClosedSourceIntoMutableTargetsSubtypingDetail(): void {
     "default detail for never-index source into mutable index",
   );
 
-  // Closed<T> into mutable optional string field.
-  closedIntoMutableOptField =
-    "function f(x: Closed<{ readonly a: number }>): { readonly a: number; b?: number } {\n" +
-    "  return x;\n" +
-    "}\n";
   SKTest.expectEq(
-    renderSingleSubtypingErrorAt(
-      closedIntoMutableOptField,
-      SKJS.STErrorDetail::default,
-    ),
+    batch.renderSubtyping("closed_opt.ts", SKJS.STErrorDetail::default),
     Array[
       "Type 'Closed<{ readonly a: number; }>'",
       "is not assignable to type '{ readonly a: number; b?: number; }'",
@@ -507,10 +539,7 @@ fun testClosedSourceIntoMutableTargetsSubtypingDetail(): void {
     "default detail for Closed<T> into mutable optional field",
   );
   SKTest.expectEq(
-    renderSingleSubtypingErrorAt(
-      closedIntoMutableOptField,
-      SKJS.STErrorDetail::full,
-    ),
+    batch.renderSubtyping("closed_opt.ts", SKJS.STErrorDetail::full),
     Array[
       "Type 'Closed<{ readonly a: ...; }>'",
       "is not assignable to type '{ readonly a: number; b?: number; }'",
@@ -524,17 +553,8 @@ fun testClosedSourceIntoMutableTargetsSubtypingDetail(): void {
     "full detail for Closed<T> into mutable optional field",
   );
 
-  // Closed<T> into mutable optional unique-symbol field.
-  closedIntoMutableOptSym =
-    "declare const sym: unique symbol;\n" +
-    "function f(x: Closed<{ readonly a: number }>): { readonly a: number; [sym]?: number } {\n" +
-    "  return x;\n" +
-    "}\n";
   SKTest.expectEq(
-    renderSingleSubtypingErrorAt(
-      closedIntoMutableOptSym,
-      SKJS.STErrorDetail::default,
-    ),
+    batch.renderSubtyping("closed_opt_sym.ts", SKJS.STErrorDetail::default),
     Array[
       "Type 'Closed<{ readonly a: number; }>'",
       "is not assignable to type '{ readonly a: number; [typeof sym]?: number; }'",
@@ -544,16 +564,8 @@ fun testClosedSourceIntoMutableTargetsSubtypingDetail(): void {
     "default detail for Closed<T> into mutable optional symbol field",
   );
 
-  // Never-valued source index into mutable optional field.
-  neverIntoMutableOptField =
-    "function f(x: { readonly a: number; readonly [k: string]: never }): { readonly a: number; b?: number } {\n" +
-    "  return x;\n" +
-    "}\n";
   SKTest.expectEq(
-    renderSingleSubtypingErrorAt(
-      neverIntoMutableOptField,
-      SKJS.STErrorDetail::default,
-    ),
+    batch.renderSubtyping("never_opt.ts", SKJS.STErrorDetail::default),
     Array[
       "Type '{ readonly a: number; readonly [k: string]: never; }'",
       "is not assignable to type '{ readonly a: number; b?: number; }'",
@@ -564,49 +576,64 @@ fun testClosedSourceIntoMutableTargetsSubtypingDetail(): void {
   );
 }
 
-fun singleErrorMessages(source: String): Array<String> {
-  virtualPath = "/virtual/error-detail-test.ts";
-  fs = SKJS.OverlayFs{
-    underlying => SKJS.DiskFs(),
-    overlay => mkMem(Array[(virtualPath, source)]),
-  };
-  context = SKStore.Context::mcreate{};
-  files =
-    SKJS.Files::create(
-      context,
-      fs,
-      "/virtual",
-      Array[virtualPath],
-      Array[Path.resolve("./import-stubs")],
-    ) |> expectFilesSuccess;
-  SKJS.writeConfig(
-    context,
-    SKJS.CheckerConfig{
-      errorHandling => SKJS.EHDefault(),
-      errorDetailConfig => SKJS.ErrorDetailConfig::minimal(),
-    },
-  );
-  checker = SKJS.Checker::create{context, fs, files}.fromSuccess();
-  checked = checker.checkFiles(context);
-  filePath = SKJS.FPath::create(SKJS.RootId::project, "error-detail-test.ts");
-  errors = checked.getArray(context, filePath).flatMap(f -> f.errors);
-  SKTest.expectEq(1, errors.size(), `expected 1 error, got ${errors.size()}`);
-  errors[0] match {
-  | ne @ SKJS.NamingError _ -> ne.messages.map(m -> m.i1)
-  | other ->
-    invariant_violation(
-      `expected NamingError, got ${checker.errorToString(context, other)}`,
-    )
-  }
-}
-
 @test
 fun testMissingPropertyNeverIndexMessages(): void {
+  batch = VirtualBatch::check(
+    Array[
+      (
+        "open.ts",
+        "function f(x: { readonly a: number }): void { const v = x.b; }\n",
+      ),
+      (
+        "closed.ts",
+        "function f(x: Closed<{ readonly a: number }>): void { const v = x.b; }\n",
+      ),
+      (
+        "never_num.ts",
+        "function f(x: { readonly a: number; [k: number]: never }): void { const v = x[0]; }\n",
+      ),
+      (
+        "never_sym_str.ts",
+        "function f(x: { readonly a: number; [k: symbol]: never }): void { const v = x.b; }\n",
+      ),
+      (
+        "closed_sym.ts",
+        "declare const sym: unique symbol;\n" +
+          "function f(x: Closed<{ readonly a: number }>): void { const v = x[sym]; }\n",
+      ),
+      (
+        "closed_destr.ts",
+        "function f(x: Closed<{ readonly a: number }>): void { const { b } = x; }\n",
+      ),
+      (
+        "union_sym.ts",
+        "declare const sym: unique symbol;\n" +
+          "function f(x: Closed<{ readonly [sym]: number }> | { readonly a: number }): void { const v = x[sym]; }\n",
+      ),
+      (
+        "type_closed_sym.ts",
+        "declare const sym: unique symbol;\n" +
+          "type T = Closed<{ readonly a: number }>[typeof sym];\n",
+      ),
+      (
+        "type_never_sym.ts",
+        "declare const sym: unique symbol;\n" +
+          "type T = { readonly a: number; readonly [k: symbol]: never }[typeof sym];\n",
+      ),
+      (
+        "mixed_lit.ts",
+        "function f(x: { readonly a: number; [k: number]: never }, k: \"0\" | \"b\"): void { const v = x[k]; }\n",
+      ),
+      (
+        "union_destr.ts",
+        "function f(x: Closed<{ readonly a: number }> | { readonly b: string }): void { const { b } = x; }\n",
+      ),
+    ],
+  );
+
   // Plain open object: no closed or never-index note.
   SKTest.expectEq(
-    singleErrorMessages(
-      "function f(x: { readonly a: number }): void { const v = x.b; }\n",
-    ),
+    batch.namingErrorLines("open.ts"),
     Array[
       "Property 'b' does not exist on this type",
       "Possible options are:\na",
@@ -616,9 +643,7 @@ fun testMissingPropertyNeverIndexMessages(): void {
 
   // Closed<T>: closed-object note.
   SKTest.expectEq(
-    singleErrorMessages(
-      "function f(x: Closed<{ readonly a: number }>): void { const v = x.b; }\n",
-    ),
+    batch.namingErrorLines("closed.ts"),
     Array[
       "Property 'b' does not exist on this type",
       "Possible options are:\na",
@@ -629,9 +654,7 @@ fun testMissingPropertyNeverIndexMessages(): void {
 
   // Number never-index with numeric key: reports the covering never-index note.
   SKTest.expectEq(
-    singleErrorMessages(
-      "function f(x: { readonly a: number; [k: number]: never }): void { const v = x[0]; }\n",
-    ),
+    batch.namingErrorLines("never_num.ts"),
     Array[
       "Property '0' does not exist on this type",
       "Possible options are:\na",
@@ -642,9 +665,7 @@ fun testMissingPropertyNeverIndexMessages(): void {
 
   // Symbol never-index with string key: plain missing property (no closed note).
   SKTest.expectEq(
-    singleErrorMessages(
-      "function f(x: { readonly a: number; [k: symbol]: never }): void { const v = x.b; }\n",
-    ),
+    batch.namingErrorLines("never_sym_str.ts"),
     Array[
       "Property 'b' does not exist on this type",
       "Possible options are:\na",
@@ -654,10 +675,7 @@ fun testMissingPropertyNeverIndexMessages(): void {
 
   // Closed<T> symbol key: reports the closed-object note.
   SKTest.expectEq(
-    singleErrorMessages(
-      "declare const sym: unique symbol;\n" +
-        "function f(x: Closed<{ readonly a: number }>): void { const v = x[sym]; }\n",
-    ),
+    batch.namingErrorLines("closed_sym.ts"),
     Array[
       "This symbol property does not exist on the object",
       "The object type is closed: its unnamed keys are provably absent",
@@ -667,9 +685,7 @@ fun testMissingPropertyNeverIndexMessages(): void {
 
   // Closed<T> destructuring: reports the closed-object note.
   SKTest.expectEq(
-    singleErrorMessages(
-      "function f(x: Closed<{ readonly a: number }>): void { const { b } = x; }\n",
-    ),
+    batch.namingErrorLines("closed_destr.ts"),
     Array[
       "Property 'b' does not exist on this type",
       "Out of 'Closed<{ readonly a: ...; }>'",
@@ -763,10 +779,7 @@ fun testMissingPropertyNeverIndexMessages(): void {
   // Symbol key declared on Closed branch, missing on open branch: neither
   // branch proves `[sym]` absent via a never index, so omit the note.
   SKTest.expectEq(
-    singleErrorMessages(
-      "declare const sym: unique symbol;\n" +
-        "function f(x: Closed<{ readonly [sym]: number }> | { readonly a: number }): void { const v = x[sym]; }\n",
-    ),
+    batch.namingErrorLines("union_sym.ts"),
     Array["This symbol property does not exist on the object"],
     "symbol key present on closed branch, missing on open branch",
   );
@@ -774,10 +787,7 @@ fun testMissingPropertyNeverIndexMessages(): void {
   // Type-level T[typeof sym] on Closed<T> and never symbol index reports
   // closed / never-index notes.
   SKTest.expectEq(
-    singleErrorMessages(
-      "declare const sym: unique symbol;\n" +
-        "type T = Closed<{ readonly a: number }>[typeof sym];\n",
-    ),
+    batch.namingErrorLines("type_closed_sym.ts"),
     Array[
       "This symbol property does not exist on this type",
       "The object type is closed: its unnamed keys are provably absent",
@@ -785,10 +795,7 @@ fun testMissingPropertyNeverIndexMessages(): void {
     "T[typeof sym] on Closed<T>",
   );
   SKTest.expectEq(
-    singleErrorMessages(
-      "declare const sym: unique symbol;\n" +
-        "type T = { readonly a: number; readonly [k: symbol]: never }[typeof sym];\n",
-    ),
+    batch.namingErrorLines("type_never_sym.ts"),
     Array[
       "This symbol property does not exist on this type",
       "This key is provably absent: its covering index signature is never",
@@ -799,9 +806,7 @@ fun testMissingPropertyNeverIndexMessages(): void {
   // Mixed literal union ("0" | "b") on never number index: "b" is uncovered,
   // so no covering never-index note is emitted.
   SKTest.expectEq(
-    singleErrorMessages(
-      "function f(x: { readonly a: number; [k: number]: never }, k: \"0\" | \"b\"): void { const v = x[k]; }\n",
-    ),
+    batch.namingErrorLines("mixed_lit.ts"),
     Array[
       "Property '0 | b' does not exist on this type",
       "Possible options are:\na",
@@ -812,9 +817,7 @@ fun testMissingPropertyNeverIndexMessages(): void {
   // Destructuring on Closed | open union: reports never-index note rather than
   // claiming the entire union object type is closed.
   SKTest.expectEq(
-    singleErrorMessages(
-      "function f(x: Closed<{ readonly a: number }> | { readonly b: string }): void { const { b } = x; }\n",
-    ),
+    batch.namingErrorLines("union_destr.ts"),
     Array[
       "Property 'b' does not exist on this type",
       "Out of '{ readonly b: string; } | Closed<{ readonly a: ...; }>'",
@@ -835,9 +838,10 @@ fun testObjectUnionBranchDetailLevels(): void {
     "function f(x: Named): { readonly [k: string]: string } | readonly string[] {\n" +
     "  return x;\n" +
     "}\n";
+  batch = VirtualBatch::check(Array[("case.ts", source)]);
 
   SKTest.expectEq(
-    renderSingleSubtypingErrorAt(source, SKJS.STErrorDetail::default),
+    batch.renderSubtyping("case.ts", SKJS.STErrorDetail::default),
     Array[
       "Type '{ readonly a: string; }'",
       "is not assignable to type '{ readonly [k: string]: string; }'",
@@ -846,7 +850,7 @@ fun testObjectUnionBranchDetailLevels(): void {
     "default detail",
   );
   SKTest.expectEq(
-    renderSingleSubtypingErrorAt(source, SKJS.STErrorDetail::normal),
+    batch.renderSubtyping("case.ts", SKJS.STErrorDetail::normal),
     Array[
       "Type 'Named'",
       "is not assignable to type '{ readonly [k: string]: string; } | readonly string[]'",
@@ -857,7 +861,7 @@ fun testObjectUnionBranchDetailLevels(): void {
     "normal detail",
   );
   SKTest.expectEq(
-    renderSingleSubtypingErrorAt(source, SKJS.STErrorDetail::verbose),
+    batch.renderSubtyping("case.ts", SKJS.STErrorDetail::verbose),
     Array[
       "Type 'Named'",
       "is not assignable to type '{ readonly [k: string]: string; } | readonly string[]'",
@@ -868,7 +872,7 @@ fun testObjectUnionBranchDetailLevels(): void {
     "verbose detail",
   );
   SKTest.expectEq(
-    renderSingleSubtypingErrorAt(source, SKJS.STErrorDetail::full),
+    batch.renderSubtyping("case.ts", SKJS.STErrorDetail::full),
     Array[
       "Type 'Named'",
       "is not assignable to type '{ readonly [k: string]: string; } | readonly string[]'",
@@ -901,10 +905,11 @@ fun testUnaliasedObjectUnionBranchDetailLevels(): void {
     "function f(x: { readonly a: string }): { readonly [k: string]: string } | readonly string[] {\n" +
     "  return x;\n" +
     "}\n";
+  batch = VirtualBatch::check(Array[("case.ts", source)]);
 
   // Default detail filters out the mismatched array branch.
   SKTest.expectEq(
-    renderSingleSubtypingErrorAt(source, SKJS.STErrorDetail::default),
+    batch.renderSubtyping("case.ts", SKJS.STErrorDetail::default),
     Array[
       "Type '{ readonly a: string; }'",
       "is not assignable to type '{ readonly [k: string]: string; }'",
@@ -917,10 +922,7 @@ fun testUnaliasedObjectUnionBranchDetailLevels(): void {
   // after `ensureIntermediateDepth()` bumps depth to 1, so the mismatched
   // `readonly string[]` branch is filtered out and only the object branch's
   // missing index signature is reported (without the probe witness).
-  normalLines = renderSingleSubtypingErrorAt(
-    source,
-    SKJS.STErrorDetail::normal,
-  );
+  normalLines = batch.renderSubtyping("case.ts", SKJS.STErrorDetail::normal);
   SKTest.expectFalse(
     normalLines.contains("The field 'every' is missing"),
     `unexpected array branch at normal detail: ${normalLines}`,
@@ -933,10 +935,7 @@ fun testUnaliasedObjectUnionBranchDetailLevels(): void {
     normalLines.contains("Type 'unknown'"),
     `unexpected probe witness at normal detail: ${normalLines}`,
   );
-  verboseLines = renderSingleSubtypingErrorAt(
-    source,
-    SKJS.STErrorDetail::verbose,
-  );
+  verboseLines = batch.renderSubtyping("case.ts", SKJS.STErrorDetail::verbose);
   SKTest.expectFalse(
     verboseLines.contains("The field 'every' is missing"),
     `unexpected array branch at verbose detail: ${verboseLines}`,
@@ -951,7 +950,7 @@ fun testUnaliasedObjectUnionBranchDetailLevels(): void {
   );
 
   // Full detail keeps both branches and appends the recursive probe witness.
-  fullLines = renderSingleSubtypingErrorAt(source, SKJS.STErrorDetail::full);
+  fullLines = batch.renderSubtyping("case.ts", SKJS.STErrorDetail::full);
   SKTest.expectTrue(
     fullLines.contains("The field 'every' is missing"),
     `expected array branch at full detail: ${fullLines}`,
@@ -964,42 +963,6 @@ fun testUnaliasedObjectUnionBranchDetailLevels(): void {
     fullLines.contains("Type 'unknown'"),
     `expected probe witness at full detail: ${fullLines}`,
   );
-}
-
-fun renderSingleNamingErrorLines(source: String): Array<String> {
-  virtualPath = "/virtual/naming-error-test.ts";
-  fs = SKJS.OverlayFs{
-    underlying => SKJS.DiskFs(),
-    overlay => mkMem(Array[(virtualPath, source)]),
-  };
-  context = SKStore.Context::mcreate{};
-  files =
-    SKJS.Files::create(
-      context,
-      fs,
-      "/virtual",
-      Array[virtualPath],
-      Array[Path.resolve("./import-stubs")],
-    ) |> expectFilesSuccess;
-  SKJS.writeConfig(
-    context,
-    SKJS.CheckerConfig{
-      errorHandling => SKJS.EHDefault(),
-      errorDetailConfig => SKJS.ErrorDetailConfig::minimal(),
-    },
-  );
-  checker = SKJS.Checker::create{context, fs, files}.fromSuccess();
-  checked = checker.checkFiles(context);
-  filePath = SKJS.FPath::create(SKJS.RootId::project, "naming-error-test.ts");
-  errors = checked.getArray(context, filePath).flatMap(f -> f.errors);
-  SKTest.expectEq(1, errors.size(), `expected 1 error, got ${errors.size()}`);
-  errors[0] match {
-  | ne @ SKJS.NamingError _ -> ne.messages.map(m -> m.i1)
-  | other ->
-    invariant_violation(
-      `expected NamingError, got ${checker.errorToString(context, other)}`,
-    )
-  }
 }
 
 @test
@@ -1016,16 +979,6 @@ fun testCustomHasInstanceErrorNotes(): void {
     "function isC(x: unknown): x is C {\n" +
     "  return x instanceof C;\n" +
     "}\n";
-  SKTest.expectEq(
-    renderSingleNamingErrorLines(predSource),
-    Array[
-      "Cannot prove 'x' is 'C' when returning 'true': 'x' has type 'unknown'",
-      "The type predicate is declared here",
-      "'C' has a custom '[Symbol.hasInstance]', so 'instanceof' does not narrow 'x'",
-    ],
-    "predicate error lines",
-  );
-
   // After a falling-through `if (x instanceof C) {}`, `x` is no longer in the
   // narrowed branch, so no `[Symbol.hasInstance]` note should leak out.
   fallthroughSource =
@@ -1039,8 +992,21 @@ fun testCustomHasInstanceErrorNotes(): void {
     "  if (x instanceof C) {}\n" +
     "  return x.a;\n" +
     "}\n";
+  batch = VirtualBatch::check(
+    Array[("pred.ts", predSource), ("fallthrough.ts", fallthroughSource)],
+  );
+
   SKTest.expectEq(
-    renderSingleNamingErrorLines(fallthroughSource),
+    batch.namingErrorLines("pred.ts"),
+    Array[
+      "Cannot prove 'x' is 'C' when returning 'true': 'x' has type 'unknown'",
+      "The type predicate is declared here",
+      "'C' has a custom '[Symbol.hasInstance]', so 'instanceof' does not narrow 'x'",
+    ],
+    "predicate error lines",
+  );
+  SKTest.expectEq(
+    batch.namingErrorLines("fallthrough.ts"),
     Array["Cannot access a property on type 'unknown'"],
     "fallthrough error lines",
   );
@@ -1057,9 +1023,54 @@ fun testMissingTParamInterErrorDetail(): void {
     "): Inter<string, T> {\n" +
     "  return s;\n" +
     "}\n";
+  // Direct `string & T` (no alias).
+  directSource =
+    "function primLeftDirect<T extends { readonly length: number }>(\n" +
+    "  s: string,\n" +
+    "): string & T {\n" +
+    "  return s;\n" +
+    "}\n";
+  // Source is assignable to `T`'s constraint (`T extends string`), matching
+  // tsc's constraint-subtype wording.
+  assignableToConstraintSource =
+    "function f<T extends string>(s: string): T {\n" +
+    "  return s;\n" +
+    "}\n";
+  // Named interface constraint (`T extends HasLen`).
+  namedSource =
+    "interface HasLen { readonly length: number; }\n" +
+    "type Inter<A, B> = A & B;\n" +
+    "function f<T extends HasLen>(s: string): Inter<string, T> {\n" +
+    "  return s;\n" +
+    "}\n";
+  // Unconstrained type parameter (`Inter<string, T>`).
+  unconstrainedSource =
+    "type Inter<A, B> = A & B;\n" +
+    "function f<T>(s: string): Inter<string, T> {\n" +
+    "  return s;\n" +
+    "}\n";
+  // Source does not even satisfy the concrete primitive part (`number` into
+  // `Inter<string, T extends {}>`): must not claim `number` only failed `T`'s
+  // constraint.
+  wrongPrimSource =
+    "type Inter<A, B> = A & B;\n" +
+    "function f<T extends {}>(n: number): Inter<string, T> {\n" +
+    "  return n;\n" +
+    "}\n";
+  batch = VirtualBatch::check(
+    Array[
+      ("alias.ts", aliasSource),
+      ("direct.ts", directSource),
+      ("assignable.ts", assignableToConstraintSource),
+      ("named.ts", namedSource),
+      ("unconstrained.ts", unconstrainedSource),
+      ("wrong_prim.ts", wrongPrimSource),
+    ],
+  );
+
   aliasHint = "'string' is assignable to the constraint of type 'T', but 'T' could be instantiated with a different subtype of constraint '{ readonly length: number; }'";
   SKTest.expectEq(
-    renderSingleSubtypingErrorAt(aliasSource, SKJS.STErrorDetail::default),
+    batch.renderSubtyping("alias.ts", SKJS.STErrorDetail::default),
     Array[
       "Type 'string'",
       "is not assignable to type 'Inter<string, T extends { readonly length: ...; }>'",
@@ -1068,7 +1079,7 @@ fun testMissingTParamInterErrorDetail(): void {
     "alias default detail",
   );
   SKTest.expectEq(
-    renderSingleSubtypingErrorAt(aliasSource, SKJS.STErrorDetail::normal),
+    batch.renderSubtyping("alias.ts", SKJS.STErrorDetail::normal),
     Array[
       "Type 'string'",
       "is not assignable to type 'Inter<string, T extends { readonly length: ...; }>'",
@@ -1077,7 +1088,7 @@ fun testMissingTParamInterErrorDetail(): void {
     "alias normal detail",
   );
   SKTest.expectEq(
-    renderSingleSubtypingErrorAt(aliasSource, SKJS.STErrorDetail::full),
+    batch.renderSubtyping("alias.ts", SKJS.STErrorDetail::full),
     Array[
       "Type 'string'",
       "is not assignable to type 'Inter<string, T extends { readonly length: ...; }>'",
@@ -1088,15 +1099,8 @@ fun testMissingTParamInterErrorDetail(): void {
     "alias full detail",
   );
 
-  // Direct `string & T` (no alias).
-  directSource =
-    "function primLeftDirect<T extends { readonly length: number }>(\n" +
-    "  s: string,\n" +
-    "): string & T {\n" +
-    "  return s;\n" +
-    "}\n";
   SKTest.expectEq(
-    renderSingleSubtypingErrorAt(directSource, SKJS.STErrorDetail::default),
+    batch.renderSubtyping("direct.ts", SKJS.STErrorDetail::default),
     Array[
       "Type 'string'",
       "is not assignable to type 'T extends string'",
@@ -1105,17 +1109,8 @@ fun testMissingTParamInterErrorDetail(): void {
     "direct default detail",
   );
 
-  // Source is assignable to `T`'s constraint (`T extends string`), matching
-  // tsc's constraint-subtype wording.
-  assignableToConstraintSource =
-    "function f<T extends string>(s: string): T {\n" +
-    "  return s;\n" +
-    "}\n";
   SKTest.expectEq(
-    renderSingleSubtypingErrorAt(
-      assignableToConstraintSource,
-      SKJS.STErrorDetail::default,
-    ),
+    batch.renderSubtyping("assignable.ts", SKJS.STErrorDetail::default),
     Array[
       "Type 'string'",
       "is not assignable to type 'T extends string'",
@@ -1124,15 +1119,8 @@ fun testMissingTParamInterErrorDetail(): void {
     "assignable to constraint default detail",
   );
 
-  // Named interface constraint (`T extends HasLen`).
-  namedSource =
-    "interface HasLen { readonly length: number; }\n" +
-    "type Inter<A, B> = A & B;\n" +
-    "function f<T extends HasLen>(s: string): Inter<string, T> {\n" +
-    "  return s;\n" +
-    "}\n";
   SKTest.expectEq(
-    renderSingleSubtypingErrorAt(namedSource, SKJS.STErrorDetail::default),
+    batch.renderSubtyping("named.ts", SKJS.STErrorDetail::default),
     Array[
       "Type 'string'",
       "is not assignable to type 'Inter<string, T extends HasLen>'",
@@ -1141,17 +1129,8 @@ fun testMissingTParamInterErrorDetail(): void {
     "named constraint default detail",
   );
 
-  // Unconstrained type parameter (`Inter<string, T>`).
-  unconstrainedSource =
-    "type Inter<A, B> = A & B;\n" +
-    "function f<T>(s: string): Inter<string, T> {\n" +
-    "  return s;\n" +
-    "}\n";
   SKTest.expectEq(
-    renderSingleSubtypingErrorAt(
-      unconstrainedSource,
-      SKJS.STErrorDetail::default,
-    ),
+    batch.renderSubtyping("unconstrained.ts", SKJS.STErrorDetail::default),
     Array[
       "Type 'string'",
       "is not assignable to type 'Inter<string, T>'",
@@ -1160,16 +1139,8 @@ fun testMissingTParamInterErrorDetail(): void {
     "unconstrained default detail",
   );
 
-  // Source does not even satisfy the concrete primitive part (`number` into
-  // `Inter<string, T extends {}>`): must not claim `number` only failed `T`'s
-  // constraint.
-  wrongPrimSource =
-    "type Inter<A, B> = A & B;\n" +
-    "function f<T extends {}>(n: number): Inter<string, T> {\n" +
-    "  return n;\n" +
-    "}\n";
   SKTest.expectEq(
-    renderSingleSubtypingErrorAt(wrongPrimSource, SKJS.STErrorDetail::default),
+    batch.renderSubtyping("wrong_prim.ts", SKJS.STErrorDetail::default),
     Array[
       "Type 'number'",
       "is not assignable to type 'Inter<string, T extends {}>'",

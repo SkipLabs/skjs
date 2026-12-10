@@ -6,18 +6,16 @@ module SKJSTests;
 fun checkSingleVirtualFileErrors(
   source: String,
 ): (mutable SKStore.Context, Array<SKJS.Error>) {
-  rootDir = Path.resolve(".");
-  virtualFile = Path.join(rootDir, "__skjs_rescue_pos_test__.ts");
-  overlay = SKJS.MemFs::fromMap(Map[virtualFile => source]);
-  fs = SKJS.OverlayFs{underlying => SKJS.DiskFs(), overlay};
+  virtualFile = "/virtual/__skjs_rescue_pos_test__.ts";
+  fs = builtinsOnlyMemFs(Array[(virtualFile, source)]);
   context = SKStore.Context::mcreate{};
   files =
     SKJS.Files::create(
       context,
       fs,
-      rootDir,
+      "/virtual",
       Array[virtualFile],
-      Array["./import-stubs"],
+      Array[kBuiltinsStubDir],
     ) |> expectFilesSuccess;
   SKJS.writeConfig(
     context,
