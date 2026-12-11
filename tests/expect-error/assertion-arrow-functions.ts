@@ -93,6 +93,7 @@ function badArrowDefault(): void {
 // 9. Async arrow with `asserts` must be rejected (TS1064).
 function badArrowAsync(): void {
   // @ts-expect-error The return type of an async function must be the global Promise<T> type
+  // @skjs-expect-error Not all code paths return a value, and the return type does not include 'undefined'
   const f = async (x: unknown): asserts x is string => {
     if (typeof x !== "string") {
       throw new Error("not string");

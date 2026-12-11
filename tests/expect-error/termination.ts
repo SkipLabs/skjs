@@ -170,3 +170,140 @@ function bareBlockConditionalWriteKeepsPreState(cond: boolean): string {
   // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return x;
 }
+
+// `for..of` invokes `[Symbol.iterator]` and `.next()`, which can throw at
+// runtime even when `iterable` is a plain variable and the body does not throw.
+// @skjs-expect-error Not all code paths return a value, and the return type does not include 'undefined'
+function forOfThrowsFallsThroughFunction(iter: Iterable<number>): number {
+  // @skjs-expect-warning Invalid loop: its body allows only one iteration
+  while (true) {
+    try {
+      while (true) {
+        for (const _v of iter) {
+        }
+      }
+    } finally {
+      // @skjs-expect-warning Unsafe usage of 'break' in 'finally' block
+      break;
+    }
+  }
+}
+
+function forOfThrowsInIfBranch(
+  x: string | number,
+  iter: Iterable<number>,
+): string {
+  if (typeof x === "number") {
+    // @skjs-expect-warning Invalid loop: its body allows only one iteration
+    while (true) {
+      try {
+        while (true) {
+          for (const _v of iter) {
+          }
+        }
+      } finally {
+        // @skjs-expect-warning Unsafe usage of 'break' in 'finally' block
+        break;
+      }
+    }
+  }
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return x;
+}
+
+// Optional property access (`o?.a`) invokes getters when `o` is non-nullish,
+// which can throw at runtime.
+function optionalDotThrowsInIfBranch(
+  x: string | number,
+  o: { readonly a: number } | undefined,
+): string {
+  if (typeof x === "number") {
+    // @skjs-expect-warning Invalid loop: its body allows only one iteration
+    while (true) {
+      try {
+        while (true) {
+          const _v = o?.a;
+        }
+      } finally {
+        // @skjs-expect-warning Unsafe usage of 'break' in 'finally' block
+        break;
+      }
+    }
+  }
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return x;
+}
+
+// Object spread (`{ ...o }`) reads own enumerable properties via getters,
+// which can throw at runtime.
+function objectSpreadThrowsInIfBranch(
+  x: string | number,
+  o: { readonly a: number },
+): string {
+  if (typeof x === "number") {
+    // @skjs-expect-warning Invalid loop: its body allows only one iteration
+    while (true) {
+      try {
+        while (true) {
+          const _v = { ...o };
+        }
+      } finally {
+        // @skjs-expect-warning Unsafe usage of 'break' in 'finally' block
+        break;
+      }
+    }
+  }
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return x;
+}
+
+// A `finally` block executes unconditionally before any normal completion of
+// `try..finally`, so definite assignments, unconditional reassignments, and
+// early-return narrowings inside `finally` survive after the construct
+// (matching `tsc`).
+function finallyDefiniteAssignment(): string {
+  let x: string;
+  try {
+    // empty
+  } finally {
+    x = "ok";
+  }
+  return x;
+}
+
+function finallyReassignment(): string {
+  let x: string | number = 1;
+  try {
+    x = 2;
+  } finally {
+    x = "ok";
+  }
+  return x;
+}
+
+function finallyReturnGuardNarrows(x: string | number): string {
+  try {
+    // empty
+  } finally {
+    if (typeof x === "number") {
+      // @skjs-expect-warning Unsafe usage of 'return' in 'finally' block
+      return "num";
+    }
+  }
+  return x;
+}
+
+// Negative: a conditional write inside `finally` still keeps the pre-finally
+// state (including writes from `try`).
+function finallyConditionalWriteKeepsPreState(cond: boolean): string {
+  let x: string | number = 1;
+  try {
+    x = 2;
+  } finally {
+    if (cond) {
+      x = "ok";
+    }
+  }
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return x;
+}

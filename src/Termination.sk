@@ -154,10 +154,12 @@ value class StmtTermination private {
         static::seq(args, static::expr).then(static::unknownCall)
       )
     | Unop(_unop, e)
-    | PostOp(_postop, e)
-    | Dot(OptionalDot(), e, _fieldName) ->
+    | PostOp(_postop, e) ->
       static::expr(e) /* do not throw */
-    | Binop(LazyLogicalOperator(), e1, e2) ->
+    | Binop(LazyLogicalOperator(), e1, e2)
+    | Binop(BONullishCoalescing(), e1, e2)
+    | Binop(BOOpAssignment(LazyLogicalOperator()), e1, e2)
+    | Binop(BOOpAssignment(BONullishCoalescing()), e1, e2) ->
       static::expr(e1).thenk(() ~> static::expr(e2).maybe())
     | Get(e1, e2)
     | InstanceOf(e1, e2)
@@ -165,7 +167,10 @@ value class StmtTermination private {
       static::expr(e1).thenk(() ~>
         static::expr(e2).then(static::throughOrThrow)
       )
-    | Dot(NormalDot(), e, _fieldName) ->
+    | Dot(NormalDot(), e, _fieldName)
+    | Dot(OptionalDot(), e, _fieldName) ->
+      // Property reads can invoke getters (including on non-nullish receivers
+      // of `?.`), which may throw.
       static::expr(e).then(static::throughOrThrow)
     | Binop(_op, e1, e2) ->
       // We assume the typechecker checks we're not re-assigning a const
@@ -194,9 +199,11 @@ value class StmtTermination private {
 
   static fun field(field: Field): this {
     field match {
-    | FDNormal(_name, e)
+    | FDNormal(_name, e) -> static::expr(e)
     | FDSpread(e) ->
-      static::expr(e)
+      // Object spread reads own enumerable properties via getters, which may
+      // throw or diverge.
+      static::expr(e).then(static::unknownCall)
     | FDComputed(keyExpr, valueExpr) ->
       static::expr(keyExpr).then(static::expr(valueExpr))
     | FDMethod _ -> static::skip
