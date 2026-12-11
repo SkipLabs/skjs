@@ -1952,23 +1952,11 @@ base class TEnv{
 
   private fun processClassSetup(
     tcenvb: mutable TCEnvBase,
-    visitedClasses: SortedSet<String>,
+    visitedClasses: SortedSet<TypeDefinitionIdentity>,
     withTParams: Bool,
     className: Name,
     targs: Array<TType>,
-  ): (this, Array<Class>) {
-    if (visitedClasses.contains(className.value)) {
-      fatalError(
-        Array[
-          (
-            className.pos,
-            "This class is referenced directly or indirectly in its own base class",
-          ),
-        ],
-        TSCode(2506),
-      );
-    };
-    !visitedClasses = visitedClasses.set(className.value);
+  ): (this, Array<Class>, SortedSet<TypeDefinitionIdentity>) {
     defs = this.defMap.getAll(tcenvb, className, true);
     defsCls = defs.filterMap(def ->
       def match {
@@ -1982,6 +1970,24 @@ base class TEnv{
         TSCode(2304),
       )
     };
+    cls = defsCls[0];
+    classIdentity = TypeDefinitionIdentity(
+      cls.bodyRef.fileName,
+      cls.bodyRef.defName,
+      cls.bodyRef.occurrence,
+    );
+    if (visitedClasses.contains(classIdentity)) {
+      fatalError(
+        Array[
+          (
+            className.pos,
+            "This class is referenced directly or indirectly in its own base class",
+          ),
+        ],
+        TSCode(2506),
+      );
+    };
+    !visitedClasses = visitedClasses.set(classIdentity);
     // Several declarations of one name are fine when every one of them is an
     // interface: interfaces merge their members (declaration merging), within
     // a file and across files. Any other combination colliding is a duplicate
@@ -2007,7 +2013,6 @@ base class TEnv{
         )
       }
     };
-    cls = defsCls[0];
     if (
       (withTParams || targs.size() != 0) &&
       targs.size() != cls.tparams.size()
@@ -2034,7 +2039,7 @@ base class TEnv{
         false,
       );
     };
-    (this, defsCls)
+    (this, defsCls, visitedClasses)
   }
 
   private fun addFields(
@@ -2042,7 +2047,7 @@ base class TEnv{
     acc: mutable Map<FieldNameString, TField>,
     symbolFields: mutable Map<FieldNameString, TField>,
     indexes: mutable Vector<(IndexKeyKinds, TField)>,
-    visitedClasses: SortedSet<String>,
+    visitedClasses: SortedSet<TypeDefinitionIdentity>,
     isStatic: ?Array<TypeParam>,
     className: Name,
     targs: Array<TType>,
@@ -2051,7 +2056,7 @@ base class TEnv{
     filter: ClassFieldValue ~> Bool,
   ): void {
     !this.suppressTypeWarnings = true;
-    (!this, clss) = this.processClassSetup(
+    (!this, clss, !visitedClasses) = this.processClassSetup(
       tcenvb,
       visitedClasses,
       isStatic is None(),
@@ -2677,7 +2682,7 @@ base class TEnv{
 
   private fun findConstructor(
     tcenvb: mutable TCEnvBase,
-    visitedClasses: SortedSet<String>,
+    visitedClasses: SortedSet<TypeDefinitionIdentity>,
     className: Name,
     tparams: Array<TypeParam>,
     targs: Array<TType>,
@@ -2736,12 +2741,12 @@ base class TEnv{
   // first-match walk).
   private fun findConstructorMethods(
     tcenvb: mutable TCEnvBase,
-    visitedClasses: SortedSet<String>,
+    visitedClasses: SortedSet<TypeDefinitionIdentity>,
     className: Name,
     tparams: Array<TypeParam>,
     targs: Array<TType>,
   ): ?(this, Array<(ClassFieldMethod, Array<TypeParam>)>) {
-    (!this, clss) = this.processClassSetup(
+    (!this, clss, !visitedClasses) = this.processClassSetup(
       tcenvb,
       visitedClasses,
       true,
