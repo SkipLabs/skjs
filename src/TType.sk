@@ -5652,7 +5652,9 @@ class STypes private (
       | prim @ TPrimBigInt(Some(lits), _) if (lits.size() == 1) -> Some(prim)
       | prim @ TPrimNum(Some(lits), _) if (lits.size() == 1) -> Some(prim)
       | prim @ TPrimString(PDLits(lits), _) if (lits.size() == 1) -> Some(prim)
-      | prim @ TPrimUnit _ -> Some(prim)
+      | prim @ TPrimUnit(TUndefined(), _)
+      | prim @ TPrimUnit(TNull(), _) ->
+        Some(prim)
       | _ -> None()
       }
     )
