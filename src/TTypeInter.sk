@@ -115,8 +115,9 @@ extension class TType {
   }
 
   // Control-flow narrowing intersection (equality / predicate narrowing):
-  // disjoint phantom brands do not collapse to `never`, and results are not
-  // memoized into the type-construction intersection cache.
+  // disjoint phantom brands do not collapse to `never`, `void` is treated as
+  // inhabited by any runtime value, and results are not memoized into the
+  // type-construction intersection cache.
   static fun interForNarrowing(
     subst: mutable Subst,
     tenv: TEnv,
@@ -360,6 +361,7 @@ extension class TType {
       !narrowing,
       !narrowing,
       rejectUnrepresentableAt,
+      narrowing,
     );
     TType::fromClauses(ty1.pos, clauses);
   }
@@ -633,9 +635,9 @@ extension class TField {
 }
 
 extension class STypes {
-  // void's only runtime value is undefined, so a void unit on one side meets
-  // an undefined unit on the other side to undefined, even though their tags
-  // differ (issue #1041).
+  // In type-construction intersections (`narrowing == false`), a void unit on
+  // one side meets an undefined unit on the other side to undefined, even
+  // though their tags differ (issue #1041).
   private static fun voidUndefCross(
     x: SType,
     other: InternalKeyedArrayMap<STypeTag, SType>,
@@ -664,13 +666,35 @@ extension class STypes {
 
   // Structural intersection delegates object-field normalization and
   // primitive-to-object inhabitance checks to the caller. None denotes bottom.
+  //
+  // When `narrowing == true` (control-flow refinement), a `void` branch can
+  // hold ANY runtime value (via `() => T <: () => void` return-value
+  // discarding). Intersecting `(void | A)` with `B` therefore yields
+  // `(A & B) | B` (when `void` is only on the left), and symmetrically when
+  // `void` is only on the right. When `void` is on both sides, all branches of
+  // both sides survive (over-approximating `void & void` plus cross-meets).
   static fun interWith(
     stypes1: STypes,
     stypes2: STypes,
     meetFields: (TFields, TFields) -> ?TFields,
     primInhabitsObj: (TPrimBoxable, TObject) -> Bool,
     rejectUnrepresentableAt: ?PosRange = None(),
+    narrowing: Bool = false,
   ): ?STypes {
+    if (narrowing) {
+      hasVoid1 = stypes1.stypes.maybeGet(TagVoid()).isSome();
+      hasVoid2 = stypes2.stypes.maybeGet(TagVoid()).isSome();
+      if (hasVoid1 && hasVoid2) {
+        return Some(STypes::union(stypes1, stypes2))
+      } else if (hasVoid1) {
+        // Every runtime value in stypes2 can inhabit the `void` branch of
+        // stypes1, so `stypes1 & stypes2` contains all of `stypes2` (minus
+        // nothing, since `(A & B) | B = B`).
+        return Some(stypes2)
+      } else if (hasVoid2) {
+        return Some(stypes1)
+      }
+    };
     stypes1.stypes.mergeOption(stypes2.stypes, ior ->
       ior match {
       | Both(sty1, sty2) ->
@@ -804,6 +828,7 @@ extension class Clause {
     collapseBrandContradiction: Bool,
     allowBranding: Bool,
     rejectUnrepresentableAt: ?PosRange = None(),
+    narrowing: Bool = false,
   ): Array<Clause> {
     vars = clause1.vars.union(clause2.vars);
     brands = Clause::interBrands(
@@ -827,6 +852,7 @@ extension class Clause {
         meetFields,
         primInhabitsObj,
         rejectUnrepresentableAt,
+        narrowing,
       ).each(stypes -> out.push(Clause(vars, Some(stypes), brands)));
       if (allowBranding) {
         Clause::emitPrimBrandCross(
@@ -866,6 +892,7 @@ extension class Clauses {
     collapseBrandContradiction: Bool,
     allowBranding: Bool,
     rejectUnrepresentableAt: ?PosRange = None(),
+    narrowing: Bool = false,
   ): Clauses {
     result = SortedMap[];
     for (clause1 in clauses1) {
@@ -879,6 +906,7 @@ extension class Clauses {
           collapseBrandContradiction,
           allowBranding,
           rejectUnrepresentableAt,
+          narrowing,
         )) {
           key = inter.project();
           if (!result.containsKey(key)) {
@@ -924,11 +952,12 @@ extension base class SType {
     sty2: SType,
   ): Bool {
     (sty1, sty2) match {
-    | (TPrimUnit(kind1, _), TPrimUnit(kind2, _)) ->
-      kind1 == kind2 ||
-        // void's only runtime value is undefined, so the two overlap (#1041)
-        (kind1 is TVoid() && kind2 is TUndefined()) ||
-        (kind1 is TUndefined() && kind2 is TVoid())
+    | (TPrimUnit(TVoid(), _), _)
+    | (_, TPrimUnit(TVoid(), _)) ->
+      // Because `() => T <: () => void` discards arbitrary return values, a
+      // runtime value of type `void` can be any value and overlaps every type.
+      true
+    | (TPrimUnit(kind1, _), TPrimUnit(kind2, _)) -> kind1 == kind2
     | (TPrimUnit _, _)
     | (_, TPrimUnit _) ->
       false
