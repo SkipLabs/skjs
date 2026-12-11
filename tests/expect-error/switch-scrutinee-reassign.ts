@@ -54,3 +54,101 @@ function unionOfLabelAndCarried(y: "a" | "b" | "c", c: "c"): void {
       break;
   }
 }
+
+// ——— #869 follow-up: case-label writes & scrutinee staleness ———
+// Currently unsoundly accepted (fixed in the next commit).
+
+// An earlier case label reassigns the scrutinee variable `x` after the switch
+// already evaluated `x`. When `case 1` matches, `x` is 2 at runtime, not 1.
+function switchCaseMutatesScrutineeVar(x: 1 | 2): void {
+  switch (x) {
+    case (x = 2):
+      break;
+    case 1: {
+      const z: 1 = x;
+      break;
+    }
+  }
+}
+
+// An earlier case label reassigns an outer narrowed variable; because case
+// labels were typed in a discarded subscope, the write vanished.
+function switchCaseMutatesOuterNarrowedVar(tag: number): void {
+  let x: number = 1;
+  if (x === 1) {
+    switch (tag) {
+      case (x = 99):
+        break;
+      case 2: {
+        const z: 1 = x;
+        break;
+      }
+    }
+  }
+}
+
+// Each case label's write must be merged incrementally; otherwise a later case
+// label's overwrite hides an earlier case label's value when the earlier case
+// matches and stops label evaluation.
+function switchCaseIntermediateWritePreserved(
+  tag: string,
+  a: "a",
+  b: "b",
+  c: "c",
+): void {
+  let x: "a" | "b" | "c" = a;
+  x = a;
+  switch (tag) {
+    case (x = b): {
+      const z: "a" | "c" = x;
+      break;
+    }
+    case (x = c):
+      break;
+  }
+}
+
+// A case-label write also outlives the switch even when no case matches.
+function switchCaseWriteVisibleAfterSwitch(tag: number): void {
+  let x: number = 1;
+  if (x === 1) {
+    switch (tag) {
+      case (x = 99):
+        break;
+      case 2:
+        break;
+    }
+    const z: 1 = x;
+  }
+}
+
+// An earlier case label reassigns the base object of a member scrutinee `o.a`.
+function switchCaseReassignsScrutineeBase(
+  o1: { a: 1 | 2 },
+  o2: { a: 1 | 2 },
+): void {
+  let o: { a: 1 | 2 } = o1;
+  switch (o.a) {
+    case (o = o2) === o1 ? 2 : 2:
+      break;
+    case 1: {
+      const z: 1 = o.a;
+      break;
+    }
+  }
+}
+
+// Preservation: a switch whose case labels have no writes still narrows
+// normally.
+function switchPlainCaseLabelsStillNarrow(x: 1 | 2): void {
+  switch (x) {
+    case 1: {
+      const z: 1 = x;
+      break;
+    }
+    case 2: {
+      const z: 2 = x;
+      break;
+    }
+  }
+}
