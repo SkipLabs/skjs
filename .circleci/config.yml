@@ -118,7 +118,7 @@ jobs:
             fi
       - restore_cache:
           keys:
-            - skjs-deps-v1-{{ checksum "/tmp/skjs-deps-key" }}
+            - skjs-deps-v2-{{ checksum "/tmp/skjs-deps-key" }}
       - run:
           name: Restore precompiled Skip deps into target/ (if cached)
           command: |
@@ -145,7 +145,7 @@ jobs:
               mkdir -p /tmp/skjs-deps-cache
             fi
       - save_cache:
-          key: skjs-deps-v1-{{ checksum "/tmp/skjs-deps-key" }}
+          key: skjs-deps-v2-{{ checksum "/tmp/skjs-deps-key" }}
           paths:
             - /tmp/skjs-deps-cache
       - store_test_results:

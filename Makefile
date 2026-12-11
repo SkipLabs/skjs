@@ -75,6 +75,7 @@ check-sh:
 	git ls-files "*.sh" | xargs shellcheck
 	bin/merge-bot.sh --selftest
 	bin/ci_classify_changes.sh --selftest
+	bin/ci_build_cache.sh --selftest
 	.buildkite/test_generate_pipeline.sh
 	bin/effective_nproc.sh --selftest
 	devtools/tscert.sh --selftest
