@@ -490,6 +490,18 @@ fun fileGroupKey(path: String): String {
   dot.splitFirst("-").i0
 }
 
+fun readTsFilesInDir(dirName: String): Array<String> {
+  dir = Path.resolve(dirName);
+  FileSystem.readDirectory(dir).sorted().filterMap(f ~>
+    if (SKJS.isTsFile(f)) Some(Path.join(dir, f)) else {
+      if (f != "." && f != "..") {
+        invariant_violation(`Unexpected non-ts file ${f} in ${dir}`)
+      };
+      None()
+    }
+  )
+}
+
 fun testDirectory(
   dirName: String,
   validateResult: Validator = validateExpectErrorComments,
@@ -497,15 +509,7 @@ fun testDirectory(
   shardOpt: ?SKTest.Shard = None(),
   compilerOptions: SKJS.TsCompilerOptions = SKJS.TsCompilerOptions{},
 ): void {
-  dir = Path.resolve(dirName);
-  allSrcFiles = FileSystem.readDirectory(dir).sorted().filterMap(f ~>
-    if (SKJS.isTsFile(f)) Some(Path.join(dir, f)) else {
-      if (f != "." && f != "..") {
-        invariant_violation(`Unexpected non-ts file ${f} in ${dir}`)
-      };
-      None()
-    }
-  );
+  allSrcFiles = readTsFilesInDir(dirName);
   srcFiles = shardOpt match {
   | Some(shard) -> shard.sliceBy(allSrcFiles, fileGroupKey)
   | None() -> allSrcFiles
@@ -537,14 +541,97 @@ fun testExamples(): void {
   );
 }
 
-@test_sharded
-fun testExpectError(shard: SKTest.Shard): void {
-  testDirectory(
-    "./tests/expect-error/",
+// Heavy standalone stress fixtures in ./tests/expect-error/ that dominate a
+// shard's wall-clock when bundled with regular fixtures. Each is run in its
+// own @test below so it schedules in parallel across workers instead of
+// creating a long straggler tail.
+const kStandaloneExpectErrorFiles: Array<String> = Array[
+  "spread-union-distribute.ts",
+  "tuple-constraint-literal.ts",
+];
+
+fun expectErrorCompilerOptions(): SKJS.TsCompilerOptions {
+  SKJS.TsCompilerOptions{allowInternalNames => true}
+}
+
+fun testStandaloneExpectErrorFile(baseName: String): void {
+  path = Path.resolve(Path.join("./tests/expect-error/", baseName));
+  invariant(
+    FileSystem.exists(path),
+    `Standalone expect-error fixture missing: ${path}`,
+  );
+  testFiles(
+    Array[path],
+    Array[kBuiltinsStubDir],
     validateExpectErrorComments,
     UpdateMode::fromEnv(),
-    Some(shard),
-    SKJS.TsCompilerOptions{allowInternalNames => true},
+    false,
+    expectErrorCompilerOptions(),
+    builtinsOnlyOverlayFs(),
+  )
+}
+
+@test
+fun testExpectErrorSpreadUnionDistribute(): void {
+  testStandaloneExpectErrorFile("spread-union-distribute.ts")
+}
+
+@test
+fun testExpectErrorTupleConstraintLiteral(): void {
+  testStandaloneExpectErrorFile("tuple-constraint-literal.ts")
+}
+
+// Expect-error fixtures that import external packages from ./import-stubs
+// (e.g. @skipruntime/core, for-tests). Running them together once avoids
+// parsing all external stub files in every builtins-only shard below.
+@test
+fun testExpectErrorSharedStubs(): void {
+  standalone = kStandaloneExpectErrorFiles.collect(Set);
+  pkgs = sharedStubPackages();
+  srcFiles = readTsFilesInDir("./tests/expect-error/").filter(f -> {
+    if (standalone.contains(Path.basename(f))) return false;
+    content = FileSystem.readTextFile(f);
+    pkgs.any(pkg -> content.contains(pkg))
+  });
+  if (srcFiles.isEmpty()) return void;
+  testFiles(
+    srcFiles,
+    Array["./import-stubs"],
+    validateExpectErrorComments,
+    UpdateMode::fromEnv(),
+    false,
+    expectErrorCompilerOptions(),
+  )
+}
+
+@test_sharded
+fun testExpectError(shard: SKTest.Shard): void {
+  allFiles = readTsFilesInDir("./tests/expect-error/");
+  standalone = kStandaloneExpectErrorFiles.collect(Set);
+  if (shard.index == 0) {
+    present = allFiles.map(Path.basename).collect(Set);
+    for (name in kStandaloneExpectErrorFiles) {
+      invariant(
+        present.contains(name),
+        `Standalone expect-error fixture not found in ./tests/expect-error/: ${name}`,
+      )
+    }
+  };
+  pkgs = sharedStubPackages();
+  builtinsOnlyFiles = allFiles.filter(f -> {
+    if (standalone.contains(Path.basename(f))) return false;
+    content = FileSystem.readTextFile(f);
+    !pkgs.any(pkg -> content.contains(pkg))
+  });
+  srcFiles = shard.sliceBy(builtinsOnlyFiles, fileGroupKey);
+  testFiles(
+    srcFiles,
+    Array[kBuiltinsStubDir],
+    validateExpectErrorComments,
+    UpdateMode::fromEnv(),
+    false,
+    expectErrorCompilerOptions(),
+    builtinsOnlyOverlayFs(),
   )
 }
 
