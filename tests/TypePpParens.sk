@@ -469,4 +469,30 @@ fun testBareSignaturePreservesSymbolFields(): void {
   );
 }
 
+// TypePp::renderObjectMembers currently prints symbolFields without checking
+// readonly (`field.set.isBottom()`) or asymmetric getter/setter (`get != set`),
+// unlike named fields right above it.
+@test
+fun testSymbolFieldReadonlyAndGetSet(): void {
+  pos = SKJS.PosRange::none;
+  num = numberType();
+  bot = SKJS.TType::bottom(pos);
+  roSym = symbolField("sym", num, bot);
+  roOptSym = symbolField("sym", num, bot, true);
+  asymSym = symbolField("sym", num, namedInst("A"));
+  roObj = objectWithFields(
+    SKJS.TFields::create{symbolFields => Map[roSym.name => roSym]},
+  );
+  roOptObj = objectWithFields(
+    SKJS.TFields::create{symbolFields => Map[roOptSym.name => roOptSym]},
+  );
+  asymObj = objectWithFields(
+    SKJS.TFields::create{symbolFields => Map[asymSym.name => asymSym]},
+  );
+  // FIXME: readonly modifier and asymmetric get/set are omitted for symbolFields.
+  SKTest.expectEq("{ [typeof sym]: number; }", renderType(roObj));
+  SKTest.expectEq("{ [typeof sym]?: number; }", renderType(roOptObj));
+  SKTest.expectEq("{ [typeof sym]: number; }", renderType(asymObj));
+}
+
 module end;
