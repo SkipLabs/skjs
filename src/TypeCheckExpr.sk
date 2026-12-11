@@ -5523,7 +5523,18 @@ extension class TypeChecker {
           t2 = this.expr(tcenv, e2, true);
           (t2, this.stableAliasExprType(tcenv, e2, t2))
         });
-        tcenv.popScope(this, branch2);
+        // Literal `true`/`false` left operands statically decide whether `e2`
+        // runs: promote its scope directly when it always runs, and drop its
+        // scope and call-invalidation epoch when it always short-circuits.
+        (TautologyCheck::expr(e1), continuationTarget) match {
+        | (TCAlwaysTrue(), true)
+        | (TCAlwaysFalse(), false) ->
+          tcenv.popScopeReplace(branch2)
+        | (TCAlwaysFalse(), true)
+        | (TCAlwaysTrue(), false) ->
+          tcenv.setEffectEpoch(e1EndEpoch)
+        | _ -> tcenv.popScope(this, branch2)
+        };
         tcenv.setShortCircuitEpoch(pos, (e1EndEpoch, tcenv.state.effectEpoch));
         // In `boolean` mode the operator must produce a boolean, so the right
         // operand is required to be boolean too. In the relaxed/javascript modes
@@ -5682,6 +5693,7 @@ extension class TypeChecker {
         // just as for the right operand of && or ||.
         fallbackScope = tcenv.mcreateSubScope{isLoop => false};
         (ty2, stable2) = tcenv.withScope(fallbackScope, () -> {
+          this.evalNullish(tcenv, e1);
           t2 = this.expr(tcenv, e2, mostPrecise);
           (t2, this.stableAliasExprType(tcenv, e2, t2))
         });
@@ -6473,39 +6485,87 @@ extension class TypeChecker {
       // ternary, a call from either arm may have run, so the epoch advances to
       // the arms' maximum.
       guardEpoch = tcenv.state.effectEpoch;
+      condTauto = TautologyCheck::expr(e1);
 
-      // True branch - evaluate e2 with refinements from e1 being true
+      // True branch - evaluate e2 with refinements from e1 being true.
+      // Mirror `blockIfReachable`: during an overload compatibility trial, skip
+      // evaluating an arm whose guard narrows an outer binding to `never` (or
+      // is statically dead under literal `true`/`false`), so its unreachable
+      // value does not pollute the overload's checked return type.
       trueScope = tcenv.mcreateSubScope{isLoop => false};
-      (left, stableLeft) = tcenv.withScope(trueScope, () -> {
+      (left, stableLeft, trueEntered) = tcenv.withScope(trueScope, () -> {
         this.evalCond(tcenv, e1, true);
-        l = this.expr(tcenv, e2, mostPrecise);
-        (l, this.stableAliasExprType(tcenv, e2, l))
+        if (
+          tcenv.inOverloadTrial &&
+          (condTauto is TCAlwaysFalse() ||
+            trueScope.hasBottomNarrowing(tcenv.subst, this))
+        ) {
+          (TType::bottom(e2.pos), TType::bottom(e2.pos), false)
+        } else {
+          l = this.expr(tcenv, e2, mostPrecise);
+          (l, this.stableAliasExprType(tcenv, e2, l), true)
+        }
       });
       thenEpoch = tcenv.state.effectEpoch;
 
       // False branch - evaluate e3 with refinements from e1 being false
       tcenv.setEffectEpoch(guardEpoch);
       falseScope = tcenv.mcreateSubScope{isLoop => false};
-      (right, stableRight) = tcenv.withScope(falseScope, () -> {
+      (right, stableRight, falseEntered) = tcenv.withScope(falseScope, () -> {
         this.evalCond(tcenv, e1, false);
-        r = this.expr(tcenv, e3, mostPrecise);
-        (r, this.stableAliasExprType(tcenv, e3, r))
+        if (
+          tcenv.inOverloadTrial &&
+          (condTauto is TCAlwaysTrue() ||
+            falseScope.hasBottomNarrowing(tcenv.subst, this))
+        ) {
+          (TType::bottom(e3.pos), TType::bottom(e3.pos), false)
+        } else {
+          r = this.expr(tcenv, e3, mostPrecise);
+          (r, this.stableAliasExprType(tcenv, e3, r), true)
+        }
       });
       elseEpoch = tcenv.state.effectEpoch;
-      tcenv.setEffectEpoch(if (thenEpoch > elseEpoch) thenEpoch else elseEpoch);
 
-      // Exactly one branch runs. Retain either branch's writes and establish
-      // definite assignment only when both branches establish it.
-      tcenv.mergeScope(this, trueScope, falseScope);
-
-      this.composeSelectionType(
-        tcenv,
-        pos,
-        left,
-        right,
-        stableLeft,
-        stableRight,
-      )
+      // Exactly one branch runs. When only one arm was entered during an
+      // overload trial, return that arm directly. Otherwise, when the condition
+      // is a literal `true`/`false`, only the live arm's scope and
+      // call-invalidation epoch survive (while `composeSelectionType` still
+      // keeps both arms' types, matching tsc).
+      (trueEntered, falseEntered) match {
+      | (false, false) ->
+        tcenv.setEffectEpoch(guardEpoch);
+        TType::bottom(pos)
+      | (true, false) ->
+        tcenv.setEffectEpoch(thenEpoch);
+        tcenv.popScopeReplace(trueScope);
+        left
+      | (false, true) ->
+        tcenv.setEffectEpoch(elseEpoch);
+        tcenv.popScopeReplace(falseScope);
+        right
+      | (true, true) ->
+        condTauto match {
+        | TCAlwaysTrue() ->
+          tcenv.setEffectEpoch(thenEpoch);
+          tcenv.popScopeReplace(trueScope)
+        | TCAlwaysFalse() ->
+          tcenv.setEffectEpoch(elseEpoch);
+          tcenv.popScopeReplace(falseScope)
+        | TCTop() ->
+          tcenv.setEffectEpoch(
+            if (thenEpoch > elseEpoch) thenEpoch else elseEpoch,
+          );
+          tcenv.mergeScope(this, trueScope, falseScope)
+        };
+        this.composeSelectionType(
+          tcenv,
+          pos,
+          left,
+          right,
+          stableLeft,
+          stableRight,
+        )
+      }
     | AsConst(subExpr) ->
       this.maybeAsConstType(tcenv, subExpr) match {
       | Some(compositeTy) -> return compositeTy
@@ -8506,7 +8566,11 @@ extension class TypeChecker {
     setter = this.compoundSetter(tcenv, target);
     branch = tcenv.mcreateSubScope{isLoop => false};
     (rhsType, stableRhs) = tcenv.withScope(branch, () -> {
-      if (!nullish) this.evalCond(tcenv, target, continuationTarget);
+      if (nullish) {
+        this.evalNullish(tcenv, target)
+      } else {
+        this.evalCond(tcenv, target, continuationTarget)
+      };
       rType = this.expr(tcenv, rhs, true);
       sRhs = this.stableAliasExprType(tcenv, rhs, rType);
       if (!nullish && this.truthiness is TBoolean()) {

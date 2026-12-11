@@ -1571,6 +1571,44 @@ extension class TypeChecker {
     )
   }
 
+  // Narrows `e` to its nullish part (`null | undefined`) on the fallback path
+  // of `e ?? rhs` or `e ??= rhs`.
+  //
+  // Soundness: only narrows a bare local (`x`) or direct non-optional property
+  // of a local (`o.v`). `evalFieldEqualityType` marks field refinement so any
+  // call or alias property write inside `rhs` invalidates transient field facts;
+  // captured mutable locals are already widened by `invalidateCallEffects`.
+  fun evalNullish(tcenv: mutable TCEnv, e: Expr): void {
+    nullishType = TType::union(
+      tcenv.subst,
+      this,
+      TType::single(TPrimUnit(TNull(), e.pos)),
+      TType::single(TPrimUnit(TUndefined(), e.pos)),
+    );
+    e.value match {
+    | Var(
+      local @ Name(_, n),
+    ) if (n != "true" && n != "false" && n != "null" && n != "undefined") ->
+      tcenv.scope.maybeGet(local) match {
+      | None() -> void
+      | Some(localType) ->
+        comparisonType = localType.expand(tcenv.subst, this, Some(Covariant()));
+        common = this.materializeReadContext<TType>(
+          tcenv,
+          local.pos,
+          context -> context.intersection(comparisonType, nullishType, true),
+          (scratch, readEnv) ->
+            TType::inter(scratch, readEnv, comparisonType, nullishType)
+          ,
+        );
+        tcenv.scope.set(local, common, (_, _) -> void)
+      }
+    | Dot(NormalDot(), Expr(_, Var(local)), Name(_, fieldName)) ->
+      this.evalFieldEqualityType(tcenv, local, fieldName, nullishType, true)
+    | _ -> void
+    }
+  }
+
   // Narrows a local variable's type by applying `filterMap` to each SType branch.
   // Branches where filterMap returns None are eliminated.
   // `default` is used when a clause is bound by Top rather than concrete STypes.
