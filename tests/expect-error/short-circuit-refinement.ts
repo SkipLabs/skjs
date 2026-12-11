@@ -146,6 +146,7 @@ function exprShortCircuitOrAfterAnd(x: 1 | 2 | 3): boolean {
 // --- Unreachable boolean-literal sub-branches in && / || ---
 
 function andLiteralTrueElse(x: 1 | 2 | 3): 2 | 3 {
+  // @skjs-expect-warning This '&&' is unnecessary; the right operand is always 'true', so this evaluates to the left operand
   if (x === 1 && true) {
     return 2;
   } else {
@@ -154,6 +155,7 @@ function andLiteralTrueElse(x: 1 | 2 | 3): 2 | 3 {
 }
 
 function literalTrueAndElse(x: 1 | 2 | 3): 2 | 3 {
+  // @skjs-expect-warning This '&&' is unnecessary; the left operand is always truthy, so the right operand is always evaluated
   if (true && x === 1) {
     return 2;
   } else {
@@ -162,6 +164,7 @@ function literalTrueAndElse(x: 1 | 2 | 3): 2 | 3 {
 }
 
 function orLiteralFalseThen(x: 1 | 2 | 3): 1 {
+  // @skjs-expect-warning This '||' is unnecessary; the right operand is always 'false', so this evaluates to the left operand
   if (x === 1 || false) {
     return x;
   } else {
@@ -170,6 +173,7 @@ function orLiteralFalseThen(x: 1 | 2 | 3): 1 {
 }
 
 function literalFalseOrThen(x: 1 | 2 | 3): 1 {
+  // @skjs-expect-warning This '||' is unnecessary; the left operand is always falsy, so the right operand is always evaluated
   if (false || x === 1) {
     return x;
   } else {
@@ -178,14 +182,17 @@ function literalFalseOrThen(x: 1 | 2 | 3): 1 {
 }
 
 function ternaryAndLiteralTrueElse(x: 1 | 2): 2 {
+  // @skjs-expect-warning This '&&' is unnecessary; the right operand is always 'true', so this evaluates to the left operand
   return x === 1 && true ? 2 : x;
 }
 
 function ternaryOrLiteralFalseThen(x: 1 | 2): 1 {
+  // @skjs-expect-warning This '||' is unnecessary; the right operand is always 'false', so this evaluates to the left operand
   return x === 1 || false ? x : 1;
 }
 
 function negatedAndLiteralTrue(x: 1 | 2): 2 {
+  // @skjs-expect-warning This '&&' is unnecessary; the right operand is always 'true', so this evaluates to the left operand
   if (!(x === 1 && true)) {
     return x;
   }
@@ -194,6 +201,7 @@ function negatedAndLiteralTrue(x: 1 | 2): 2 {
 
 function whileAndLiteralTrueExit(x: 1 | 2): 2 {
   // @skjs-expect-warning Invalid loop: its body allows only one iteration
+  // @skjs-expect-warning This '&&' is unnecessary; the right operand is always 'true', so this evaluates to the left operand
   while (x === 1 && true) {
     return 2;
   }
@@ -201,6 +209,7 @@ function whileAndLiteralTrueExit(x: 1 | 2): 2 {
 }
 
 function nestedLiteralFalseOrChain(x: 1 | 2): 1 {
+  // @skjs-expect-warning This '||' is unnecessary; the right operand is always 'false', so this evaluates to the left operand
   if (x === 1 || false || false) {
     return x;
   }
@@ -208,6 +217,7 @@ function nestedLiteralFalseOrChain(x: 1 | 2): 1 {
 }
 
 function nestedLiteralTrueAndChain(x: 1 | 2): 2 {
+  // @skjs-expect-warning This '&&' is unnecessary; the right operand is always 'true', so this evaluates to the left operand
   if (x === 1 && true && true) {
     return 2;
   } else {
