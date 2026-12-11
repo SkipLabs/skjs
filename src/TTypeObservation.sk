@@ -1189,7 +1189,7 @@ mutable class TypeReadContext private {
                 (l, r) -> this.funsSubtype(l, r, carrier),
                 (pos, name) -> this.symbolId(pos, name),
                 branch -> this.fieldsAdmitsAnyPrimitive(branch),
-                _ -> false,
+                _ -> ALFMNone(),
               )
             ),
           (prim, obj2) -> this.primSubtypeObject(prim, obj2),
@@ -1214,7 +1214,7 @@ mutable class TypeReadContext private {
       (a, b) -> this.funsSubtype(a, b),
       (pos, name) -> this.symbolId(pos, name),
       branch -> this.fieldsAdmitsAnyPrimitive(branch),
-      _ -> false,
+      _ -> ALFMNone(),
     )
   }
 
