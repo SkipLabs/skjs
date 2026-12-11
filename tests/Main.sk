@@ -424,6 +424,7 @@ fun checkFilesWithRoot(
   update: UpdateMode = UMValidateOnly(),
   compilerOptions: SKJS.TsCompilerOptions = SKJS.TsCompilerOptions{},
   fs: SKJS.Fs = SKJS.Fs::disk(),
+  configDir: ?String = None(),
 ): Array<SKTest.ExpectationError> {
   context = SKStore.Context::mcreate{};
 
@@ -435,6 +436,7 @@ fun checkFilesWithRoot(
       srcFiles,
       importStubs,
       compilerOptions,
+      configDir,
     ) |> expectFilesSuccess;
 
   SKJS.writeConfig(
@@ -628,6 +630,7 @@ fun testProject(projectDir: String, update: UpdateMode): void {
     update,
     config.compilerOptions,
     fs,
+    Some(configDirStr),
   );
   reportExpectationErrors(tsconfigDiagErrors.concat(fileErrors))
 }

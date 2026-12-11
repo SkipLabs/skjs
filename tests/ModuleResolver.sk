@@ -1288,4 +1288,73 @@ fun testExportsNestedConditionsAndMtsLoading(): void {
   );
 }
 
+@test
+fun testNodeModulesWalkWithWalkRoot(): void {
+  fs = mkStubMem(
+    Array[
+      ("/proj/node_modules/foo/index.d.ts", "export declare const x: number;"),
+      (
+        "/proj/node_modules/js-exports/package.json",
+        "{\"exports\": {\".\": \"./dist/index.js\"}}",
+      ),
+      (
+        "/proj/node_modules/js-exports/dist/index.d.ts",
+        "export declare const y: string;",
+      ),
+      ("/node_modules/outside/index.d.ts", "export declare const z: boolean;"),
+    ],
+  );
+  srcRoot = SKJS.DAbsolute::create("/proj/src");
+  configRoot = SKJS.DAbsolute::create("/proj");
+  rootMap = SKJS.RootMap(
+    srcRoot,
+    Array[SKJS.DAbsolute::create("/stubs")],
+    -1,
+    Some(configRoot),
+  );
+  dir = SKJS.DPath(SKJS.RootId::project, SKJS.DRelative::create(""));
+
+  // With walkRoot set to configDir (/proj), walking reaches /proj/node_modules
+  // even though projectRoot is /proj/src.
+  SKTest.expectEq(
+    SKJS.resolveBareModule(fs, dir, rootMap, "foo"),
+    SKJS.StubFound(
+      SKJS.FPath::create(
+        SKJS.RootId::project,
+        "../node_modules/foo/index.d.ts",
+      ),
+    ),
+    "walkRoot lets walk reach <configDir>/node_modules when projectRoot is rootDir",
+  );
+  // JS-extension export targets inside <configDir>/node_modules also resolve.
+  SKTest.expectEq(
+    SKJS.resolveBareModule(fs, dir, rootMap, "js-exports"),
+    SKJS.StubFound(
+      SKJS.FPath::create(
+        SKJS.RootId::project,
+        "../node_modules/js-exports/dist/index.d.ts",
+      ),
+    ),
+    "JS-extension exports in <configDir>/node_modules resolve relative to projectRoot",
+  );
+  // Walk still stops at walkRoot (/proj) and does not escape above it.
+  SKTest.expectEq(
+    SKJS.resolveBareModule(fs, dir, rootMap, "outside"),
+    SKJS.StubNotFound(),
+    "walk stops at walkRoot and does not climb above configDir",
+  );
+  // A non-ancestor walkRoot safely falls back to projectRoot.
+  unrelatedWalkRoot = SKJS.RootMap(
+    srcRoot,
+    Array[SKJS.DAbsolute::create("/stubs")],
+    -1,
+    Some(SKJS.DAbsolute::create("/other")),
+  );
+  SKTest.expectEq(
+    SKJS.resolveBareModule(fs, dir, unrelatedWalkRoot, "foo"),
+    SKJS.StubNotFound(),
+    "non-ancestor walkRoot falls back to projectRoot",
+  );
+}
+
 module end;

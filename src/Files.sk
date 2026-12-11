@@ -84,10 +84,23 @@ class Files(
     srcFileSeq: Sequence<String>,
     importStubs: Array<String>,
     compilerOptions: TsCompilerOptions = TsCompilerOptions{},
+    configDir: ?String = None(),
   ): Result<Files, String> {
+    absRoot = DAbsolute::create(root);
+    rootStr = absRoot.toString();
+    absConfigDir = configDir.map(DAbsolute::create);
+    // When tsconfig sets `rootDir`/`baseUrl` to a subdirectory of `configDir`
+    // (e.g. `./src`), keep `configDir` as the upper bound for walking up
+    // `node_modules/` directories and for locating `<configDir>/node_modules`.
+    absWalkRoot = absConfigDir match {
+    | Some(cd) if (isDirWithin(absRoot, cd)) -> cd
+    | _ -> absRoot
+    };
     if (importStubs.isEmpty()) {
-      nodeModulesDir = Path.join(Path.resolve(root), "node_modules");
-      if (fs.isDirectory(nodeModulesDir)) {
+      hasNodeModules =
+        fs.isDirectory(Path.join(absWalkRoot.toString(), "node_modules")) ||
+        fs.isDirectory(Path.join(rootStr, "node_modules"));
+      if (hasNodeModules) {
         return Failure(
           "--import-stubs is required (found 'node_modules' in project root; pass --import-stubs <skjs-stubs> --import-stubs ./node_modules, or --import-stubs ./node_modules if @types/skjs is installed there)",
         )
@@ -105,8 +118,6 @@ class Files(
       srcFiles.set(FPath::create(rootId, relPath), absPath)
     };
 
-    absRoot = DAbsolute::create(root);
-    rootStr = absRoot.toString();
     for (f in srcFileSeq) {
       !f = Path.resolve(f);
       if (!fs.exists(f)) {
@@ -149,11 +160,16 @@ class Files(
     };
     builtinsFileName = FPath::create(RootId::stub(builtinsIdx), builtinsRel);
     srcFiles.set(builtinsFileName, builtinsStr);
-    // Resolve typeRoots (defaulting to `<projectRoot>/node_modules/@types`
-    // per TS behavior) and discover ambient `@types` entry points.
+    // Resolve typeRoots (defaulting to `<configDir>/node_modules/@types`, or
+    // `<projectRoot>/node_modules/@types` when no tsconfig is loaded, per TS
+    // behavior) and discover ambient `@types` entry points.
+    defaultTypeRootsBase = absConfigDir.map(d -> d.toString()).default(rootStr);
     effectiveTypeRoots = compilerOptions.typeRoots match {
     | Some(roots) -> roots.map(dir -> Path.resolve(dir))
-    | None() -> Array[Path.resolve(Path.join(rootStr, "node_modules/@types"))]
+    | None() ->
+      Array[
+        Path.resolve(Path.join(defaultTypeRootsBase, "node_modules/@types")),
+      ]
     };
 
     // Register any existing typeRoots as additional stub roots so their files
@@ -190,9 +206,9 @@ class Files(
     };
 
     // Load TypeScript files inside any `<ancestor>/node_modules/` directory
-    // reachable when walking up from loaded project source files to `absRoot`,
-    // skipping any `node_modules` directory already loaded via `importStubs`
-    // (or registered as a typeRoot stub root).
+    // reachable when walking up from loaded project source files to
+    // `absWalkRoot`, skipping any `node_modules` directory already loaded via
+    // `importStubs` (or registered as a typeRoot stub root).
     // These files are stored under `RootId::project` so `resolveNodeModulesWalk`
     // targets exist in `filesContent`/`parsedFiles`, while `Checker.checkFiles`
     // skips type-checking files inside `node_modules/` directly.
@@ -201,7 +217,7 @@ class Files(
     for (fpath => _absPath in srcFiles.clone()) {
       if (!fpath.rootId.isProject()) continue;
       cur = absRoot / fpath.relative.dirName;
-      if (!isDirWithin(cur, absRoot)) continue;
+      if (!isDirWithin(cur, absWalkRoot)) continue;
       loop {
         if (visitedDirs.contains(cur)) {
           break void
@@ -216,7 +232,7 @@ class Files(
             )
           }
         };
-        if (cur == absRoot || cur.isRoot()) {
+        if (cur == absWalkRoot || cur.isRoot()) {
           break void
         };
         !cur = cur.parent()
@@ -276,7 +292,12 @@ class Files(
         fileHdl.writeArray(context, fileName, Array[]);
       };
     };
-    rootMap = RootMap(absRoot, absImportStubs, importStubCount);
+    rootMap = RootMap(
+      absRoot,
+      absImportStubs,
+      importStubCount,
+      Some(absWalkRoot),
+    );
     Success(
       Files(isInit, rootMap, builtinsFileName, ambientFiles.toArray(), fileHdl),
     )

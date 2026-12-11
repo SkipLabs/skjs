@@ -173,6 +173,7 @@ class RootMap(
   projectRoot: DAbsolute,
   importStubs: Array<DAbsolute>,
   importStubCount: Int = -1,
+  walkRoot: ?DAbsolute = None(),
 ) {
   fun get(rootId: RootId): DAbsolute {
     if (rootId.isProject()) {
@@ -189,6 +190,17 @@ class RootMap(
       this.importStubs
     } else {
       this.importStubs.slice(0, this.importStubCount)
+    }
+  }
+
+  // Upper directory bound for walking up `node_modules/` directories.
+  // Defaults to `projectRoot`; when a tsconfig sets `rootDir`/`baseUrl` to a
+  // subdirectory (e.g. `./src`), `walkRoot` is the tsconfig's `configDir` so
+  // `<configDir>/node_modules` is still reached.
+  fun effectiveWalkRoot(): DAbsolute {
+    this.walkRoot match {
+    | Some(wr) if (isDirWithin(this.projectRoot, wr)) -> wr
+    | _ -> this.projectRoot
     }
   }
 }
@@ -838,7 +850,7 @@ fun isInNodeModules(fpath: FPath): Bool {
 }
 
 // Find which loaded root owns `nmDir`: if `nmDir` is equal to or nested inside
-// an entry in `rootMap.importStubs` (e.g. `<projectRoot>/node_modules` or
+// an entry in `rootMap.importStubs` (e.g. `<configDir>/node_modules` or
 // `<stub>/foo/node_modules`), return the deepest matching `RootId::stub(i)` so
 // resolved `FPath`s match the keys loaded by `Files::create`. Otherwise return
 // `(RootId::project, rootMap.projectRoot)`.
@@ -864,22 +876,24 @@ private fun findOwningRoot(
 // (inclusive), checking `<ancestor>/node_modules/<moduleName>` at each level
 // and short-circuiting on the first `StubFound` or `StubError`.
 //
-// Bound: for files inside `projectRoot`, the walk stops at `projectRoot`
-// (rather than the filesystem root) for predictability and because SKStore
-// only loads files under the project root and explicit `--import-stubs` roots.
-// For files inside an external `--import-stubs` root outside `projectRoot`,
-// the walk is bounded by that stub root so nested dependencies inside the stub
-// root (e.g. `<stub>/foo/node_modules/bar`) still resolve.
+// Bound: for files inside `rootMap.effectiveWalkRoot()` (the tsconfig
+// directory when `rootDir`/`baseUrl` moves `projectRoot` into a subdirectory,
+// otherwise `projectRoot`), the walk stops at that walk root rather than the
+// filesystem root, for predictability and because SKStore only loads files
+// under those roots and explicit `--import-stubs` roots. For files inside an
+// external `--import-stubs` root outside `walkRoot`, the walk is bounded by
+// that stub root so nested dependencies inside the stub root (e.g.
+// `<stub>/foo/node_modules/bar`) still resolve.
 fun resolveNodeModulesWalk(
   fs: Fs,
   fromDir: DPath,
   rootMap: RootMap,
   moduleName: String,
 ): StubResolveResult {
-  projectRoot = rootMap.projectRoot;
+  walkRoot = rootMap.effectiveWalkRoot();
   absDir = fromDir.toAbsolute(rootMap);
-  walkBound = if (isDirWithin(absDir, projectRoot)) {
-    projectRoot
+  walkBound = if (isDirWithin(absDir, walkRoot)) {
+    walkRoot
   } else if (!fromDir.rootId.isProject()) {
     rootMap.get(fromDir.rootId)
   } else {
