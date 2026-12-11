@@ -4633,17 +4633,6 @@ extension class TypeChecker {
           // union (the `cond && { x: T }` idiom, whose type is
           // `false | { x: T }`). A void or string arm, or any
           // non-object/non-primitive stype, makes the whole spread invalid.
-          // Collect the source branches to distribute over. `{ ...(A | B) }`
-          // is `(spread A) | (spread B)`: each object arm contributes its
-          // TObject branches. A union arm that is a primitive spreading to a
-          // no-op — any primitive EXCEPT a string (whose indexed characters
-          // WOULD be copied, e.g. `{...'ab'}` is `{0:'a',1:'b'}`) and void
-          // (which must never be observed) — contributes the accumulated
-          // state UNCHANGED (the "spread did not fire" branch), which makes
-          // the fields the object arms add optional in the distributed
-          // union (the `cond && { x: T }` idiom, whose type is
-          // `false | { x: T }`). A void or string arm, or any
-          // non-object/non-primitive stype, makes the whole spread invalid.
           //
           // For an object branch that can be inhabited by a primitive (#982),
           // spreading a primitive at runtime omits non-enumerable own fields

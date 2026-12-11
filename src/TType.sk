@@ -4637,15 +4637,29 @@ class TFields protected {
     this.fields.values().all(f -> f.set.isBottom())
   }
 
+  // Fast pure pre-filter for a specific boxed primitive class name
+  // ("string", "number", "boolean", "bigint", "symbol"). Only `"string"`
+  // carries a numeric index signature, so non-string primitives cannot inhabit
+  // a branch with an explicit numeric index (even `{ readonly [k: number]: unknown }`,
+  // where `Top <: unknown` would otherwise pass `isSub_IndexPair`).
+  fun mayBeInhabitedByPrimitiveKind(className: String): Bool {
+    this.mayBeInhabitedByPrimitive() &&
+      (className == "string" ||
+        TFields::nonSynthetic(this.numberIndex).isNone())
+  }
+
   // True when the given primitive kind (boxed class name: "string", "number",
-  // "boolean", "bigint", "symbol") inhabits this object branch (#982).
+  // "boolean", "bigint", "symbol") can inhabit this object branch (#982),
+  // including under some valid instantiation of any free outer `TParam`s.
+  // Always runs on a detached `compatibilityProbe()` so querying inhabitance
+  // never mutates unbound `TVar`s in `subst`.
   fun admitsPrimitiveKind(
     subst: mutable Subst,
     tenv: TEnv,
     className: Name,
   ): Bool {
     if (this.admitsPrimitives()) return true;
-    if (!this.mayBeInhabitedByPrimitive()) return false;
+    if (!this.mayBeInhabitedByPrimitiveKind(className.value)) return false;
     // Resolve against builtinsFileName so synthetic PosRange::none positions
     // (from synthesized primitive types) still locate the built-in class.
     resolvedName = if (className.pos.fileName == FPath::nil) {
@@ -4653,11 +4667,53 @@ class TFields protected {
     } else {
       className
     };
+    probeSubst = subst.compatibilityProbe();
+    relaxed = ExistentializeFreeTParams::inFields(probeSubst, tenv, this);
     boxed = TType::inst(resolvedName, TArgs(Array[]));
     target = TType::single(
-      TObject::createSingleBranch(this, None(), PosRange::none),
+      TObject::createSingleBranch(relaxed, None(), PosRange::none),
     );
-    TType::isSub(subst, tenv, boxed, target) is STOk()
+    TType::isSub(probeSubst, tenv, boxed, target) is STOk()
+  }
+
+  // True when `target` imposes no additional structural primitive-exclusion
+  // restriction beyond `this`: after `TFields::isSubWith` has verified all
+  // member, index, callability, and class-identity constraints, any primitive
+  // inhabiting `this` automatically inhabits `target`.
+  fun hasNoAdditionalPrimitiveRestriction(target: TFields): Bool {
+    target.mayBeInhabitedByPrimitive() &&
+      (TFields::nonSynthetic(target.numberIndex).isNone() ||
+        TFields::nonSynthetic(this.numberIndex).isSome())
+  }
+
+  // Sound transitivity guard for object-to-object subtyping (#982): every
+  // primitive kind that inhabits `this` must also inhabit `target`. Prevents
+  // laundering a primitive through an intermediate structural shape into a
+  // target that excludes that primitive kind (e.g. `{}` ->
+  // `{ readonly [k: string]: unknown }` -> `object`, or `{ toFixed(): string }`
+  // -> `{ readonly [k: number]: unknown }`).
+  //
+  // Short-circuiting via `hasNoAdditionalPrimitiveRestriction` avoids both
+  // unnecessary subtype queries and self-recursion when checking boxed
+  // primitive classes (`declare class string`, which has `classIds = None()`).
+  fun primitivesCompatibleWith(
+    subst: mutable Subst,
+    tenv: TEnv,
+    target: TFields,
+  ): Bool {
+    if (target.admitsPrimitives()) return true;
+    if (!this.mayBeInhabitedByPrimitive()) return true;
+    if (this.hasNoAdditionalPrimitiveRestriction(target)) return true;
+    builtinPos = PosRange::inFile(tenv.defMap.builtinsFile());
+    for (name in this.candidatePrimitiveClassNames(false)) {
+      if (
+        !target.mayBeInhabitedByPrimitiveKind(name) &&
+        this.admitsPrimitiveKind(subst, tenv, Name(builtinPos, name))
+      ) {
+        return false
+      }
+    };
+    true
   }
 
   // Primitive class names that can inhabit this branch, assuming
@@ -4671,6 +4727,24 @@ class TFields protected {
     } else {
       Array["string", "number", "boolean", "bigint", "symbol"]
     }
+  }
+
+  // True when a primitive kind other than `excludedKind` inhabits this branch.
+  // Used by `typeof x !== prim` to narrow sole-primitive structural shapes
+  // (e.g. `{ readonly length: number }` after `typeof x !== "string"`) to
+  // non-primitive objects (`isNonPrimitive = true`).
+  fun admitsPrimitiveKindOtherThan(
+    subst: mutable Subst,
+    tenv: TEnv,
+    excludedKind: String,
+  ): Bool {
+    if (this.admitsPrimitives()) return true;
+    if (!this.mayBeInhabitedByPrimitive()) return false;
+    builtinPos = PosRange::inFile(tenv.defMap.builtinsFile());
+    this.candidatePrimitiveClassNames(false).any(name ->
+      name != excludedKind &&
+        this.admitsPrimitiveKind(subst, tenv, Name(builtinPos, name))
+    )
   }
 
   // True when ANY non-nullish primitive inhabits this object branch (#982).

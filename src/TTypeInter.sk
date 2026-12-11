@@ -256,28 +256,36 @@ extension class TType {
       TType::interWithMode(subst, tenv, l, r, narrowing);
     clauses2.getObjectClause() match {
     | Some((vars, stype, objBrands)) ->
-      boxableOpt = stype.mapOpt(b ->
-        if (b.mayBeInhabitedByPrimitive()) Some(b) else None()
-      );
       clauses1.intersectPrimWithObject(
         stype,
         objBrands,
-        primKind ->
-          boxableOpt match {
-          | Some(boxable) ->
-            resolved = if (primKind.pos.fileName == FPath::nil) {
-              Name(PosRange::inFile(tenv.defMap.builtinsFile()), primKind.value)
-            } else {
-              primKind
-            };
-            TType::isSub(
-              subst,
-              tenv,
-              expandPrim(resolved),
-              TType::single(boxable),
-            ) is STOk()
-          | None() -> false
-          },
+        primKind -> {
+          resolved = if (primKind.pos.fileName == FPath::nil) {
+            Name(PosRange::inFile(tenv.defMap.builtinsFile()), primKind.value)
+          } else {
+            primKind
+          };
+          if (narrowing) {
+            stype.admitsPrimitiveKind(subst, tenv, resolved)
+          } else {
+            stype.mapOpt(b ->
+              if (b.mayBeInhabitedByPrimitiveKind(primKind.value)) {
+                Some(b)
+              } else {
+                None()
+              }
+            ) match {
+            | Some(boxable) ->
+              TType::isSub(
+                subst,
+                tenv,
+                expandPrim(resolved),
+                TType::single(boxable),
+              ) is STOk()
+            | None() -> false
+            }
+          }
+        },
         !narrowing,
         meetBrand,
         !narrowing,
@@ -290,28 +298,36 @@ extension class TType {
     };
     clauses1.getObjectClause() match {
     | Some((vars, stype, objBrands)) ->
-      boxableOpt = stype.mapOpt(b ->
-        if (b.mayBeInhabitedByPrimitive()) Some(b) else None()
-      );
       clauses2.intersectPrimWithObject(
         stype,
         objBrands,
-        primKind ->
-          boxableOpt match {
-          | Some(boxable) ->
-            resolved = if (primKind.pos.fileName == FPath::nil) {
-              Name(PosRange::inFile(tenv.defMap.builtinsFile()), primKind.value)
-            } else {
-              primKind
-            };
-            TType::isSub(
-              subst,
-              tenv,
-              expandPrim(resolved),
-              TType::single(boxable),
-            ) is STOk()
-          | None() -> false
-          },
+        primKind -> {
+          resolved = if (primKind.pos.fileName == FPath::nil) {
+            Name(PosRange::inFile(tenv.defMap.builtinsFile()), primKind.value)
+          } else {
+            primKind
+          };
+          if (narrowing) {
+            stype.admitsPrimitiveKind(subst, tenv, resolved)
+          } else {
+            stype.mapOpt(b ->
+              if (b.mayBeInhabitedByPrimitiveKind(primKind.value)) {
+                Some(b)
+              } else {
+                None()
+              }
+            ) match {
+            | Some(boxable) ->
+              TType::isSub(
+                subst,
+                tenv,
+                expandPrim(resolved),
+                TType::single(boxable),
+              ) is STOk()
+            | None() -> false
+            }
+          }
+        },
         !narrowing,
         meetBrand,
         !narrowing,
@@ -356,7 +372,12 @@ extension class TType {
       clauses1,
       clauses2,
       (left, right) -> TFields::inter(subst, tenv, left, right),
-      (prim, obj) -> obj.admitsPrimitiveKind(subst, tenv, prim.asClassName()),
+      (prim, obj) ->
+        if (narrowing) {
+          obj.admitsPrimitiveKind(subst, tenv, prim.asClassName())
+        } else {
+          TType::isSubPrimObject(subst, tenv, prim, obj)
+        },
       meetBrand,
       !narrowing,
       !narrowing,
@@ -986,25 +1007,11 @@ extension base class SType {
       // A primitive overlaps `{}` directly, and overlaps a structural object
       // shape only through its boxed class (a value of type `Number` can be a
       // primitive number, whereas `object` and non-primitive object literals
-      // exclude primitives completely, #674, #982).
-      if (obj.admitsPrimitives()) {
-        true
-      } else {
-        obj.mapOpt(b ->
-          if (b.mayBeInhabitedByPrimitive()) Some(b) else None()
-        ) match {
-        | None() -> false
-        | Some(boxable) ->
-          className = prim.asClassName();
-          resolved = if (className.pos.fileName == FPath::nil) {
-            Name(PosRange::inFile(tenv.defMap.builtinsFile()), className.value)
-          } else {
-            className
-          };
-          boxed = TType::inst(resolved, TArgs(Array[]));
-          TType::isSub(subst, tenv, boxed, TType::single(boxable)) is STOk()
-        }
-      }
+      // exclude primitives completely, #674, #982). `admitsPrimitiveKind`
+      // runs on a detached `compatibilityProbe()` with existential free-TParam
+      // instantiation so overlap queries neither leak TVar bindings nor emit
+      // false no-overlap warnings on generic shapes.
+      obj.admitsPrimitiveKind(subst, tenv, prim.asClassName())
     | (TObject _, TObject _) ->
       // TODO: some object pairs are provably disjoint and could be
       // reported: a shared field with non-overlapping types can leave no

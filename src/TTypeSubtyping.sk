@@ -1495,13 +1495,17 @@ base class STErrorOnTFields(
         ],
         None(),
       )
-    | STRecFieldsPrimitiveAllowed(_fields1, _fields2) ->
+    | STRecFieldsPrimitiveAllowed(_fields1, fields2) ->
       (
         List.Nil(),
         List[
           (
             pos1,
-            "This type admits primitive values, which are not assignable to non-primitive type 'object'",
+            if (fields2.isNonPrimitive) {
+              "This type admits primitive values, which are not assignable to non-primitive type 'object'"
+            } else {
+              "This type admits primitive values that are not assignable to the target type"
+            },
           ),
         ],
         None(),
@@ -2265,7 +2269,7 @@ extension class TFields {
     memberGetterSub: (TType, TType) -> STResult<TType>,
     funsSub: (TFuns, TFuns) -> STResult<TFuns>,
     symbolId: (PosRange, String) -> ?String,
-    fieldsAdmitsPrimitive: TFields -> Bool,
+    primitivesCompatible: (TFields, TFields) -> Bool,
     arrayLitFieldMode: TType -> ArrayLitFieldMode,
   ): STResult<TFields> {
     // Function-like views can execute @@hasInstance even when the field is
@@ -2387,10 +2391,11 @@ extension class TFields {
       return STRecFieldsClassIdentity(missing, fields1, fields2)
     | None() -> void
     };
-    // Non-primitive targets (e.g. `object`, `{ m(): R } & object`) exclude
-    // primitive values, so any source branch inhabited by a primitive (`{}` or
-    // a primitive-compatible structural shape, #674 / #982) must be rejected.
-    if (fields2.isNonPrimitive && fieldsAdmitsPrimitive(fields1)) {
+    // Primitive-inhabitance transitivity (#674 / #982): every primitive kind
+    // inhabiting `fields1` must also inhabit `fields2` (rejects `{}` or
+    // primitive-compatible shapes assigned to `object`, `{ ... } & object`, or
+    // index-signature targets that exclude those primitives).
+    if (!primitivesCompatible(fields1, fields2)) {
       return STRecFieldsPrimitiveAllowed(fields1, fields2)
     };
     STOk()
@@ -3203,7 +3208,7 @@ extension class TType {
                     static::isSubFuns(subst, tenv, left, right, carrier),
                   (pos, name) ->
                     tenv.getWellKnownSymbolUniqueId(subst, pos, name),
-                  f -> f.admitsAnyPrimitive(subst, tenv),
+                  (src, dst) -> src.primitivesCompatibleWith(subst, tenv, dst),
                   ty -> ArrayLitTyping::arrayLitFieldMode(subst, tenv, ty),
                 )
               )
@@ -3220,19 +3225,19 @@ extension class TType {
     }
   }
 
-  private static fun isSubPrimObject(
+  static fun isSubPrimObject(
     subst: mutable Subst,
     tenv: TEnv,
     prim: TPrimBoxable,
     obj2: TObject,
   ): Bool {
     if (obj2.admitsPrimitives()) return true;
+    className = prim.asClassName();
     obj2.mapOpt(b ->
-      if (b.mayBeInhabitedByPrimitive()) Some(b) else None()
+      if (b.mayBeInhabitedByPrimitiveKind(className.value)) Some(b) else None()
     ) match {
     | None() -> false
     | Some(boxable) ->
-      className = prim.asClassName();
       resolvedName = if (className.pos.fileName == FPath::nil) {
         Name(PosRange::inFile(tenv.defMap.builtinsFile()), className.value)
       } else {
@@ -3266,7 +3271,7 @@ extension class TType {
           static::isSubMemberGetter(subst, tenv, left, right, carrier),
         (left, right) -> static::isSubFuns(subst, tenv, left, right),
         (pos, name) -> tenv.getWellKnownSymbolUniqueId(subst, pos, name),
-        f -> f.admitsAnyPrimitive(subst, tenv),
+        (src, dst) -> src.primitivesCompatibleWith(subst, tenv, dst),
         ty -> ArrayLitTyping::arrayLitFieldMode(subst, tenv, ty),
       )
     )

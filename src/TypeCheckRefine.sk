@@ -351,21 +351,57 @@ extension class TypeChecker {
     // On the true side, `{}` and any structural object shape inhabited by the
     // tested primitive (e.g. `{ readonly length: number }` for `"string"`, #982)
     // narrow to the tested primitive; other object branches are dropped.
-    // On the false side, object branches are kept (we cannot subtract a single
-    // primitive from `{}` or a structural shape).
+    // On the false side, if a structural object branch admits `prim` and NO
+    // other primitive kind (e.g. `{ readonly length: number }` after
+    // `typeof x !== "string"`), excluding `prim` proves it is non-primitive.
     narrowPrim = (matchesPrim: SType -> Bool, prim: TPrimBoxable) -> {
       filterMap = x ->
         if (matchesPrim(x)) {
           if (target) Some(x) else None()
         } else {
           x match {
-          | tObj @ TObject _ if (target) ->
-            if (
-              tObj.admitsPrimitiveKind(tcenv.subst, this, prim.asClassName())
-            ) {
-              Some(prim)
+          | tObj @ TObject _ ->
+            if (target) {
+              if (
+                tObj.admitsPrimitiveKind(tcenv.subst, this, prim.asClassName())
+              ) {
+                Some(prim)
+              } else {
+                None()
+              }
             } else {
-              None()
+              primKind = prim.asClassName();
+              if (
+                tObj.getBranches().any(fields ->
+                  !fields.isNonPrimitive &&
+                    fields.mayBeInhabitedByPrimitive() &&
+                    fields.admitsPrimitiveKind(tcenv.subst, this, primKind) &&
+                    !fields.admitsPrimitiveKindOtherThan(
+                      tcenv.subst,
+                      this,
+                      primKind.value,
+                    )
+                )
+              ) {
+                tObj.mapOpt(fields ->
+                  if (
+                    !fields.isNonPrimitive &&
+                    fields.mayBeInhabitedByPrimitive() &&
+                    fields.admitsPrimitiveKind(tcenv.subst, this, primKind) &&
+                    !fields.admitsPrimitiveKindOtherThan(
+                      tcenv.subst,
+                      this,
+                      primKind.value,
+                    )
+                  ) {
+                    Some(fields.asNonPrimitive())
+                  } else {
+                    Some(fields)
+                  }
+                )
+              } else {
+                Some(tObj)
+              }
             }
           | _ -> if (target) None() else Some(x)
           }
@@ -985,8 +1021,20 @@ extension class TypeChecker {
           ) {
             withIdentity(fields) match {
             | Some(identified) ->
-              if (identified != fields) !rewritten = true;
-              branches.push(identified)
+              // Default `instanceof` (no custom `[Symbol.hasInstance]`) is
+              // always false for primitives, so even ambient classes with no
+              // nominal `classIds` prove a non-primitive object in the true
+              // branch (#982).
+              narrowed = if (
+                !identified.isNonPrimitive &&
+                identified.classIds is None()
+              ) {
+                identified.asNonPrimitive()
+              } else {
+                identified
+              };
+              if (narrowed != fields) !rewritten = true;
+              branches.push(narrowed)
             | None() -> !rewritten = true
             }
           } else {
@@ -999,7 +1047,14 @@ extension class TypeChecker {
               // would come back writable. Narrowing must not grant a write the
               // value's type withheld, so keep the scrutinee's readonly fields
               // readonly (issue #898).
-              branches.push(interFields.keepReadonlyFrom(fields))
+              narrowed = interFields.keepReadonlyFrom(fields);
+              branches.push(
+                if (!narrowed.isNonPrimitive && narrowed.classIds is None()) {
+                  narrowed.asNonPrimitive()
+                } else {
+                  narrowed
+                },
+              )
             }
           }
         };
@@ -1014,8 +1069,18 @@ extension class TypeChecker {
         }
       | _ -> None()
       };
+    defaultFields = if (
+      !skolemFields.isNonPrimitive &&
+      skolemFields.classIds is None()
+    ) {
+      skolemFields.asNonPrimitive()
+    } else {
+      skolemFields
+    };
     classView = Some(
-      STypes::single(this.objectOfFields(skolemFields, className, skolemTArgs)),
+      STypes::single(
+        this.objectOfFields(defaultFields, className, skolemTArgs),
+      ),
     );
     this.setLocalFilterMap(tcenv, local, classView, filterMap, classView)
   }
