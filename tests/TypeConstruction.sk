@@ -581,4 +581,44 @@ fun testInterIndexBottomGetterSetterConsistency(): void {
   );
 }
 
+// A class instance during construction is always a non-primitive object, even
+// though `forConstruction` clears `classIds` to prevent nominal identity
+// escapes before initialization completes. Clearing `classIds` must mark
+// `isNonPrimitive => true` so construction-mode `this` never admits primitives
+// and remains a subtype of `object` (#674).
+@test
+fun testForConstructionPreservesNonPrimitive(): void {
+  subst = observationSubst();
+  tenv = observationTypeEnv(subst);
+  pos = SKJS.PosRange::none;
+  owner = SKJS.Name(pos, "EmptyBox");
+  classIds = Some(SKJS.ClassIdentity::create(owner, Array[]));
+
+  emptyCtor = SKJS.TFields::create{classIds}.forConstruction(owner, false);
+  SKTest.expectEq(false, emptyCtor.admitsPrimitives());
+  SKTest.expectEq(false, emptyCtor.mayBeInhabitedByPrimitive());
+  emptyObj = SKJS.TType::single(
+    SKJS.TObject::createSingleBranch(emptyCtor, None(), pos),
+  );
+  objectTy = SKJS.TType::single(SKJS.TObject::createNonPrimitive(pos));
+  SKTest.expectEq(
+    true,
+    SKJS.TType::isSub(subst, tenv, emptyObj, objectTy) is SKJS.STOk(),
+  );
+
+  roLength = SKJS.TField::create{
+    pos,
+    name => "length",
+    isOptional => false,
+    isReadonly => Some(pos),
+    type => observationNumber(),
+    access => SKJS.FAPublic(),
+  };
+  roBoxCtor = SKJS.TFields::create{
+    fields => mutable Map[roLength.name => roLength],
+    classIds,
+  }.forConstruction(owner, false);
+  SKTest.expectEq(false, roBoxCtor.mayBeInhabitedByPrimitive());
+}
+
 module end;
