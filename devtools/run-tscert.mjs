@@ -14,11 +14,13 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 const DEFAULT_TARGETS = ["examples/src"];
 const DEFAULT_STEP_LIMIT = 30;
-const DEFAULT_BATCH_SIZE = 25;
+const DEFAULT_BATCH_SIZE = 10;
+const MAX_DETAIL_CHARS = 2000;
 
 const SKJS_ERROR_ANNOTATION_RE = /^\s*\/\/\s*@(?:skjs|ts)-expect-error(?:\s|$)/m;
 const SKJS_INTRINSIC_RE = /\b__SKJS_show(?:_expanded)?\b/;
@@ -320,6 +322,46 @@ function resolveTscertBin(explicitBin, cwd) {
   return bin;
 }
 
+export function truncateDetail(detail, maxChars = MAX_DETAIL_CHARS) {
+  if (!detail || detail.length <= maxChars) return detail || "";
+  return detail.slice(0, maxChars) + "… [truncated]";
+}
+
+export function isSafeArtifactDir(artifactPath, tmpRoot = os.tmpdir()) {
+  if (typeof artifactPath !== "string" || !artifactPath) return false;
+  const resolvedTmp = path.resolve(tmpRoot);
+  const resolved = path.resolve(artifactPath);
+  const rel = path.relative(resolvedTmp, resolved);
+  if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return false;
+  const parts = rel.split(path.sep);
+  return parts.some((p) => p.startsWith("tscert-runs-"));
+}
+
+function cleanupArtifacts(records) {
+  const parents = new Set();
+  for (const rec of records) {
+    if (!rec || !isSafeArtifactDir(rec.artifacts)) continue;
+    try {
+      fs.rmSync(rec.artifacts, { recursive: true, force: true });
+      const parent = path.dirname(rec.artifacts);
+      if (path.basename(parent).startsWith("tscert-runs-") && isSafeArtifactDir(parent)) {
+        parents.add(parent);
+      }
+    } catch {
+      // Best-effort temp cleanup.
+    }
+  }
+  for (const parent of parents) {
+    try {
+      if (fs.existsSync(parent) && fs.readdirSync(parent).length === 0) {
+        fs.rmdirSync(parent);
+      }
+    } catch {
+      // Ignore non-empty or already-removed parent dirs.
+    }
+  }
+}
+
 export function buildBatchArgs(files, projectPath) {
   const args = ["--batch", ...files];
   if (projectPath) {
@@ -334,20 +376,30 @@ function runBatch(tscertBin, files, projectPath, stepLimit, cwd) {
     ...process.env,
     TSCERT_STEP_LIMIT: String(stepLimit),
   };
+  const timeoutMs = Math.max(stepLimit * files.length * 1000 + 60_000, 120_000);
   const res = spawnSync(tscertBin, args, {
     cwd,
     env,
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
+    timeout: timeoutMs,
   });
   const records = parseBatchOutput(res.stdout || "");
+  cleanupArtifacts(records);
   const bySource = new Map();
   for (const rec of records) {
     if (typeof rec.source === "string") {
       bySource.set(rec.source.split(path.sep).join("/"), rec);
     }
   }
-  return { bySource, stderr: (res.stderr || "").trim(), exitCode: res.status };
+  const timedOut = Boolean(res.error && res.error.code === "ETIMEDOUT");
+  return {
+    bySource,
+    stderr: (res.stderr || "").trim(),
+    exitCode: res.status,
+    signal: res.signal || null,
+    timedOut,
+  };
 }
 
 function runSelftest() {
@@ -364,6 +416,14 @@ function runSelftest() {
   assert.equal(inferSkjsVerdict("  // @ts-expect-error bad\nconst x: number = 'a';"), "reject");
   assert.equal(inferSkjsVerdict("// @skjs-expect-warning warn\nconst x = 1;"), "accept");
   assert.equal(inferSkjsVerdict("// @skjs-expect-error-line2 detail\nconst x = 1;"), "accept");
+
+  // Detail truncation & safe temp artifact path guard
+  assert.equal(truncateDetail("short", 10), "short");
+  assert.equal(truncateDetail("abcdefghijk", 5), "abcde… [truncated]");
+  assert.equal(isSafeArtifactDir("/tmp/tscert-runs-abc/pipeline-123", "/tmp"), true);
+  assert.equal(isSafeArtifactDir("/tmp/other-dir/pipeline-123", "/tmp"), false);
+  assert.equal(isSafeArtifactDir("/etc/passwd", "/tmp"), false);
+  assert.equal(isSafeArtifactDir("", "/tmp"), false);
 
   // Batch CLI arguments (omit --project for standalone files so TScert uses
   // its built-in per-file strict snapshot rather than an empty temp tsconfig).
@@ -556,16 +616,49 @@ function main() {
   const projectPath = opts.project;
   const tscertBin = resolveTscertBin(opts.tscertBin, cwd);
   const results = [];
+  const totalBatches = Math.ceil(eligible.length / opts.batchSize);
 
   for (let i = 0; i < eligible.length; i += opts.batchSize) {
+    const batchNum = Math.floor(i / opts.batchSize) + 1;
     const chunk = eligible.slice(i, i + opts.batchSize);
-    const { bySource } = runBatch(
+    const t0 = Date.now();
+    const batchRes = runBatch(
       tscertBin,
       chunk.map((c) => c.file),
       projectPath,
       opts.stepLimit,
       cwd,
     );
+    const { bySource } = batchRes;
+
+    // If a multi-file batch terminated early (e.g., timeout or OOM signal),
+    // isolate remaining files one-by-one so one bad file doesn't drop the rest.
+    const missing = chunk.filter((item) => !bySource.has(item.file));
+    if (missing.length > 0 && chunk.length > 1) {
+      console.error(
+        `[batch ${batchNum}/${totalBatches}] ${missing.length}/${chunk.length} files missing` +
+          (batchRes.signal ? ` (signal ${batchRes.signal})` : "") +
+          (batchRes.timedOut ? " (timed out)" : "") +
+          "; retrying individually",
+      );
+      for (const item of missing) {
+        const single = runBatch(tscertBin, [item.file], projectPath, opts.stepLimit, cwd);
+        const rec = single.bySource.get(item.file);
+        if (rec) {
+          bySource.set(item.file, rec);
+        } else {
+          const reason = single.timedOut
+            ? `tscert timed out after ${opts.stepLimit}s`
+            : single.signal
+              ? `tscert terminated by signal ${single.signal}`
+              : "no verdict returned by tscert";
+          bySource.set(item.file, { status: "error", phase: "check", detail: reason });
+        }
+      }
+    }
+
+    const elapsedSec = ((Date.now() - t0) / 1000).toFixed(1);
+    console.error(`[batch ${batchNum}/${totalBatches}] checked ${chunk.length} files in ${elapsedSec}s`);
 
     for (const item of chunk) {
       const rec = bySource.get(item.file) || null;
@@ -576,7 +669,7 @@ function main() {
         tscertStatus: rec ? rec.status : "error",
         phase: rec ? rec.phase || null : null,
         classification,
-        detail: rec ? rec.detail || "" : "no verdict returned by tscert",
+        detail: rec ? truncateDetail(rec.detail || "") : "no verdict returned by tscert",
         units: rec ? summarizeUnits(rec.units) : null,
       });
     }
