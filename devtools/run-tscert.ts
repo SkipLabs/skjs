@@ -54,14 +54,29 @@ export interface UnitCounts {
   error: number;
 }
 
+export interface SkjsAnnotation {
+  line: number;
+  kind: "skjs-expect-error" | "ts-expect-error";
+  message: string;
+}
+
+export interface SourceLocation {
+  startLine: number;
+  endLine: number;
+  snippet: string;
+  label: string;
+}
+
 export interface FileResult {
   file: string;
   skjs: SkjsVerdict;
+  skjsAnnotations?: readonly SkjsAnnotation[];
   tscertStatus: string;
   phase: string | null;
   classification: Classification;
   detail: string;
   units: UnitCounts | null;
+  location?: SourceLocation | null;
 }
 
 export interface BaselineEntry {
@@ -105,6 +120,7 @@ export interface SkippedFile {
 
 export interface AuditReport {
   generatedAt?: string;
+  repoBlobUrl?: string | null;
   targets: readonly string[];
   counts: Partial<Record<Classification, number>>;
   skipped: readonly SkippedFile[];
@@ -117,6 +133,7 @@ interface CliOptions {
   tscertBin: string | null;
   project: string | null;
   baseline: string | null;
+  repoBlobUrl: string | null;
   writeJson: string | null;
   writeMarkdown: string | null;
   stepLimit: number;
@@ -137,9 +154,12 @@ const DEFAULT_TARGETS: readonly string[] = ["examples/src"];
 const DEFAULT_STEP_LIMIT = 30;
 const DEFAULT_BATCH_SIZE = 10;
 const MAX_DETAIL_CHARS = 2000;
+const MAX_CANDIDATE_CARDS = 25;
 
 const SKJS_ERROR_ANNOTATION_RE =
   /^\s*\/\/\s*@(?:skjs|ts)-expect-error(?:\s|$)/m;
+const SKJS_ERROR_ANNOTATION_LINE_RE =
+  /^\s*\/\/\s*@(skjs-expect-error|ts-expect-error)(?:\s+(.*))?$/;
 const SKJS_INTRINSIC_RE = /\b__SKJS_show(?:_expanded)?\b/;
 
 export function shouldSkipFile(
@@ -160,6 +180,129 @@ export function shouldSkipFile(
 
 export function inferSkjsVerdict(content: string): SkjsVerdict {
   return SKJS_ERROR_ANNOTATION_RE.test(content) ? "reject" : "accept";
+}
+
+export function extractSkjsAnnotations(
+  content: string,
+  limit = 3,
+): SkjsAnnotation[] {
+  const annotations: SkjsAnnotation[] = [];
+  const lines = content.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const m = lines[i].match(SKJS_ERROR_ANNOTATION_LINE_RE);
+    if (!m) continue;
+    annotations.push({
+      line: i + 1,
+      kind: m[1] as "skjs-expect-error" | "ts-expect-error",
+      message: (m[2] || "").trim(),
+    });
+    if (annotations.length >= limit) break;
+  }
+  return annotations;
+}
+
+export function formatCodeContext(
+  content: string,
+  startLine: number,
+  endLine: number,
+  contextLines = 2,
+  maxLines = 7,
+): string {
+  const allLines = content.split(/\r?\n/);
+  if (allLines.length === 0) return "";
+  const clampedStart = Math.max(1, Math.min(startLine, allLines.length));
+  const clampedEnd = Math.max(clampedStart, Math.min(endLine, allLines.length));
+  const ctxStart = Math.max(1, clampedStart - contextLines);
+  const rawEnd = Math.min(allLines.length, clampedEnd + contextLines);
+  const ctxEnd = Math.min(rawEnd, ctxStart + maxLines - 1);
+  const width = String(ctxEnd).length;
+  const out: string[] = [];
+  for (let ln = ctxStart; ln <= ctxEnd; ln++) {
+    const marker = ln >= clampedStart && ln <= clampedEnd ? ">" : " ";
+    out.push(`${marker} ${String(ln).padStart(width)} | ${allLines[ln - 1]}`);
+  }
+  return out.join("\n");
+}
+
+export function extractTscertLocation(
+  content: string,
+  detail: string,
+): SourceLocation | null {
+  if (!content || !detail) return null;
+  const spanMatch = detail.match(/\[(\d+),(\d+)\)/);
+  if (spanMatch) {
+    const start = Math.max(0, Math.min(Number(spanMatch[1]), content.length));
+    const end = Math.max(start, Math.min(Number(spanMatch[2]), content.length));
+    const startLine = content.slice(0, start).split("\n").length;
+    const endIdx = end > start ? end - 1 : start;
+    const endLine = content.slice(0, endIdx).split("\n").length;
+    return {
+      startLine,
+      endLine,
+      snippet: formatCodeContext(content, startLine, endLine),
+      label:
+        startLine === endLine
+          ? `TScert points to line ${startLine}`
+          : `TScert points to lines ${startLine}-${endLine}`,
+    };
+  }
+  const lineMatch = detail.match(/\(line (\d+), col \d+\)/);
+  if (lineMatch) {
+    const line = Number(lineMatch[1]);
+    if (Number.isInteger(line) && line >= 1) {
+      return {
+        startLine: line,
+        endLine: line,
+        snippet: formatCodeContext(content, line, line),
+        label: `TScert points to line ${line}`,
+      };
+    }
+  }
+  return null;
+}
+
+export function extractCandidateLocation(
+  content: string,
+  classification: Classification,
+  detail: string,
+  skjsAnnotations: readonly SkjsAnnotation[],
+): SourceLocation | null {
+  const tscertLoc = extractTscertLocation(content, detail);
+  if (tscertLoc) return tscertLoc;
+  if (
+    classification === "over-strict-or-model-gap" &&
+    skjsAnnotations.length > 0
+  ) {
+    const line = skjsAnnotations[0].line;
+    return {
+      startLine: line,
+      endLine: Math.min(line + 1, content.split(/\r?\n/).length),
+      snippet: formatCodeContext(content, line, line + 1),
+      label: `SKJS rejects at line ${line}`,
+    };
+  }
+  return null;
+}
+
+export function formatFileLink(
+  file: string,
+  location: Pick<SourceLocation, "startLine" | "endLine"> | null | undefined,
+  repoBlobUrl: string | null | undefined,
+): string {
+  const lineSuffix = location
+    ? location.startLine === location.endLine
+      ? `:${location.startLine}`
+      : `:${location.startLine}-${location.endLine}`
+    : "";
+  const text = `\`${file}${lineSuffix}\``;
+  if (!repoBlobUrl) return text;
+  const base = repoBlobUrl.replace(/\/+$/, "");
+  const anchor = location
+    ? location.startLine === location.endLine
+      ? `#L${location.startLine}`
+      : `#L${location.startLine}-L${location.endLine}`
+    : "";
+  return `[${text}](${base}/${file}${anchor})`;
 }
 
 export function parseBatchOutput(stdout: string): TscertRecord[] {
@@ -345,15 +488,67 @@ export function summarizeTopReasons(
     .slice(0, limit);
 }
 
+function formatUnitsSummary(units: UnitCounts | null): string {
+  if (!units) return "";
+  const parts: string[] = [];
+  if (units.verified > 0) parts.push(`${units.verified} verified`);
+  if (units.unverified > 0) parts.push(`${units.unverified} unverified`);
+  if (units.unsupported > 0) parts.push(`${units.unsupported} unsupported`);
+  if (units.exhausted > 0) parts.push(`${units.exhausted} exhausted`);
+  if (units.error > 0) parts.push(`${units.error} error`);
+  return parts.length > 0 ? `, units: ${parts.join(" / ")}` : "";
+}
+
+function formatSkjsAnswer(
+  result: FileResult,
+  repoBlobUrl: string | null | undefined,
+): string {
+  if (result.skjs === "accept") {
+    return "`accept` (no `@skjs-expect-error` / `@ts-expect-error` annotations)";
+  }
+  const anns = result.skjsAnnotations || [];
+  if (anns.length === 0) {
+    return "`reject` (`@skjs-expect-error` / `@ts-expect-error` annotation present)";
+  }
+  const first = anns[0];
+  const locLink = formatFileLink(
+    result.file,
+    { startLine: first.line, endLine: first.line },
+    repoBlobUrl,
+  );
+  const msg = first.message
+    ? `: \`@${first.kind} ${first.message}\``
+    : ` (\`@${first.kind}\`)`;
+  const extra = anns.length > 1 ? ` (+${anns.length - 1} more)` : "";
+  return `\`reject\` at ${locLink}${msg}${extra}`;
+}
+
+function formatTscertAnswer(result: FileResult): string {
+  const phaseInfo = result.phase ? `phase: \`${result.phase}\`` : "";
+  const unitInfo = formatUnitsSummary(result.units);
+  const meta = phaseInfo || unitInfo ? ` (${phaseInfo}${unitInfo})` : "";
+  const conciseDetail = (result.detail || "")
+    .split(/\r?\n/)
+    .slice(0, 2)
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 220);
+  if (!conciseDetail) {
+    return `\`${result.tscertStatus}\`${meta}`;
+  }
+  return `\`${result.tscertStatus}\`${meta} — ${conciseDetail}`;
+}
+
 export function renderMarkdownReport(report: AuditReport): string {
-  const { counts, skipped, diff, targets } = report;
+  const { counts, skipped, diff, targets, repoBlobUrl } = report;
   const lines: string[] = [
     "## TScert Advisory Audit Summary",
     "",
     "> **Note:** TScert proves safety relative to its own formal operational model and TCB (see `docs/tscert.md`). Disagreements below are advisory triage signals, not automatic verdicts.",
     "",
     `- **Targets:** ${targets.map((t) => `\`${t}\``).join(", ")}`,
-    `- **Checked files:** ${report.results.length} (skipped: ${skipped.length})`,
+    `- **Checked files:** ${report.results.length} (skipped: ${skipped.length}, baselined disagreements: ${diff.baselined.length})`,
     "",
     "| Classification | Count |",
     "| --- | ---: |",
@@ -367,16 +562,60 @@ export function renderMarkdownReport(report: AuditReport): string {
   ];
 
   if (diff.newCandidates.length > 0) {
-    lines.push("### Unbaselined Triage Candidates", "");
-    lines.push("| File | SKJS | TScert | Classification | Detail |");
-    lines.push("| --- | --- | --- | --- | --- |");
-    for (const c of diff.newCandidates) {
-      const detail = (c.detail || "")
-        .replace(/\s+/g, " ")
-        .replace(/\|/g, "\\|")
-        .slice(0, 140);
+    lines.push(
+      `### Unbaselined Triage Candidates (${diff.newCandidates.length})`,
+      "",
+    );
+    const cards = diff.newCandidates.slice(0, MAX_CANDIDATE_CARDS);
+    for (let i = 0; i < cards.length; i++) {
+      const c = cards[i];
+      const link = formatFileLink(c.file, c.location, repoBlobUrl);
+      lines.push(`#### ${i + 1}. ${link} (\`${c.classification}\`)`, "");
+      lines.push(`- **SKJS:** ${formatSkjsAnswer(c, repoBlobUrl)}`);
+      lines.push(`- **TScert:** ${formatTscertAnswer(c)}`);
+      if (c.location && c.location.snippet) {
+        lines.push("", "```ts");
+        lines.push(`// ${c.file} (${c.location.label})`);
+        lines.push(c.location.snippet);
+        lines.push("```");
+      }
+      lines.push("");
+    }
+    const overflow = diff.newCandidates.slice(MAX_CANDIDATE_CARDS);
+    if (overflow.length > 0) {
       lines.push(
-        `| \`${c.file}\` | ${c.skjs} | ${c.tscertStatus} | \`${c.classification}\` | ${detail} |`,
+        `#### Remaining Unbaselined Candidates (${overflow.length})`,
+        "",
+      );
+      lines.push(
+        "| Location | SKJS | TScert | Classification | TScert Detail |",
+      );
+      lines.push("| --- | --- | --- | --- | --- |");
+      for (const c of overflow) {
+        const link = formatFileLink(c.file, c.location, repoBlobUrl);
+        const detail = (c.detail || "")
+          .replace(/\s+/g, " ")
+          .replace(/\|/g, "\\|")
+          .slice(0, 140);
+        lines.push(
+          `| ${link} | \`${c.skjs}\` | \`${c.tscertStatus}\` | \`${c.classification}\` | ${detail} |`,
+        );
+      }
+      lines.push("");
+    }
+  }
+
+  if (diff.baselined.length > 0) {
+    lines.push(`### Baselined Disagreements (${diff.baselined.length})`, "");
+    lines.push("| Location | SKJS | TScert | Category | Reason |");
+    lines.push("| --- | --- | --- | --- | --- |");
+    for (const b of diff.baselined) {
+      const link = formatFileLink(b.file, b.location, repoBlobUrl);
+      const reason = (b.baseline.reason || "")
+        .replace(/\s+/g, " ")
+        .replace(/\|/g, "\\|");
+      lines.push(
+        `| ${link} | \`${b.skjs}\` | \`${b.tscertStatus}\` | \`${b.baseline.category}\` | ${reason} |`,
       );
     }
     lines.push("");
@@ -457,6 +696,7 @@ function parseArgs(argv: readonly string[]): CliOptions {
     tscertBin: null,
     project: null,
     baseline: null,
+    repoBlobUrl: null,
     writeJson: null,
     writeMarkdown: null,
     stepLimit: DEFAULT_STEP_LIMIT,
@@ -477,6 +717,8 @@ function parseArgs(argv: readonly string[]): CliOptions {
       opts.project = requireNextArg(argv, ++i, "--project");
     } else if (arg === "--baseline") {
       opts.baseline = requireNextArg(argv, ++i, "--baseline");
+    } else if (arg === "--repo-blob-url") {
+      opts.repoBlobUrl = requireNextArg(argv, ++i, "--repo-blob-url");
     } else if (arg === "--write-json") {
       opts.writeJson = requireNextArg(argv, ++i, "--write-json");
     } else if (arg === "--write-markdown") {
@@ -856,8 +1098,49 @@ function runSelftest(): void {
   assert.equal(topReasons[0].count, 2);
   assert.equal(topReasons[0].classification, "unsupported");
 
+  // Source location, SKJS annotation extraction, and GitHub blob links
+  const sampleSrc = [
+    "function f(xs: string[]): string {",
+    "  // @skjs-expect-error bad return",
+    "  return xs[0];",
+    "}",
+  ].join("\n");
+  const anns = extractSkjsAnnotations(sampleSrc);
+  assert.equal(anns.length, 1);
+  assert.deepEqual(anns[0], {
+    line: 2,
+    kind: "skjs-expect-error",
+    message: "bad return",
+  });
+  const spanStart = sampleSrc.indexOf("xs[0]");
+  const loc = extractTscertLocation(
+    sampleSrc,
+    `reject: source expression obligation at [${spanStart},${spanStart + 5}): failed`,
+  );
+  assert.ok(loc !== null);
+  assert.equal(loc.startLine, 3);
+  assert.equal(loc.endLine, 3);
+  assert.ok(loc.snippet.includes("> 3 |   return xs[0];"));
+  assert.equal(
+    formatFileLink(
+      "examples/src/deck.ts",
+      { startLine: 42, endLine: 42 },
+      "https://github.com/SkipLabs/skjs/blob/abc123",
+    ),
+    "[`examples/src/deck.ts:42`](https://github.com/SkipLabs/skjs/blob/abc123/examples/src/deck.ts#L42)",
+  );
+  assert.equal(
+    formatFileLink(
+      "examples/src/deck.ts",
+      { startLine: 42, endLine: 44 },
+      null,
+    ),
+    "`examples/src/deck.ts:42-44`",
+  );
+
   // Markdown rendering
   const md = renderMarkdownReport({
+    repoBlobUrl: "https://github.com/SkipLabs/skjs/blob/abc123",
     targets: ["examples/src"],
     results: [
       ...results,
@@ -878,10 +1161,26 @@ function runSelftest(): void {
       "agree-accept": 1,
       unsupported: 1,
     },
-    diff,
+    diff: {
+      ...diff,
+      newCandidates: [
+        {
+          ...diff.newCandidates[0],
+          location: loc,
+        },
+      ],
+    },
   });
   assert.ok(md.includes("TScert Advisory Audit Summary"));
-  assert.ok(md.includes("`b.ts`"));
+  assert.ok(
+    md.includes(
+      "[`b.ts:3`](https://github.com/SkipLabs/skjs/blob/abc123/b.ts#L3)",
+    ),
+  );
+  assert.ok(md.includes("- **SKJS:** `accept`"));
+  assert.ok(md.includes("- **TScert:** `unverified`"));
+  assert.ok(md.includes("> 3 |   return xs[0];"));
+  assert.ok(md.includes("Baselined Disagreements (1)"));
   assert.ok(md.includes("Stale Baseline Entries"));
   assert.ok(md.includes("Top Unsupported / Inconclusive Reasons"));
 
@@ -899,6 +1198,7 @@ function main(): void {
         "  --tscert-bin <path>      Explicit tscert binary (default: devtools/tscert.sh --print-bin)",
         "  --project <path>         Optional tsconfig.json or project dir (omit for standalone files)",
         "  --baseline <path>        Optional baseline JSON manifest",
+        "  --repo-blob-url <url>    Base GitHub blob URL for clickable line links",
         "  --write-json <path>      Write full JSON report to path",
         "  --write-markdown <path>  Write Markdown summary to path",
         `  --step-limit <sec>       TSCERT_STEP_LIMIT per stage (default: ${DEFAULT_STEP_LIMIT})`,
@@ -916,7 +1216,12 @@ function main(): void {
 
   const cwd = process.cwd();
   const allFiles = collectTsFiles(opts.targets, cwd);
-  const eligible: Array<{ file: string; skjs: SkjsVerdict }> = [];
+  const eligible: Array<{
+    file: string;
+    content: string;
+    skjs: SkjsVerdict;
+    skjsAnnotations: SkjsAnnotation[];
+  }> = [];
   const skipped: SkippedFile[] = [];
 
   for (const relPath of allFiles) {
@@ -925,7 +1230,13 @@ function main(): void {
     if (reason) {
       skipped.push({ file: relPath, reason });
     } else {
-      eligible.push({ file: relPath, skjs: inferSkjsVerdict(content) });
+      const skjsAnnotations = extractSkjsAnnotations(content);
+      eligible.push({
+        file: relPath,
+        content,
+        skjs: skjsAnnotations.length > 0 ? "reject" : inferSkjsVerdict(content),
+        skjsAnnotations,
+      });
     }
   }
 
@@ -994,16 +1305,25 @@ function main(): void {
     for (const item of chunk) {
       const rec = bySource.get(item.file) || null;
       const classification = classifyResult(item.skjs, rec);
+      const rawDetail = rec
+        ? rec.detail || ""
+        : "no verdict returned by tscert";
+      const location = extractCandidateLocation(
+        item.content,
+        classification,
+        rawDetail,
+        item.skjsAnnotations,
+      );
       results.push({
         file: item.file,
         skjs: item.skjs,
+        skjsAnnotations: item.skjsAnnotations,
         tscertStatus: rec ? rec.status : "error",
         phase: rec ? rec.phase || null : null,
         classification,
-        detail: rec
-          ? truncateDetail(rec.detail || "")
-          : "no verdict returned by tscert",
+        detail: truncateDetail(rawDetail),
         units: rec ? summarizeUnits(rec.units) : null,
+        location,
       });
     }
   }
@@ -1023,6 +1343,7 @@ function main(): void {
 
   const report: AuditReport = {
     generatedAt: new Date().toISOString(),
+    repoBlobUrl: opts.repoBlobUrl,
     targets: opts.targets,
     counts,
     skipped,
