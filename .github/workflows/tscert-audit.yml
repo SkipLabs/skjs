@@ -13,11 +13,11 @@ on:
       corpus:
         description: 'Corpus to audit'
         type: choice
-        default: 'examples'
+        default: 'all'
         options:
+          - all
           - examples
           - expect-error
-          - all
       step_limit:
         description: 'Per-stage TSCERT_STEP_LIMIT in seconds'
         type: string
@@ -80,7 +80,7 @@ jobs:
 
       - name: Run TScert advisory audit
         env:
-          CORPUS: ${{ inputs.corpus || 'examples' }}
+          CORPUS: ${{ inputs.corpus || 'all' }}
           STEP_LIMIT: ${{ inputs.step_limit || '30' }}
         run: |
           mkdir -p artifacts

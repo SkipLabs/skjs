@@ -24,7 +24,8 @@ export type SkjsVerdict = "accept" | "reject";
 export type SkipReason =
   | "declaration-file"
   | "parse-error-fixture"
-  | "skjs-intrinsic";
+  | "skjs-intrinsic"
+  | "baseline-skip";
 export type Classification =
   | "agree-accept"
   | "agree-reject"
@@ -88,6 +89,7 @@ export interface BaselineEntry {
 
 export interface BaselineManifest {
   tscert_version?: string;
+  skip?: Record<string, string>;
   entries?: Record<string, BaselineEntry>;
 }
 
@@ -116,6 +118,7 @@ export interface TopReason {
 export interface SkippedFile {
   file: string;
   reason: SkipReason;
+  detail?: string;
 }
 
 export interface AuditReport {
@@ -165,7 +168,11 @@ const SKJS_INTRINSIC_RE = /\b__SKJS_show(?:_expanded)?\b/;
 export function shouldSkipFile(
   relPath: string,
   content: string,
+  baselineSkip?: Readonly<Record<string, string>>,
 ): SkipReason | null {
+  if (baselineSkip && Object.hasOwn(baselineSkip, relPath)) {
+    return "baseline-skip";
+  }
   if (relPath.endsWith(".d.ts")) {
     return "declaration-file";
   }
@@ -836,6 +843,7 @@ function runBatch(
   const env = {
     ...process.env,
     TSCERT_STEP_LIMIT: String(stepLimit),
+    TSCERT_UNIT_JOBS: process.env.TSCERT_UNIT_JOBS || "1",
   };
   const timeoutMs = Math.max(stepLimit * files.length * 1000 + 60_000, 120_000);
   const res = spawnSync(tscertBin, args, {
@@ -888,6 +896,14 @@ function runSelftest(): void {
       "export function f(x: number): number { return x; }",
     ),
     null,
+  );
+  assert.equal(
+    shouldSkipFile(
+      "a.ts",
+      "export function f(x: number): number { return x; }",
+      { "a.ts": "combinatorial stress test" },
+    ),
+    "baseline-skip",
   );
 
   // Annotation inference
@@ -1215,6 +1231,13 @@ function main(): void {
   }
 
   const cwd = process.cwd();
+  let baseline: BaselineManifest | null = null;
+  if (opts.baseline) {
+    baseline = JSON.parse(
+      fs.readFileSync(path.resolve(cwd, opts.baseline), "utf8"),
+    ) as BaselineManifest;
+  }
+
   const allFiles = collectTsFiles(opts.targets, cwd);
   const eligible: Array<{
     file: string;
@@ -1226,9 +1249,13 @@ function main(): void {
 
   for (const relPath of allFiles) {
     const content = fs.readFileSync(path.resolve(cwd, relPath), "utf8");
-    const reason = shouldSkipFile(relPath, content);
+    const reason = shouldSkipFile(relPath, content, baseline?.skip);
     if (reason) {
-      skipped.push({ file: relPath, reason });
+      const detail =
+        reason === "baseline-skip" ? baseline?.skip?.[relPath] : undefined;
+      skipped.push(
+        detail ? { file: relPath, reason, detail } : { file: relPath, reason },
+      );
     } else {
       const skjsAnnotations = extractSkjsAnnotations(content);
       eligible.push({
@@ -1333,12 +1360,6 @@ function main(): void {
     counts[r.classification] = (counts[r.classification] || 0) + 1;
   }
 
-  let baseline: BaselineManifest | null = null;
-  if (opts.baseline) {
-    baseline = JSON.parse(
-      fs.readFileSync(path.resolve(cwd, opts.baseline), "utf8"),
-    ) as BaselineManifest;
-  }
   const diff = diffBaseline(results, baseline, opts.targets);
 
   const report: AuditReport = {
