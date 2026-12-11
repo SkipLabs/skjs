@@ -441,9 +441,9 @@ fun nullaryCallFuns(ret: SKJS.TType): SKJS.TFuns {
   )
 }
 
-// TypePp::bareSignature currently checks fields and indexes, but not
-// symbolFields, so callable/constructible objects carrying symbol properties
-// render as bare function/constructor types and silently drop the symbols.
+// TypePp::bareSignature returns None when symbolFields is non-empty, so
+// callable/constructible objects carrying symbol properties render as braced
+// object types preserving their symbol members (and do not need array parens).
 @test
 fun testBareSignaturePreservesSymbolFields(): void {
   num = numberType();
@@ -461,11 +461,10 @@ fun testBareSignaturePreservesSymbolFields(): void {
       new => SKJS.CPresent(nullaryCallFuns(namedInst("A"))),
     },
   );
-  // FIXME: symbol property is silently dropped by TypePp::bareSignature.
-  SKTest.expectEq("() => A", renderType(callObj));
-  SKTest.expectEq("new () => A", renderType(newObj));
+  SKTest.expectEq("{ [typeof tag]: number; (): A; }", renderType(callObj));
+  SKTest.expectEq("{ [typeof tag]: number; new (): A; }", renderType(newObj));
   SKTest.expectEq(
-    "(() => A)[]",
+    "{ [typeof tag]: number; (): A; }[]",
     renderTypeWithDepth(arrayOf("Array", callObj), 3),
   );
 }

@@ -679,7 +679,11 @@ mutable class TypePp{
   // both the renderer (TypePp::object) and the parenthesization decision
   // (TypePp::stypeNeedsParens).
   static fun bareSignature(fields: TFields): ?(Bool, TFun) {
-    if (!fields.fields.isEmpty() || fields.hasNonSyntheticIndex()) {
+    if (
+      !fields.fields.isEmpty() ||
+      !fields.symbolFields.isEmpty() ||
+      fields.hasNonSyntheticIndex()
+    ) {
       return None()
     };
     // A bare `(params) => ret` rendering only fits a SINGLE signature; an
