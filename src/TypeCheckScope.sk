@@ -657,6 +657,13 @@ mutable class Scope{
     this.maybeGetRef(name.value).map(pair -> pair.i1.isRestParam).default(false)
   }
 
+  readonly fun declaredContractType(name: Name): ?TType {
+    this.maybeGetRef(name.value) match {
+    | Some((_, ref)) if (ref.hasDeclaredContract) -> Some(ref.declaredType)
+    | _ -> None()
+    }
+  }
+
   // Record a type proven NOT to be inhabited by `name` on the current path.
   // Only records when `name` is in local scope (matches `setLocalFilterMap`).
   mutable fun addExcludedType(name: Name, excluded: TType): void {
@@ -1002,7 +1009,9 @@ mutable class Scope{
     isSubType: (TType, TType) -> void,
     runtimeWrite: Bool = false,
     invalidation: ?NarrowingInvalidation = None(),
-  ): void {
+  ){
+    storedType: ?TType = None(),
+  }: void {
     (throughLoop, upRef) = this.maybeGetRef(name.value) match {
     | None() ->
       fatalError(
@@ -1051,8 +1060,9 @@ mutable class Scope{
       | None() -> upRef.invalidation
       }
     };
+    finalTy = storedType.default(ty);
     this.!refs[name.value] = LocalRef(
-      ty,
+      finalTy,
       upRef.declaredType,
       upRef.hasDeclaredContract,
       true,

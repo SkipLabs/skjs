@@ -741,10 +741,35 @@ mutable class TCEnv private {
       .each(contract ->
         this.scope.refineVarContract(name, contract.i0, contract.i1)
       );
-    this.recordTryWrite(tenv, name, ty);
+    // An untracked binding (not in `localObjects`) must not retain synthetic
+    // object-literal indexes across a runtime write (e.g. `let x: unknown = 1;
+    // x = {}` or `let x = null; x = {}`), or subsequent reads could re-grant
+    // conflicting index / omitted-optional views without the second-view gate.
+    // When the binding has a declared contract (`let x: { [k: string]: number }
+    // = {}; x = { a: 1 }`), intersect the stripped literal with the declared
+    // contract so the declared index/optional contract stays intact while the
+    // synthetic index is gone.
+    storedTy = if (runtimeWrite && this.localObjectState(name).isNone()) {
+      stripped = (mutable StripSyntheticIndexes(
+        None(),
+        mutable Set[],
+        false,
+      )).type((this.subst, tenv), ty);
+      if (stripped != ty) {
+        this.scope.declaredContractType(name) match {
+        | Some(declTy) -> TType::inter(this.subst, tenv, declTy, stripped)
+        | None() -> stripped
+        }
+      } else {
+        ty
+      }
+    } else {
+      ty
+    };
+    this.recordTryWrite(tenv, name, storedTy);
     for (bounds in this.loopWriteBounds) {
       bounds.maybeGet(name.value).each(previous ->
-        bounds![name.value] = TType::union(this.subst, tenv, previous, ty)
+        bounds![name.value] = TType::union(this.subst, tenv, previous, storedTy)
       )
     };
     this.scope.set(
@@ -757,7 +782,7 @@ mutable class TCEnv private {
         ),
       runtimeWrite,
       invalidation,
-    );
+    ){storedType => Some(storedTy)};
     this.scope.preserveAssignedCopyProvenance(tenv, this.subst, name, ty)
   }
 

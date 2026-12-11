@@ -1211,6 +1211,12 @@ mutable class Subst private {
         (this, tenv),
         ty,
       )
+    | Some(FromNullLiteral _)
+    | Some(FromUndefinedLiteral _) ->
+      (mutable StripSyntheticIndexes(None(), mutable Set[], false)).type(
+        (this, tenv),
+        ty,
+      )
     | _ -> ty
     }
   }

@@ -1105,3 +1105,162 @@ function testTrackedLocalExistingFieldReadsPreserved(): void {
   const u4 = t4;
   const f4: { x: number } = u4;
 }
+
+// ============================================================================
+// Untracked bindings and runtime writes must not retain synthetic indexes:
+// only bindings tracked in `localObjects` are guarded by the second-view gate.
+// Each witness below aliases one `{}` under `{ a?: number }` and
+// `{ [k: string]: string }` and crashes at runtime (`f.a.toFixed()` on `"boom"`).
+// ============================================================================
+
+function testUntrackedArrowReturnEscape(): number {
+  const mk = () => ({});
+  const x = mk();
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  const f: { a?: number } = x;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  const g: { [k: string]: string } = x;
+  g["a"] = "boom";
+  return f.a !== undefined ? f.a.toFixed().length : 0;
+}
+
+async function testUntrackedAsyncReturnEscape(): Promise<number> {
+  const mk = async () => ({});
+  const x = await mk();
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  const f: { a?: number } = x;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  const g: { [k: string]: string } = x;
+  g["a"] = "boom";
+  return f.a !== undefined ? f.a.toFixed().length : 0;
+}
+
+async function testUntrackedSharedPromiseEscape(): Promise<number> {
+  const mk = async () => ({});
+  const p = mk();
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  const f: { a?: number } = await p;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  const g: { [k: string]: string } = await p;
+  g["a"] = "boom";
+  return f.a !== undefined ? f.a.toFixed().length : 0;
+}
+
+function testUntrackedTernaryEscape(c: boolean): number {
+  const x = c ? {} : {};
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  const f: { a?: number } = x;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  const g: { [k: string]: string } = x;
+  g["a"] = "boom";
+  return f.a !== undefined ? f.a.toFixed().length : 0;
+}
+
+function testUntrackedLogicalOrEscape(c: boolean): number {
+  const x = c || {};
+  if (typeof x === "object") {
+    // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+    const f: { a?: number } = x;
+    // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+    const g: { [k: string]: string } = x;
+    g["a"] = "boom";
+    return f.a !== undefined ? f.a.toFixed().length : 0;
+  }
+  return 0;
+}
+
+function testUntrackedNullishCoalescingEscape(c: number | null): number {
+  const x = c ?? {};
+  if (typeof x === "object") {
+    // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+    const f: { a?: number } = x;
+    // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+    const g: { [k: string]: string } = x;
+    g["a"] = "boom";
+    return f.a !== undefined ? f.a.toFixed().length : 0;
+  }
+  return 0;
+}
+
+function testUntrackedForOfBindingEscape(c: boolean): number {
+  let out = 0;
+  for (const el of [c ? {} : {}]) {
+    // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+    const f: { a?: number } = el;
+    // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+    const g: { [k: string]: string } = el;
+    g["a"] = "boom";
+    out = f.a !== undefined ? f.a.toFixed().length : 0;
+  }
+  return out;
+}
+
+function testUntrackedLetNullReassignEscape(): number {
+  let x = null;
+  x = {};
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  const f: { a?: number } = x;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  const g: { [k: string]: string } = x;
+  g["a"] = "boom";
+  return f.a !== undefined ? f.a.toFixed().length : 0;
+}
+
+function testUntrackedLetUndefinedReassignEscape(): number {
+  let x = undefined;
+  x = {};
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  const f: { a?: number } = x;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  const g: { [k: string]: string } = x;
+  g["a"] = "boom";
+  return f.a !== undefined ? f.a.toFixed().length : 0;
+}
+
+function testUntrackedLetUnionNarrowEscape(): number {
+  let x: number | {} = 1;
+  x = {};
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  const f: { a?: number } = x;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  const g: { [k: string]: string } = x;
+  g["a"] = "boom";
+  return f.a !== undefined ? f.a.toFixed().length : 0;
+}
+
+function testUntrackedLetUnknownNarrowEscape(): number {
+  let x: unknown = 1;
+  x = {};
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  const f: { a?: number } = x;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  const g: { [k: string]: string } = x;
+  g["a"] = "boom";
+  return f.a !== undefined ? f.a.toFixed().length : 0;
+}
+
+function testUntrackedLetOptionalNarrowEscape(): number {
+  let x: { a?: number } = {};
+  x = {};
+  const f: { a?: number } = x;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  const g: { [k: string]: string } = x;
+  g["a"] = "boom";
+  return f.a !== undefined ? f.a.toFixed().length : 0;
+}
+
+// Preservation: stripping synthetic indexes on untracked bindings and runtime
+// writes preserves declared contracts and concrete named fields.
+function testUntrackedDeclaredContractAndFieldsPreserved(): void {
+  let m: { [k: string]: number } = {};
+  m = { a: 1 };
+  const m2: { [k: string]: number } = m;
+
+  let opt: { a?: number } = {};
+  opt = {};
+  const opt2: { a?: number } = opt;
+
+  const mk = () => ({ a: 1 });
+  const r = mk();
+  const r2: { a: number } = r;
+}
