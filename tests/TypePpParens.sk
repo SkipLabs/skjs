@@ -376,4 +376,124 @@ fun testBrandEntriesOrderIndependentOfHash(): void {
   );
 }
 
+// TemplatePattern::render escapes control characters (\n, \r, \t, \0, etc.)
+// via TypePp::appendControlEscape so pretty-printing such patterns never
+// triggers TypePp::out's unexpected-character guard, while remaining injective
+// against literal backslash sequences (`\n` vs `\\n`).
+@test
+fun testTemplatePatternRenderControlChars(): void {
+  pos = SKJS.PosRange::none;
+  patNlTab = SKJS.TemplatePattern(Array["a\n", "\tb"], Array[SKJS.PHString()]);
+  patCrNul = SKJS.TemplatePattern(Array["a\r\0", ""], Array[SKJS.PHNumber()]);
+  patLiteralBsN = SKJS.TemplatePattern(
+    Array["a\\n", "\tb"],
+    Array[SKJS.PHString()],
+  );
+  SKTest.expectEq("`a\\n${string}\\tb`", patNlTab.render());
+  SKTest.expectEq("`a\\r\\0${number}`", patCrNul.render());
+  SKTest.expectEq("`a\\\\n${string}\\tb`", patLiteralBsN.render());
+  ty = SKJS.TType::single(
+    SKJS.TPrimString(
+      SKJS.PDMixed(None(), SKJS.TemplatePats::single(patNlTab)),
+      pos,
+    ),
+  );
+  SKTest.expectEq("`a\\n${string}\\tb`", renderType(ty));
+}
+
+fun symbolField(
+  displayName: String,
+  get: SKJS.TType,
+  set: SKJS.TType,
+  isOptional: Bool = false,
+): SKJS.TField {
+  pos = SKJS.PosRange::none;
+  id = `unique_symbol:test.ts:constant(${displayName}):0:${displayName}`;
+  SKJS.TField{
+    pos,
+    name => SKJS.FieldNameString(id),
+    isOptional,
+    get,
+    set,
+    access => SKJS.FAPublic(),
+    mayBeOmittedByCopy => false,
+  }
+}
+
+fun objectWithFields(fields: SKJS.TFields): SKJS.TType {
+  SKJS.TType::single(
+    SKJS.TObject::createSingleBranch(fields, None(), SKJS.PosRange::none),
+  )
+}
+
+fun nullaryCallFuns(ret: SKJS.TType): SKJS.TFuns {
+  SKJS.TFuns::singleFun(
+    SKJS.TFun(
+      Array[],
+      SKJS.NoThis(),
+      Array[],
+      Array[],
+      None(),
+      ret,
+      SKJS.CGNodes(SortedSet::create()),
+    ),
+    SKJS.PosRange::none,
+  )
+}
+
+// TypePp::bareSignature returns None when symbolFields is non-empty, so
+// callable/constructible objects carrying symbol properties render as braced
+// object types preserving their symbol members (and do not need array parens).
+@test
+fun testBareSignaturePreservesSymbolFields(): void {
+  num = numberType();
+  sym = symbolField("tag", num, num);
+  symMap = Map[sym.name => sym];
+  callObj = objectWithFields(
+    SKJS.TFields::create{
+      symbolFields => symMap,
+      call => SKJS.CPresent(nullaryCallFuns(namedInst("A"))),
+    },
+  );
+  newObj = objectWithFields(
+    SKJS.TFields::create{
+      symbolFields => symMap,
+      new => SKJS.CPresent(nullaryCallFuns(namedInst("A"))),
+    },
+  );
+  SKTest.expectEq("{ [typeof tag]: number; (): A; }", renderType(callObj));
+  SKTest.expectEq("{ [typeof tag]: number; new (): A; }", renderType(newObj));
+  SKTest.expectEq(
+    "{ [typeof tag]: number; (): A; }[]",
+    renderTypeWithDepth(arrayOf("Array", callObj), 3),
+  );
+}
+
+// TypePp::renderObjectMembers renders readonly (`field.set.isBottom()`) and
+// asymmetric getter/setter (`get != set`) on symbolFields just like named fields.
+@test
+fun testSymbolFieldReadonlyAndGetSet(): void {
+  pos = SKJS.PosRange::none;
+  num = numberType();
+  bot = SKJS.TType::bottom(pos);
+  roSym = symbolField("sym", num, bot);
+  roOptSym = symbolField("sym", num, bot, true);
+  asymSym = symbolField("sym", num, namedInst("A"));
+  roObj = objectWithFields(
+    SKJS.TFields::create{symbolFields => Map[roSym.name => roSym]},
+  );
+  roOptObj = objectWithFields(
+    SKJS.TFields::create{symbolFields => Map[roOptSym.name => roOptSym]},
+  );
+  asymObj = objectWithFields(
+    SKJS.TFields::create{symbolFields => Map[asymSym.name => asymSym]},
+  );
+  SKTest.expectEq("{ readonly [typeof sym]: number; }", renderType(roObj));
+  SKTest.expectEq("{ readonly [typeof sym]?: number; }", renderType(roOptObj));
+  SKTest.expectEq(
+    "{ get [typeof sym](): number; set [typeof sym](v: A); }",
+    renderType(asymObj),
+  );
+}
+
 module end;
