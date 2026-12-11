@@ -7195,10 +7195,11 @@ extension class TypeChecker {
     callingContext = CGNode::create(AnonymousLambda(pos, c));
     // Register a dependency from parent context on this lambda
     tcenv.recordCalls(CGNodes::singleton(callingContext));
-    // A nested closure must not inherit an enclosing assertion or type
-    // predicate function's postcondition obligation.
+    // A nested closure must not inherit an enclosing assertion, type predicate,
+    // or async context.
     !this.activeAssert = None();
     !this.activeTypePred = None();
+    !this.isAsync = isAsync.isSome();
     (innerRetTypeAstOpt, unsoundReason) = retTypeAstOpt match {
     | Some(ast) ->
       (inner, reason) = TEnv::unwrapUnsoundReturnType(ast);
@@ -7250,17 +7251,60 @@ extension class TypeChecker {
               TType::promise(asyncPos, payload)
             }
           | CBBlock(bl) ->
-            if (isAsync is Some _) !this.isAsync = true;
+            innerTVar = tcenv.subst.gen(pos);
+            tcenv.subst.setOrigin(innerTVar, FromLambdaReturn(pos));
+            innerTvar = TType::var(innerTVar);
             tvar = isAsync match {
-            | None() -> this.newTVar(tcenv, pos, FromLambdaReturn(pos))
-            | Some(asyncPos) ->
-              TType::promise(
-                asyncPos,
-                this.newTVar(tcenv, pos, FromLambdaReturn(pos)),
-              )
+            | None() -> innerTvar
+            | Some(asyncPos) -> TType::promise(asyncPos, innerTvar)
             };
             !this.retType = Some(tvar);
-            _ = this.block(tcenv, bl, None(), None(), Array[], true);
+            (_, term) = this.block(tcenv, bl, None(), None(), Array[], true);
+            if (term.mayFallthrough) {
+              // An unannotated block body that can fall off the end returns
+              // `undefined` at runtime. When there are no non-void returns,
+              // infer `void` (matching tsc's `() => void`); otherwise union
+              // `undefined` so callers see `T | undefined`. Peek without sealing
+              // `innerTVar` so the subtype constraint below widens it cleanly.
+              isOnlyVoid =
+                !term.mayReturn ||
+                (tcenv.subst.peek(this, innerTVar) match {
+                | None() -> true
+                | Some(ty) ->
+                  if (!ty.insts.isEmpty()) {
+                    false
+                  } else {
+                    onlyVoid = true;
+                    for (clause in ty.clauses) {
+                      clause.stypes match {
+                      | Some(
+                        stypes,
+                      ) if (
+                        clause.vars.isEmpty() &&
+                        clause.brands.isEmpty() &&
+                        stypes.singleElt() is Some(TPrimUnit(TVoid(), _))
+                      ) ->
+                        void
+                      | _ -> !onlyVoid = false
+                      }
+                    };
+                    onlyVoid
+                  }
+                });
+              implicitRet = if (isOnlyVoid) {
+                TType::single(TPrimUnit(TVoid(), pos))
+              } else {
+                TType::single(TPrimUnit(TUndefined(), pos))
+              };
+              this.checkSubType(
+                tcenv,
+                pos,
+                "Type of returned value is not assignable to the function's return type",
+                implicitRet,
+                innerTvar,
+                TSCode(2322),
+              )
+            };
             tvar
           };
           (inferredRet, None())
@@ -7365,7 +7409,6 @@ extension class TypeChecker {
                 this.checkActiveAssert(tcenv, tcenv.scope, e.pos)
               }
             | CBBlock(bl) ->
-              if (isAsync is Some _) !this.isAsync = true;
               !this.retType = Some(annotatedType);
               (bodyScope, term) = this.block(
                 tcenv,
@@ -7375,8 +7418,32 @@ extension class TypeChecker {
                 Array[],
                 true,
               );
-              if (term.mayFallthrough && isAsync.isNone()) {
-                this.checkActiveAssert(tcenv, bodyScope, pos)
+              if (term.mayFallthrough) {
+                if (
+                  annotatedType.expand(tcenv.subst, this, None()).isBottom()
+                ) {
+                  tcenv.error(
+                    Array[
+                      (
+                        pos,
+                        "A function returning 'never' cannot have a reachable end point",
+                      ),
+                    ],
+                    TSCode(2355),
+                  )
+                } else if (!this.isVoid(tcenv, this.isAsync, annotatedType)) {
+                  tcenv.error(
+                    Array[
+                      (
+                        pos,
+                        "Not all code paths return a value, and the return type does not include 'undefined'",
+                      ),
+                    ],
+                    TSCode(2366),
+                  )
+                } else if (!this.isAsync) {
+                  this.checkActiveAssert(tcenv, bodyScope, pos)
+                }
               }
             }
           });

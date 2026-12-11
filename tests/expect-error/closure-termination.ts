@@ -2,9 +2,8 @@
 // (like named functions), and synchronous closures nested inside `async`
 // functions must not inherit `this.isAsync = true`.
 
-// Pre-fix: annotated block-bodied closures discard `term` from `this.block`,
-// silently accepting reachable end points on non-void and `never` return types.
 function annotatedArrowMissingReturn(b: boolean): number {
+  // @skjs-expect-error Not all code paths return a value, and the return type does not include 'undefined'
   const f = (c: boolean): number => {
     if (c) {
       return 1;
@@ -14,16 +13,19 @@ function annotatedArrowMissingReturn(b: boolean): number {
 }
 
 function annotatedArrowEmptyNonVoid(): number {
+  // @skjs-expect-error Not all code paths return a value, and the return type does not include 'undefined'
   const f = (): number => {};
   return f();
 }
 
 function annotatedArrowNeverReachableEnd(): never {
+  // @ts-expect-error A function returning 'never' cannot have a reachable end point
   const f = (): never => {};
   return f();
 }
 
 async function annotatedAsyncArrowMissingReturn(b: boolean): Promise<number> {
+  // @skjs-expect-error Not all code paths return a value, and the return type does not include 'undefined'
   const f = async (c: boolean): Promise<number> => {
     if (c) {
       return 1;
@@ -32,19 +34,19 @@ async function annotatedAsyncArrowMissingReturn(b: boolean): Promise<number> {
   return f(b);
 }
 
-// Pre-fix: unannotated block-bodied closures discard `term` from `this.block`,
-// so implicit fallthrough never constrains the inferred return type.
 function unannotatedArrowPartialReturn(b: boolean): number {
   const f = (c: boolean) => {
     if (c) {
       return 1;
     }
   };
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return f(b);
 }
 
 function unannotatedArrowEmptyAssignedToNumber(): number {
   const f = () => {};
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return f();
 }
 
@@ -54,14 +56,13 @@ async function unannotatedAsyncArrowPartialReturn(b: boolean): Promise<number> {
       return 1;
     }
   };
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return f(b);
 }
 
-// Pre-fix: `anonFunction` sets `this.isAsync = true` for async closures but
-// never resets `this.isAsync = false` for synchronous closures inside an async
-// function, causing `return Promise.resolve(1)` to be unwrapped to `number`.
 async function syncArrowInsideAsyncDoesNotUnwrapPromise(): Promise<number> {
   const f = (): number => {
+    // @skjs-expect-error Type of returned value is not assignable to the function's return type
     return Promise.resolve(1);
   };
   return f();
