@@ -446,7 +446,6 @@ function aliasWriteBeforeThrowPreservesNonNull(c: boolean): void {
 // bypasses sibling catch absorption and unwinds directly through enclosing
 // `finally` blocks, carrying its writes there without polluting enclosing
 // `catch` clauses.
-// Currently unsoundly accepted (fixed in the next commit).
 
 function nestedTryReturnSkipsCatchToOuterFinally(
   a: "a",
@@ -465,6 +464,7 @@ function nestedTryReturnSkipsCatchToOuterFinally(
       y = a;
     }
   } finally {
+    // @skjs-expect-error Type of value is not assignable to the variable's type annotation
     const z: "a" = y;
   }
 }
@@ -487,6 +487,7 @@ function nestedCatchCondReturnToOuterFinally(
       }
     }
   } finally {
+    // @skjs-expect-error Type of value is not assignable to the variable's type annotation
     const z: "a" = y;
   }
 }
@@ -509,6 +510,7 @@ function nestedFinallyCondReturnToOuterFinally(
       }
     }
   } finally {
+    // @skjs-expect-error Type of value is not assignable to the variable's type annotation
     const z: "a" = y;
   }
 }
@@ -527,6 +529,7 @@ function nestedTryBreakToOuterFinally(a: "a", b: "b", c: boolean): void {
         y = a;
       }
     } finally {
+      // @skjs-expect-error Type of value is not assignable to the variable's type annotation
       const z: "a" = y;
     }
   }
@@ -546,6 +549,7 @@ function nestedTryContinueToOuterFinally(a: "a", b: "b", c: boolean): void {
         y = a;
       }
     } finally {
+      // @skjs-expect-error Type of value is not assignable to the variable's type annotation
       const z: "a" = y;
     }
   }

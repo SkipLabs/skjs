@@ -674,7 +674,7 @@ extension class TypeChecker {
       (
         afterCatchTerm,
         catchScopeOpt,
-        catchTermMayFallthrough,
+        catchTermOpt,
         catchLogOpt,
       ) = catchClause match {
       | Some(CatchClause(param, type, catchBlock)) ->
@@ -695,7 +695,7 @@ extension class TypeChecker {
         // Entered only when the try threw — after any prefix of it, so with
         // any value the try wrote.
         catchScope.uniteEscapingRefs(tcenv.subst, this, tryScope);
-        catchScope.uniteTryWrites(tcenv.subst, this, tryLog);
+        catchScope.uniteTryWrites(tcenv.subst, this, tryLog.onThrow);
         (catchTerm, catchLog) = tcenv.withTryWriteLog(() ->
           tcenv.withScope(catchScope, () -> {
             param match {
@@ -728,18 +728,21 @@ extension class TypeChecker {
           // ways out: a break/continue travels its jump edge (recorded with
           // the seeds in scope), and a return or throw unwinds through every
           // enclosing finally — the enclosing log carries it there.
-          tcenv.propagateScopeToTryLog(this, catchScope)
+          tcenv.propagateScopeToTryLog(this, catchScope, catchTerm.mayThrow)
         };
         // TODO: warning if tryTerm.mayThrow is false
         // Remove mayThrow from try and combine with catch
         (
           tryTerm.noThrow() / catchTerm,
           Some(catchScope),
-          catchTerm.mayFallthrough,
+          Some(catchTerm),
           Some(catchLog),
         )
-      | None() -> (tryTerm, None(), false, None())
+      | None() -> (tryTerm, None(), None(), None())
       };
+      catchTermMayFallthrough = catchTermOpt
+        .map(t -> t.mayFallthrough)
+        .default(false);
       if (finallyHasEffects) {
         tcenv.setPendingFinallyEffectDepth(
           tcenv.state.pendingFinallyEffectDepth - 1,
@@ -755,10 +758,10 @@ extension class TypeChecker {
       ) = finallyBlock match {
       | Some(finallyStmts) ->
         // `finally` runs however `try` (or `catch`) ended — normally, or
-        // thrown out of after any prefix — so it starts from a separate
-        // entry scope seeded with the pre-try state unioned with try/catch
-        // writes, without committing normal-exit narrowings/initializations
-        // from `try` into `finally`.
+        // thrown/returned/jumped out of after any prefix — so it starts from a
+        // separate entry scope seeded with the pre-try state unioned with
+        // try/catch writes (both throw and non-throw unwind channels), without
+        // committing normal-exit narrowings/initializations from `try`.
         finallyEntryScope = tcenv.mcreateSubScope{isLoop => false};
         finallyEntryScope.uniteEscapingRefs(tcenv.subst, this, tryScope);
         if (catchTermMayFallthrough) {
@@ -766,10 +769,12 @@ extension class TypeChecker {
             finallyEntryScope.uniteEscapingRefs(tcenv.subst, this, catchScope)
           )
         };
-        finallyEntryScope.uniteTryWrites(tcenv.subst, this, tryLog);
-        catchLogOpt.each(catchLog ->
-          finallyEntryScope.uniteTryWrites(tcenv.subst, this, catchLog)
-        );
+        finallyEntryScope.uniteTryWrites(tcenv.subst, this, tryLog.onThrow);
+        finallyEntryScope.uniteTryWrites(tcenv.subst, this, tryLog.onUnwind);
+        catchLogOpt.each(catchLog -> {
+          finallyEntryScope.uniteTryWrites(tcenv.subst, this, catchLog.onThrow);
+          finallyEntryScope.uniteTryWrites(tcenv.subst, this, catchLog.onUnwind)
+        });
         (finallyScope, finallyTerm, finallyLog) = tcenv.withScope(
           finallyEntryScope,
           () -> {
@@ -830,26 +835,55 @@ extension class TypeChecker {
       | None() -> tryTerm.mayThrow
       };
       if (escapeCarriesBody) {
-        tcenv.propagateTryWrites(this, tryLog);
-        catchLogOpt.each(catchLog -> tcenv.propagateTryWrites(this, catchLog))
+        tcenv.propagateTryWrites(this, tryLog.onThrow);
+        catchLogOpt.each(catchLog ->
+          tcenv.propagateTryWrites(this, catchLog.onThrow)
+        )
       };
-      // The finally's own writes leave with any exception that passes through
-      // it — one it throws itself, or one leaving the blocks it cleans up
-      // after — not only with its own.
+      // Non-throw abrupt exits (`return`, `break`, `continue`) from `try`,
+      // `catch`, or `finally` bypass sibling `catch` absorption and unwind
+      // directly through enclosing `finally` blocks; propagate into the
+      // enclosing `onUnwind` channel so outer `finally` sees them without
+      // polluting any outer `catch`.
+      if (tryTerm.mayReturn || tryTerm.mayBreak || tryTerm.mayContinue) {
+        tcenv.propagateTryUnwindWrites(this, tryLog.onThrow);
+        tcenv.propagateTryUnwindWrites(this, tryLog.onUnwind)
+      };
+      catchTermOpt.each(catchTerm -> {
+        if (
+          catchTerm.mayReturn ||
+          catchTerm.mayBreak ||
+          catchTerm.mayContinue
+        ) {
+          catchLogOpt.each(catchLog -> {
+            tcenv.propagateTryUnwindWrites(this, catchLog.onThrow);
+            tcenv.propagateTryUnwindWrites(this, catchLog.onUnwind)
+          })
+        }
+      });
+      // The finally's own writes leave with any exception or abrupt exit that
+      // passes through it — one it triggers itself, or one leaving the blocks
+      // it cleans up after.
       if (escapeCarriesBody || finallyMayThrow) {
         finallyLogOpt.each(finallyLog ->
-          tcenv.propagateTryWrites(this, finallyLog)
+          tcenv.propagateTryWrites(this, finallyLog.onThrow)
         )
+      };
+      if (finalTerm.mayReturn || finalTerm.mayBreak || finalTerm.mayContinue) {
+        finallyLogOpt.each(finallyLog -> {
+          tcenv.propagateTryUnwindWrites(this, finallyLog.onThrow);
+          tcenv.propagateTryUnwindWrites(this, finallyLog.onUnwind)
+        })
       };
       // A logged value that outlived the construct normally is in flight in
       // any enclosing try — a later throw there carries it, however calmly
       // this construct resolved. Its post-construct view says what survived.
-      tcenv.propagateSurvivorsToTryLog(this, tryLog);
+      tcenv.propagateSurvivorsToTryLog(this, tryLog.onThrow);
       catchLogOpt.each(catchLog ->
-        tcenv.propagateSurvivorsToTryLog(this, catchLog)
+        tcenv.propagateSurvivorsToTryLog(this, catchLog.onThrow)
       );
       finallyLogOpt.each(finallyLog ->
-        tcenv.propagateSurvivorsToTryLog(this, finallyLog)
+        tcenv.propagateSurvivorsToTryLog(this, finallyLog.onThrow)
       );
       finalTerm
     };

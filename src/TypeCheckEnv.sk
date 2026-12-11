@@ -278,12 +278,33 @@ class TCEnvState{
 // Immutable snapshot of `TCEnv`'s value state, subst/publication checkpoints,
 // and frozen escape/write-log tables. Errors and warnings are left untouched
 // by `restore` so callers can inspect trial diagnostics before popping them.
+class SavedTryWriteLog(
+  onThrow: Map<String, TType>,
+  onUnwind: Map<String, TType>,
+)
+
+mutable class TryWriteLog{
+  onThrow: mutable Map<String, TType> = mutable Map[],
+  onUnwind: mutable Map<String, TType> = mutable Map[],
+} {
+  readonly fun save(): SavedTryWriteLog {
+    SavedTryWriteLog(this.onThrow.chill(), this.onUnwind.chill())
+  }
+
+  static fun fromSaved(saved: SavedTryWriteLog): mutable this {
+    mutable static{
+      onThrow => saved.onThrow.clone(),
+      onUnwind => saved.onUnwind.clone(),
+    }
+  }
+}
+
 class SavedTCEnv{
   subst: SavedSubst,
   publication: TypePublicationState,
   state: TCEnvState,
   hiddenEscapeChecks: Vector<HiddenEscapeCheck>,
-  tryWriteLogs: Array<Map<String, TType>>,
+  tryWriteLogs: Array<SavedTryWriteLog>,
   loopWriteBounds: Array<Map<String, TType>>,
 }
 
@@ -297,15 +318,13 @@ mutable class TCEnv private {
   > = mutable Vector[],
   // Stack of enclosing loops/switches, innermost last; see `JumpCatcher`.
   mutable jumpCatchers: mutable Vector<mutable JumpCatcher> = mutable Vector[],
-  // One write-log per `try` being checked, innermost last: the running union
-  // of every value written to each binding while the try runs. An exception
-  // can leave the try after any prefix, so its catch and finally are entered
-  // with each logged binding at any of these values — their entry states
-  // union the log in (SkipLabs/skjs#963). A write feeds every level: it is
-  // "during" each enclosing try.
-  mutable tryWriteLogs: mutable Vector<
-    mutable Map<String, TType>,
-  > = mutable Vector[],
+  // One write-log per `try` being checked, innermost last:
+  // - `onThrow`: running union of every value written while the block runs
+  //   (reaches both sibling `catch` and enclosing `finally`).
+  // - `onUnwind`: additional writes carried solely by non-throw abrupt exits
+  //   (`return`, `break`, `continue`) from nested try/catch/finally blocks
+  //   (reaches enclosing `finally` without polluting enclosing `catch`).
+  mutable tryWriteLogs: mutable Vector<mutable TryWriteLog> = mutable Vector[],
   // Scalar values possible at loop exit: seed with entry values and include
   // every runtime write, including nested loops, closures and finally blocks.
   mutable loopWriteBounds: mutable Vector<
@@ -343,7 +362,7 @@ mutable class TCEnv private {
       publication => this.results.savePublication(),
       state => this.state,
       hiddenEscapeChecks => this.hiddenEscapeChecks.chill(),
-      tryWriteLogs => this.tryWriteLogs.map(m -> m.chill()).toArray(),
+      tryWriteLogs => this.tryWriteLogs.map(log -> log.save()).toArray(),
       loopWriteBounds => this.loopWriteBounds.map(m -> m.chill()).toArray(),
     }
   }
@@ -354,7 +373,7 @@ mutable class TCEnv private {
     this.!state = saved.state;
     this.!hiddenEscapeChecks = saved.hiddenEscapeChecks.clone();
     this.!tryWriteLogs = Vector::mcreateFromIterator(
-      saved.tryWriteLogs.values().map(m -> m.clone()),
+      saved.tryWriteLogs.values().map(s -> TryWriteLog::fromSaved(s)),
     );
     this.!loopWriteBounds = Vector::mcreateFromIterator(
       saved.loopWriteBounds.values().map(m -> m.clone()),
@@ -681,8 +700,8 @@ mutable class TCEnv private {
   // Run `f` with a fresh write-log open, and return its result along with the
   // writes `f` logged. Opening and closing live in the same function, so a
   // caller cannot leave a log on the stack; a closed log is only ever read.
-  mutable fun withTryWriteLog<T>(f: () -> T): (T, readonly Map<String, TType>) {
-    log = mutable Map[];
+  mutable fun withTryWriteLog<T>(f: () -> T): (T, readonly TryWriteLog) {
+    log = mutable TryWriteLog{};
     this.tryWriteLogs.push(log);
     try {
       (f(), log)
@@ -808,7 +827,7 @@ mutable class TCEnv private {
   // everything keeps its intermediate states to itself.
   private mutable fun recordTryWrite(tenv: TEnv, name: Name, ty: TType): void {
     if (!this.tryWriteLogs.isEmpty()) {
-      log = this.tryWriteLogs[this.tryWriteLogs.size() - 1];
+      log = this.tryWriteLogs[this.tryWriteLogs.size() - 1].onThrow;
       log![name.value] = log.maybeGet(name.value) match {
       | None() -> ty
       | Some(prev) -> TType::union(this.subst, tenv, prev, ty)
@@ -816,14 +835,33 @@ mutable class TCEnv private {
     }
   }
 
-  // Union a popped log's entries into the innermost log still open, if any —
-  // the escape channel from an inner construct to the trys around it.
+  // Union a popped log's entries into the innermost open `onThrow` channel —
+  // the exception escape channel from an inner construct to enclosing trys.
   mutable fun propagateTryWrites(
     tenv: TEnv,
     log: readonly Map<String, TType>,
   ): void {
     if (!this.tryWriteLogs.isEmpty()) {
-      outer = this.tryWriteLogs[this.tryWriteLogs.size() - 1];
+      outer = this.tryWriteLogs[this.tryWriteLogs.size() - 1].onThrow;
+      for (kv in log.items()) {
+        outer![kv.i0] = outer.maybeGet(kv.i0) match {
+        | None() -> kv.i1
+        | Some(prev) -> TType::union(this.subst, tenv, prev, kv.i1)
+        }
+      }
+    }
+  }
+
+  // Union a popped log's entries into the innermost open `onUnwind` channel —
+  // the non-throw abrupt-exit channel (`return`, `break`, `continue`) that
+  // reaches enclosing `finally` blocks without polluting enclosing `catch`
+  // clauses.
+  mutable fun propagateTryUnwindWrites(
+    tenv: TEnv,
+    log: readonly Map<String, TType>,
+  ): void {
+    if (!this.tryWriteLogs.isEmpty()) {
+      outer = this.tryWriteLogs[this.tryWriteLogs.size() - 1].onUnwind;
       for (kv in log.items()) {
         outer![kv.i0] = outer.maybeGet(kv.i0) match {
         | None() -> kv.i1
@@ -836,12 +874,17 @@ mutable class TCEnv private {
   // Union a scope's escaping bindings, by type, into the innermost log still
   // open — the unwind channel of a catch that cannot complete normally: its
   // return (or jump) passes through every enclosing finally carrying the
-  // catch's state, seeds included.
-  mutable fun propagateScopeToTryLog(tenv: TEnv, scope: readonly Scope): void {
+  // catch's state, seeds included (and into `onThrow` as well if it may throw).
+  mutable fun propagateScopeToTryLog(
+    tenv: TEnv,
+    scope: readonly Scope,
+    mayThrow: Bool,
+  ): void {
     if (!this.tryWriteLogs.isEmpty()) {
-      outer = this.tryWriteLogs[this.tryWriteLogs.size() - 1];
+      frame = this.tryWriteLogs[this.tryWriteLogs.size() - 1];
+      target = if (mayThrow) frame.onThrow else frame.onUnwind;
       for (nameRef in scope.escapingRefs()) {
-        outer![nameRef.name] = outer.maybeGet(nameRef.name) match {
+        target![nameRef.name] = target.maybeGet(nameRef.name) match {
         | None() -> nameRef.ref.type
         | Some(prev) -> TType::union(this.subst, tenv, prev, nameRef.ref.type)
         }
@@ -857,7 +900,7 @@ mutable class TCEnv private {
     log: readonly Map<String, TType>,
   ): void {
     if (!this.tryWriteLogs.isEmpty()) {
-      outer = this.tryWriteLogs[this.tryWriteLogs.size() - 1];
+      outer = this.tryWriteLogs[this.tryWriteLogs.size() - 1].onThrow;
       for (kv in log.items()) {
         this.scope.lookupRefType(kv.i0).each(ty ->
           outer![kv.i0] = outer.maybeGet(kv.i0) match {
