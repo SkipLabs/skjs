@@ -383,7 +383,7 @@ fun execCheckWithStatus(args: Cli.ParseResults): Int {
   // 1. Explicit src-file args -> use directly, no tsconfig
   // 2. --project/-p specified -> load that tsconfig
   // 3. No files, no --project -> auto-discover tsconfig.json
-  (root, srcFiles, compilerOptions) = if (!cliSrcFiles.isEmpty()) {
+  (root, configDir, srcFiles, compilerOptions) = if (!cliSrcFiles.isEmpty()) {
     // Reject combining --project with explicit source files (matches tsc TS5042)
     if (args.maybeGetString("project").isSome()) {
       print_error(
@@ -392,7 +392,7 @@ fun execCheckWithStatus(args: Cli.ParseResults): Int {
       throw Exit(2)
     };
     // Explicit files provided: no tsconfig processing
-    (cliBaseUrl.default("."), cliSrcFiles, TsCompilerOptions{})
+    (cliBaseUrl.default("."), None(), cliSrcFiles, TsCompilerOptions{})
   } else {
     tsconfigPath: ?String = args.maybeGetString("project") match {
     | Some(projectPath) ->
@@ -409,7 +409,7 @@ fun execCheckWithStatus(args: Cli.ParseResults): Int {
     tsconfigPath match {
     | None() ->
       // No tsconfig found, fall through to existing behavior
-      (cliBaseUrl.default("."), Array[], TsCompilerOptions{})
+      (cliBaseUrl.default("."), None(), Array[], TsCompilerOptions{})
     | Some(configPath) ->
       (config, diagnostics) = try {
         loadTsConfig(fs, configPath)
@@ -428,11 +428,11 @@ fun execCheckWithStatus(args: Cli.ParseResults): Int {
         print_error(`No input files found from ${configPath}`);
         throw Exit(2)
       };
+      configDirStr = config.configDir.toString();
       // Determine root: CLI --base-url overrides tsconfig baseUrl/rootDir
       effectiveRoot = cliBaseUrl match {
       | Some(cliRoot) -> cliRoot
       | None() ->
-        configDirStr = config.configDir.toString();
         config.compilerOptions.baseUrl match {
         | Some(bu) -> Path.join(configDirStr, bu)
         | None() ->
@@ -442,7 +442,7 @@ fun execCheckWithStatus(args: Cli.ParseResults): Int {
           }
         }
       };
-      (effectiveRoot, resolvedFiles, config.compilerOptions)
+      (effectiveRoot, Some(configDirStr), resolvedFiles, config.compilerOptions)
     }
   };
 
@@ -637,6 +637,7 @@ fun execCheckWithStatus(args: Cli.ParseResults): Int {
         allSrcFiles,
         importStubs,
         checkerCompilerOptionsFinal,
+        configDir,
       ) match {
       | Failure(err) ->
         print_error(err);

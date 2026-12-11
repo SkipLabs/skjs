@@ -318,16 +318,22 @@ export function useBoth(): [string, string] {
 }
 EOF
 
-# Pre-fix: walking stops at rootDir (src/) and misses <configDir>/node_modules.
+# Walking reaches <configDir>/node_modules, default typeRoots resolves
+# <configDir>/node_modules/@types, and missing --import-stubs emits the hint.
 rootdir_out=$("$SKJS_ABS" check -p "$ROOTDIR_PROJ" --keep-going \
   --import-stubs "$STUBS_ABS" 2>&1 || true)
-expect_contains "rootDirWalkPreFixMissesFoo" \
-  "Cannot find module 'foo'" "$rootdir_out"
-expect_contains "rootDirTypeRootsPreFixMissesAmbient" \
-  "Cannot find name" "$rootdir_out"
+if [ -z "$rootdir_out" ]; then
+  echo "$OK ConfigChange rootDirResolvesNodeModulesAndTypeRoots"
+  successes=$((successes + 1))
+else
+  echo "$FAIL ConfigChange rootDirResolvesNodeModulesAndTypeRoots"
+  echo "  expected no diagnostics, got:"
+  echo "    ${rootdir_out//$'\n'/$'\n'    }"
+  failures=$((failures + 1))
+fi
 
 rootdir_missing_stubs=$("$SKJS_ABS" check -p "$ROOTDIR_PROJ" 2>&1 || true)
-expect_not_contains "rootDirMissingStubsPreFixNoHint" \
+expect_contains "rootDirMissingStubsHint" \
   "--import-stubs ./node_modules" "$rootdir_missing_stubs"
 
 # allowUnreachableCode: toggling --allow-unreachable-code against a persisted
