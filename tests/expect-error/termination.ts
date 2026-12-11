@@ -256,3 +256,54 @@ function objectSpreadThrowsInIfBranch(
   // @skjs-expect-error Type of returned value is not assignable to the function's return type
   return x;
 }
+
+// A `finally` block executes unconditionally before any normal completion of
+// `try..finally`, so definite assignments, unconditional reassignments, and
+// early-return narrowings inside `finally` survive after the construct
+// (matching `tsc`).
+function finallyDefiniteAssignment(): string {
+  let x: string;
+  try {
+    // empty
+  } finally {
+    x = "ok";
+  }
+  return x;
+}
+
+function finallyReassignment(): string {
+  let x: string | number = 1;
+  try {
+    x = 2;
+  } finally {
+    x = "ok";
+  }
+  return x;
+}
+
+function finallyReturnGuardNarrows(x: string | number): string {
+  try {
+    // empty
+  } finally {
+    if (typeof x === "number") {
+      // @skjs-expect-warning Unsafe usage of 'return' in 'finally' block
+      return "num";
+    }
+  }
+  return x;
+}
+
+// Negative: a conditional write inside `finally` still keeps the pre-finally
+// state (including writes from `try`).
+function finallyConditionalWriteKeepsPreState(cond: boolean): string {
+  let x: string | number = 1;
+  try {
+    x = 2;
+  } finally {
+    if (cond) {
+      x = "ok";
+    }
+  }
+  // @skjs-expect-error Type of returned value is not assignable to the function's return type
+  return x;
+}

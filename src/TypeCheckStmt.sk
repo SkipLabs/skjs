@@ -249,7 +249,8 @@ extension class TypeChecker {
       | (true, true) -> StmtTermination::cond(e).if_(() -> term1, () -> term2)
       | (true, false) -> StmtTermination::expr(e).then(term1)
       | (false, true) -> StmtTermination::expr(e).then(term2)
-      | (false, false) -> StmtTermination::expr(e)
+      | (false, false) ->
+        StmtTermination::expr(e).then(StmtTermination::unreachable)
       }
 
     | For(initStmt, cond, incr, block) ->
