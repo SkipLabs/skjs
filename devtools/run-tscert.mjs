@@ -96,7 +96,16 @@ export function classifyResult(skjsVerdict, record) {
   return "inconclusive";
 }
 
-export function diffBaseline(results, baseline) {
+export function isFileUnderTargets(file, targets) {
+  if (!Array.isArray(targets) || targets.length === 0) return true;
+  const normFile = file.split(path.sep).join("/").replace(/^\.\//, "");
+  return targets.some((raw) => {
+    const t = raw.split(path.sep).join("/").replace(/^\.\//, "").replace(/\/+$/, "");
+    return normFile === t || normFile.startsWith(t + "/");
+  });
+}
+
+export function diffBaseline(results, baseline, targets = null) {
   const entries = (baseline && baseline.entries) || {};
   const seen = new Set();
   const newCandidates = [];
@@ -124,7 +133,7 @@ export function diffBaseline(results, baseline) {
   }
 
   for (const [file, base] of Object.entries(entries)) {
-    if (!seen.has(file)) {
+    if (!seen.has(file) && isFileUnderTargets(file, targets)) {
       stale.push({ file, expected: base, actual: null });
     }
   }
@@ -517,6 +526,18 @@ function runSelftest() {
   assert.equal(diff.stale.length, 1);
   assert.equal(diff.stale[0].file, "c.ts");
 
+  // Scoped stale checks: baseline entries outside audited targets are not stale
+  const scopedBaseline = {
+    tscert_version: "1.1.0",
+    entries: {
+      "examples/src/deck.ts": { skjs: "accept", tscert: "unverified", category: "different-sound-discipline", reason: "ok" },
+      "tests/expect-error/missing.ts": { skjs: "accept", tscert: "unverified", category: "different-sound-discipline", reason: "ok" },
+    },
+  };
+  const scopedDiff = diffBaseline([], scopedBaseline, ["tests/expect-error"]);
+  assert.equal(scopedDiff.stale.length, 1);
+  assert.equal(scopedDiff.stale[0].file, "tests/expect-error/missing.ts");
+
   // Reason normalization & top-reason grouping
   assert.equal(
     normalizeReason("gate: TypeScript did not load /home/runner/work/skjs/examples/src/a.ts (line 8, col 3)"),
@@ -684,7 +705,7 @@ function main() {
   if (opts.baseline) {
     baseline = JSON.parse(fs.readFileSync(path.resolve(cwd, opts.baseline), "utf8"));
   }
-  const diff = diffBaseline(results, baseline);
+  const diff = diffBaseline(results, baseline, opts.targets);
 
   const report = {
     generatedAt: new Date().toISOString(),
