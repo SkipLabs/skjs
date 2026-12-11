@@ -154,7 +154,37 @@ extension class TypeChecker {
     | EHDefault() ->
       catchError(() -> this.checkDef_(tcenvl, def)).each(results.errors.push)
     };
+    static::anchorForeignErrors(def.pos, results.errors);
     results
+  }
+
+  private static fun anchorForeignErrors(
+    defPos: PosRange,
+    errors: mutable Vector<Error>,
+  ): void {
+    if (defPos.fileName == FPath::nil) return void;
+    for (i in Range(0, errors.size())) {
+      errors[i] match {
+      | NamingError(
+        messages,
+        code,
+      ) if (
+        !messages.isEmpty() &&
+        messages[0].i0.fileName != defPos.fileName
+      ) ->
+        errors.set(
+          i,
+          NamingError(
+            Array[
+              (defPos, messages[0].i1),
+              (messages[0].i0, "Triggered while resolving here"),
+            ].concat(messages.slice(1)),
+            code,
+          ),
+        )
+      | _ -> void
+      }
+    }
   }
 
   fun checkDef_(tcenvl: mutable TCEnvLight, def: Def): void {
