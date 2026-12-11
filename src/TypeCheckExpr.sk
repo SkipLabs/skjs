@@ -1854,7 +1854,9 @@ extension class TypeChecker {
     tcenv: mutable TCEnv,
     type: TType,
     pos: PosRange,
-  ){requireObject: Bool = true}: Array<TFields> {
+  ){
+    requireObject: Bool = true,
+  }: Array<TFields> {
     branches = mutable Vector<TFields>[];
     type.getSTypes(tcenv.subst, this, Covariant()) match {
     | None() ->

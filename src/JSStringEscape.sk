@@ -202,7 +202,9 @@ private fun decodeUnicodeEscape(
   chars: Array<Char>,
   i: Int,
   out: mutable Vector<Char>,
-){allowSurrogatePairs: Bool = true}: Result<Int, ParsingKind> {
+){
+  allowSurrogatePairs: Bool = true,
+}: Result<Int, ParsingKind> {
   n = chars.size();
   if (i + 1 < n && chars[i + 1] == '{') {
     // \u{H..}: one to six hex digits, value <= 0x10FFFF, not a surrogate.

@@ -1689,14 +1689,22 @@ fun prettyPrintType(
   })
 }
 
-fun prettyPrintSType(subst: mutable Subst, tenv: TEnv, stype: SType){
+fun prettyPrintSType(
+  subst: mutable Subst,
+  tenv: TEnv,
+  stype: SType,
+){
   compact: Bool = false,
   max_depth: Int = kDefaultMaxDepth,
 }: String {
   prettyPrint(subst, tenv, compact, pp -> pp.stype(0, Margin{max_depth}, stype))
 }
 
-fun prettyPrintSTypes(subst: mutable Subst, tenv: TEnv, sTypes: STypes){
+fun prettyPrintSTypes(
+  subst: mutable Subst,
+  tenv: TEnv,
+  sTypes: STypes,
+){
   compact: Bool = false,
   max_depth: Int = kDefaultMaxDepth,
 }: String {
@@ -1705,7 +1713,11 @@ fun prettyPrintSTypes(subst: mutable Subst, tenv: TEnv, sTypes: STypes){
   )
 }
 
-fun prettyPrintClause(subst: mutable Subst, tenv: TEnv, clause: Clause){
+fun prettyPrintClause(
+  subst: mutable Subst,
+  tenv: TEnv,
+  clause: Clause,
+){
   compact: Bool = false,
   max_depth: Int = kDefaultMaxDepth,
 }: String {
@@ -1720,7 +1732,11 @@ fun prettyPrintClause(subst: mutable Subst, tenv: TEnv, clause: Clause){
   }
 }
 
-fun prettyPrintClauses(subst: mutable Subst, tenv: TEnv, clauses: Clauses){
+fun prettyPrintClauses(
+  subst: mutable Subst,
+  tenv: TEnv,
+  clauses: Clauses,
+){
   compact: Bool = false,
   max_depth: Int = kDefaultMaxDepth,
 }: String {
@@ -1729,14 +1745,22 @@ fun prettyPrintClauses(subst: mutable Subst, tenv: TEnv, clauses: Clauses){
   )
 }
 
-fun prettyPrintTInsts(subst: mutable Subst, tenv: TEnv, insts: TInsts){
+fun prettyPrintTInsts(
+  subst: mutable Subst,
+  tenv: TEnv,
+  insts: TInsts,
+){
   compact: Bool = false,
   max_depth: Int = kDefaultMaxDepth,
 }: String {
   prettyPrint(subst, tenv, compact, pp -> pp.insts(0, Margin{max_depth}, insts))
 }
 
-fun prettyPrintTFun(subst: mutable Subst, tenv: TEnv, tFun: TFun){
+fun prettyPrintTFun(
+  subst: mutable Subst,
+  tenv: TEnv,
+  tFun: TFun,
+){
   compact: Bool = false,
   max_depth: Int = kDefaultMaxDepth,
 }: String {
@@ -1745,7 +1769,11 @@ fun prettyPrintTFun(subst: mutable Subst, tenv: TEnv, tFun: TFun){
   )
 }
 
-fun prettyPrintFields(subst: mutable Subst, tenv: TEnv, fields: TFields){
+fun prettyPrintFields(
+  subst: mutable Subst,
+  tenv: TEnv,
+  fields: TFields,
+){
   compact: Bool = false,
   max_depth: Int = kDefaultMaxDepth,
 }: String {

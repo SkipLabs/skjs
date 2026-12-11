@@ -1847,11 +1847,10 @@ base class TEnv{
     tcenvb: mutable TCEnvBase,
     rty: Type,
     params: Array<ParamBase>,
-  ){allowTypePredicate: Bool = true, allowAssertPred: Bool = true}: (
-    TType,
-    ?AssertPred,
-    ?TypePred,
-  ) {
+  ){
+    allowTypePredicate: Bool = true,
+    allowAssertPred: Bool = true,
+  }: (TType, ?AssertPred, ?TypePred) {
     rty.value match {
     | TAIs(lhs, rhs) if (allowTypePredicate) ->
       // The subject must name an actual non-rest parameter of the enclosing
