@@ -232,7 +232,7 @@ base class TEnv{
   // which would otherwise recurse until the stack is gone. Reaching it again is
   // an excessively deep instantiation and is refused. Only added to below the
   // point it is set, so it scopes itself as the instantiation unwinds.
-  instantiatingTParams: SortedSet<String> = SortedSet[],
+  instantiatingTParams: SortedSet<TypeDefinitionIdentity> = SortedSet[],
 
   // The value names currently being resolved through `typeof` in a type
   // position. `typeof v` reads v's declared type, so two values that name each
@@ -555,7 +555,12 @@ base class TEnv{
     underApplied = tArgs.size() < tParams.size();
     selfTd match {
     | Some(td) if (underApplied) ->
-      if (this.instantiatingTParams.contains(td.name.value)) {
+      tdIdentity = TypeDefinitionIdentity(
+        td.bodyRef.fileName,
+        td.bodyRef.defName,
+        td.bodyRef.occurrence,
+      );
+      if (this.instantiatingTParams.contains(tdIdentity)) {
         fatalError(
           Array[
             (
@@ -566,7 +571,7 @@ base class TEnv{
           TSCode(2589),
         )
       };
-      !this.instantiatingTParams = this.instantiatingTParams.set(td.name.value)
+      !this.instantiatingTParams = this.instantiatingTParams.set(tdIdentity)
     | _ -> void
     };
 
