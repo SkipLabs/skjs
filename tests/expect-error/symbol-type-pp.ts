@@ -18,9 +18,8 @@ function testConstructibleWithSymbol(ctor: TaggedCtor): void {
 }
 
 function testReadonlySymbolProperty(x: { readonly [tag]: number }): void {
-  // FIXME: TypePp::renderObjectMembers omits `readonly` on symbol properties.
   // @skjs-expect-error Type of value is not assignable to the variable's type annotation
-  // @skjs-expect-error-line2 Type '{ [typeof tag]: number; }'
+  // @skjs-expect-error-line2 Type '{ readonly [typeof tag]: number; }'
   // @skjs-expect-error-line3 is not assignable to type 'number'
   const bad: number = x;
 }
