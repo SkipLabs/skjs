@@ -4,7 +4,6 @@ import type { AliasA, AliasB } from "./reexport.js";
 // Finite 14-level chain of distinct generic interfaces across modules, each
 // importing the next under the same local alias `N`. No declaration is ever
 // revisited, so tsc --strict accepts this.
-// @skjs-expect-error Type instantiation is excessively deep and possibly infinite
 export function deepFiniteSameAliasChain(x: Chain1<1>): Chain1<number> {
   return x;
 }

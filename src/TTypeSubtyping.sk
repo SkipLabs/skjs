@@ -3518,7 +3518,7 @@ extension class TType {
       subst.introduceTypeQueryAssumption(
         TQNamedSubtype(namedPair.i0, namedPair.i1, namedPair.i2),
       );
-      key = (inst1.name.value, inst2.name.value);
+      key = (namedPair.i1.definition, namedPair.i2.definition);
       count = tenv.subtypingHeadDepth.maybeGet(key).default(0);
       if (count >= kMaxSubtypingHeadDepth) {
         fatalError(
