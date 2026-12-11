@@ -3,10 +3,18 @@
 set -euo pipefail
 
 SKJS="${SKJS:-./target/host/dev/skjs}"
-STUBS="${STUBS:-./import-stubs}"
 SKJS_ABS="$(realpath "$SKJS")"
-STUBS_ABS="$(realpath "$STUBS")"
 TMPDIR="$(mktemp -d)"
+if [ -n "${STUBS:-}" ]; then
+  STUBS_ABS="$(realpath "$STUBS")"
+else
+  # Builtins-only stub dir: none of these tests import external packages from
+  # ./import-stubs, so omit unrelated third-party stubs to avoid re-parsing
+  # them on every invocation.
+  STUBS_ABS="$TMPDIR/builtins-stubs"
+  mkdir -p "$STUBS_ABS/@types"
+  ln -s "$(realpath ./import-stubs/@types/skjs)" "$STUBS_ABS/@types/skjs"
+fi
 
 trap 'rm -rf "$TMPDIR"' EXIT
 
