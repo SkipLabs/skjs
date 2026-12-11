@@ -1035,11 +1035,13 @@ class ArrayLitTyping() {
         !candidateError = Some(result)
       };
 
-      // This is candidate discovery, not a judgment: getSTypes may forget
-      // parameter constraints. The full target is checked after choosing a
-      // representation, including any constraints or extra fields it carries.
+      // This is candidate discovery, not a judgment: guidanceSTypes runs on a
+      // detached guidance state so it neither seals open inference variables
+      // nor triggers checking-mode materialization errors before growTVars.
+      // The full target is checked after choosing a representation, including
+      // any constraints or extra fields it carries.
       tupleCandidates: mutable Vector<Array<TType>> = mutable Vector[];
-      u2.getSTypes(subst, tenv, Covariant()).each(stypes -> {
+      subst.guidanceSTypes(tenv, u2, Covariant()).each(stypes -> {
         for (stype in stypes) {
           stype match {
           | obj @ TObject _ ->

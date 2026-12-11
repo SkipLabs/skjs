@@ -216,6 +216,7 @@ mutable class TypeReadContext private {
   private tenv: TEnv,
   private lifetime: mutable TypeReadLifetime,
   private allowTargetGrowth: Bool = false,
+  private allowUncommittedArrayLit: Bool = false,
 } {
   // Only the observation transaction may supply scratch. Always expire the
   // capability, including on exceptions: retaining a handle cannot extend the
@@ -391,7 +392,24 @@ mutable class TypeReadContext private {
       variance.map(_ -> {
         this.constrainRead(tv, this.peekRaw(tv).fromSome())
       })
-    | arrLit @ TArrayLit _ -> Some(this.literalSelection(arrLit))
+    | arrLit @ TArrayLit _ ->
+      if (this.allowUncommittedArrayLit) {
+        // Any array literal (whether or not its selector has committed to
+        // Array vs. tuple) is always an array/tuple; surface that shape
+        // directly so `Closed<T>` rejects it with SKJS9033 instead of failing
+        // on an uncommitted selector read.
+        Some(
+          TType::single(
+            TObject::createSingleBranch(
+              TFields::create{isArray => Some(true)},
+              None(),
+              arrLit.selector.pos(),
+            ),
+          ),
+        )
+      } else {
+        Some(this.literalSelection(arrLit))
+      }
     }
   }
 
@@ -746,11 +764,12 @@ mutable class TypeReadContext private {
 
   mutable fun closedObject(pos: PosRange, type: TType): TType {
     this.lifetime.checkActive();
-    this.tenv.closedObjectFrom(
-      pos,
+    expanded = (this with {allowUncommittedArrayLit => true}).expand(
       type,
-      this.expand(type, Some(Covariant())),
-      (messages, code) -> this.scratch.error(messages, code),
+      Some(Covariant()),
+    );
+    this.tenv.closedObjectFrom(pos, type, expanded, (messages, code) ->
+      this.scratch.error(messages, code)
     )
   }
 

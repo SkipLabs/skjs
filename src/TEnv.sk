@@ -6539,14 +6539,19 @@ base class TEnv{
       tcenvb,
       this.instantiateAt.default(closedPos),
       context -> context.closedObject(closedPos, inner),
-      (scratch, readEnv) ->
+      (scratch, readEnv) -> {
+        report = if (scratch.typeComputationPurpose() is TCPGuidance()) {
+          (_, _) -> void
+        } else {
+          (messages, code) -> scratch.error(messages, code)
+        };
         readEnv.closedObjectFrom(
           closedPos,
           inner,
           inner.expand(scratch, readEnv, Some(Covariant())),
-          (messages, code) -> scratch.error(messages, code),
+          report,
         )
-      ,
+      },
     )
   }
 

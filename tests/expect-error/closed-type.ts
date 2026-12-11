@@ -848,7 +848,7 @@ function testGenericCallClosedReturn(): void {
 declare function acceptClosedCallArrayLit<T>(x: Closed<T>): T;
 
 function testGenericCallClosedArrayLiteral(): void {
-  // @skjs-expect-error A type projection or expansion could not be established without changing inference; add an explicit type annotation
+  // @skjs-expect-error Closed<T> is not supported on array or tuple types
   const r = acceptClosedCallArrayLit([1, 2]);
 }
 
