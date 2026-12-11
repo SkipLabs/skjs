@@ -19,3 +19,24 @@ let topLet = 2;
 function g(): number {
   return topVar;
 }
+
+function loopForVar(): void {
+  // @skjs-expect-error Unexpected 'var'; use 'let' or 'const' instead
+  for (var i = 0; i < 3; i++) {
+    void i;
+  }
+}
+
+function loopForOfVar(arr: number[]): void {
+  // @skjs-expect-error Unexpected 'var'; use 'let' or 'const' instead
+  for (var x of arr) {
+    void x;
+  }
+}
+
+function loopForInVar(obj: Record<string, number>): void {
+  // @skjs-expect-error Unexpected 'var'; use 'let' or 'const' instead
+  for (var k in obj) {
+    void k;
+  }
+}
