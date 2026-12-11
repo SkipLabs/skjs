@@ -234,14 +234,15 @@ base class TEnv{
   // point it is set, so it scopes itself as the instantiation unwinds.
   instantiatingTParams: SortedSet<TypeDefinitionIdentity> = SortedSet[],
 
-  // The value names currently being resolved through `typeof` in a type
-  // position. `typeof v` reads v's declared type, so two values that name each
-  // other's `typeof` (`declare const v: typeof w; declare const w: typeof v`)
-  // resolve forever without this; on re-entering a name already here, the
-  // resolution reports TS2502 and stops. Like `seenInstantiate`, this is only
-  // added to below the point it is set, so it scopes itself as the resolution
-  // unwinds.
-  typeofValues: SortedSet<String> = SortedSet[],
+  // The value declarations currently being resolved through `typeof` in a type
+  // position (keyed by declaring file and name so distinct same-named bindings
+  // across modules never collide). `typeof v` reads v's declared type, so two
+  // values that name each other's `typeof` (`declare const v: typeof w;
+  // declare const w: typeof v`) resolve forever without this; on re-entering a
+  // declaration already here, the resolution reports TS2502 and stops. Like
+  // `seenInstantiate`, this is only added to below the point it is set, so it
+  // scopes itself as the resolution unwinds.
+  typeofValues: SortedSet<(FPath, String)> = SortedSet[],
 
   // True while normalizing a referenced declaration's signature/fields for a
   // consumer (callee lookup, class instantiation, alias expansion, `typeof v`,
@@ -866,7 +867,7 @@ base class TEnv{
     ty: Type,
     shadowed: SortedSet<String>,
     visited: mutable Set<TypeDefBodyRef>,
-    typeofVisited: mutable Set<String>,
+    typeofVisited: mutable Set<(FPath, String)>,
   ): Bool {
     ty.value match {
     | TAUnion(ty1, ty2)
@@ -1014,13 +1015,15 @@ base class TEnv{
     | TATypeOf(operand) ->
       operand.value match {
       | Var(varName) ->
-        if (typeofVisited.maybeInsert(varName.value)) {
-          probe = mutable TCEnvLight{
-            context,
-            results => TCResultsAcc::mcreate{errorHandling => EHKeepGoing()},
-          };
-          this.defMap.getAll(probe, varName, false, true).maybeGet(0) match {
-          | Some(FDVar(_, _, Some(annotation), _, _)) ->
+        probe = mutable TCEnvLight{
+          context,
+          results => TCResultsAcc::mcreate{errorHandling => EHKeepGoing()},
+        };
+        this.defMap.getAll(probe, varName, false, true).maybeGet(0) match {
+        | Some(FDVar(_, declName, Some(annotation), _, _)) ->
+          if (
+            typeofVisited.maybeInsert((declName.pos.fileName, declName.value))
+          ) {
             this.requiresTypeDef(
               context,
               target,
@@ -1029,10 +1032,10 @@ base class TEnv{
               visited,
               typeofVisited,
             )
-          | _ -> false
+          } else {
+            false
           }
-        } else {
-          false
+        | _ -> false
         }
       | _ -> false
       }
@@ -4123,8 +4126,9 @@ base class TEnv{
       sawTypeAlias = false;
       for (def in allDefs) {
         def match {
-        | FDVar(kind, _, Some(t), _, _) ->
-          if (this.typeofValues.contains(varName.value)) {
+        | FDVar(kind, declName, Some(t), _, _) ->
+          valueKey = (declName.pos.fileName, declName.value);
+          if (this.typeofValues.contains(valueKey)) {
             // v's type is `typeof v`, directly or through other values — it
             // refers to itself, so it denotes nothing. Report it and stop,
             // rather than resolve it forever.
@@ -4141,7 +4145,7 @@ base class TEnv{
             );
             return TType::bottom(varName.pos)
           };
-          !this.typeofValues = this.typeofValues.set(varName.value);
+          !this.typeofValues = this.typeofValues.set(valueKey);
           !this.suppressTypeWarnings = true;
           return this.normalize(
             tcenvb,
@@ -4162,7 +4166,8 @@ base class TEnv{
         | TypeDef _ -> !sawTypeAlias = true
         | en @ Enum _ -> return this.enumStatic(tcenvb, en)
         | FDVar(kind, declName, None(), Some(init), _) ->
-          if (this.typeofValues.contains(varName.value)) {
+          valueKey = (declName.pos.fileName, declName.value);
+          if (this.typeofValues.contains(valueKey)) {
             tcenvb.typeofCycleError(
               Array[
                 (
@@ -4176,7 +4181,7 @@ base class TEnv{
             );
             return TType::bottom(varName.pos)
           };
-          !this.typeofValues = this.typeofValues.set(varName.value);
+          !this.typeofValues = this.typeofValues.set(valueKey);
           return this.unannotatedVarType(tcenvb, kind, varName, declName, init)
         | FDVar(kind, declName, None(), None(), true) ->
           return TType::ambientBindingPlaceholder(varName.pos, kind, declName)

@@ -4410,7 +4410,8 @@ extension class TypeChecker {
                     }) match {
                     | Some(ty) -> ty
                     | None() ->
-                      if (this.typeofValues.contains(local.value)) {
+                      valueKey = (name.pos.fileName, name.value);
+                      if (this.typeofValues.contains(valueKey)) {
                         tcenv.typeofCycleError(
                           Array[
                             (
@@ -4425,7 +4426,7 @@ extension class TypeChecker {
                         TType::bottom(local.pos)
                       } else {
                         nextTc = this with {
-                          typeofValues => this.typeofValues.set(local.value),
+                          typeofValues => this.typeofValues.set(valueKey),
                         };
                         nextTc.unannotatedVarType(
                           tcenv,
