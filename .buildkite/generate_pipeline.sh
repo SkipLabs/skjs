@@ -12,8 +12,7 @@
 #                            Optional agent resource_class tags
 #   BUILDKITE_BRANCH         Current branch (defaults to current git branch)
 #   BUILDKITE_TAG            Tag being built, if any
-#   BUILDKITE_SOURCE         Trigger source (webhook, schedule, ui, ...)
-#   _PIPELINE_RUNTYPE        Special modes: "sync" | "" (default)
+#   _PIPELINE_RUNTYPE        Reserved for special run types (must be empty)
 #   SKJS_CI_CLASS_OVERRIDE   Override change class for testing (docs-only|infra-only|full)
 
 set -euo pipefail
@@ -28,14 +27,12 @@ SKIP_URL="${SKIP_REPO_URL:-https://github.com/SkipLabs/skip}"
 QUEUE_K8S="${BUILDKITE_QUEUE_K8S:-default}"
 QUEUE_ARM64="${BUILDKITE_QUEUE_ARM64:-$QUEUE_K8S}"
 RC_TINY="${BUILDKITE_RC_TINY:-}"
-RC_SETUP="${BUILDKITE_RC_SETUP:-}"
 RC_SMALL="${BUILDKITE_RC_SMALL:-}"
 RC_LARGE="${BUILDKITE_RC_LARGE:-}"
 RC_ARM64="${BUILDKITE_RC_ARM64:-}"
 
 BRANCH="${BUILDKITE_BRANCH:-$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")}"
 TAG="${BUILDKITE_TAG:-}"
-SOURCE="${BUILDKITE_SOURCE:-}"
 RUNTYPE="${_PIPELINE_RUNTYPE:-}"
 IS_PR=false
 if [ -n "${BUILDKITE_PULL_REQUEST:-}" ] && [ "${BUILDKITE_PULL_REQUEST}" != "false" ]; then
@@ -70,30 +67,6 @@ emit_agents() {
     echo "      resource_class: $(yaml_quote "$rc")"
   fi
 }
-
-if [ "$RUNTYPE" = "sync" ]; then
-  cat <<YAML
-steps:
-  - label: ":arrows_counterclockwise: Sync upstream -> mirror (skjs)"
-    key: sync-from-upstream
-    timeout_in_minutes: 15
-    concurrency: 1
-    concurrency_group: "skjs/repo-sync"
-    env:
-      SKIP_REPO_URL: ${SKIP_URL_Q}
-YAML
-  emit_agents "$QUEUE_K8S" "$RC_SETUP"
-  cat <<YAML
-    image: ${IMG_SKIP_Q}
-YAML
-  emit_retry
-  cat <<'YAML'
-    command: |
-      set -euo pipefail
-      bin/ci_sync_repos.sh --mode from-upstream
-YAML
-  exit 0
-fi
 
 if [ -n "$RUNTYPE" ]; then
   echo "error: unknown _PIPELINE_RUNTYPE: $RUNTYPE" >&2
@@ -192,39 +165,6 @@ YAML
     fi
     ;;
 esac
-
-# Post-merge sync from mirror main -> upstream main (skipped for PRs, tags, and
-# scheduled sync builds to avoid loops or running sync on fork PRs named main).
-if [ "$BRANCH" = "main" ] && ! $IS_PR && [ -z "$TAG" ] && [ "$SOURCE" != "schedule" ]; then
-  cat <<YAML
-  - label: ":arrows_counterclockwise: Sync mirror -> upstream (skjs)"
-    key: sync-to-upstream
-    timeout_in_minutes: 15
-    concurrency: 1
-    concurrency_group: "skjs/repo-sync"
-    env:
-      SKIP_REPO_URL: ${SKIP_URL_Q}
-YAML
-  if [ "${#KEYS[@]}" -gt 0 ]; then
-    echo "    depends_on:"
-    for k in "${KEYS[@]}"; do
-      echo "      - $k"
-    done
-  fi
-  emit_agents "$QUEUE_K8S" "$RC_SETUP"
-  cat <<YAML
-    image: ${IMG_SKIP_Q}
-    secrets:
-      - UPSTREAM_SYNC_TOKEN
-YAML
-  emit_retry
-  cat <<'YAML'
-    command: |
-      set -euo pipefail
-      bin/ci_sync_repos.sh --mode to-upstream
-YAML
-  KEYS+=(sync-to-upstream)
-fi
 
 cat <<YAML
   - label: ":white_check_mark: all-checks"
