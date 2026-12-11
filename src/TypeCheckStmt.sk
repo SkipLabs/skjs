@@ -1577,7 +1577,7 @@ extension class TypeChecker {
     scope.isLocalMutableAndWritten(rootName) match {
     | Some(res) -> res
     | None() ->
-      defs = this.defMap.getAll(tcenv, rootName, false, false);
+      defs = this.defMap.getAll(tcenv, rootName){};
       defs.isEmpty() || defs.any(def -> !(def is FDVar(VDKConst(), _, _, _, _)))
     }
   }

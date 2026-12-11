@@ -83,7 +83,10 @@ extension class Parser {
       | None() -> this.error(this.lex.posEnd(), UnterminatedDef())
       | Some(x) -> x
       };
-      Name(this.lex.posRange2(tokSub, nbrTok), this.getNumber(nbrTok, true).val)
+      Name(
+        this.lex.posRange2(tokSub, nbrTok),
+        this.getNumber(nbrTok){negative => true}.val,
+      )
     | _ ->
       this.error(
         this.lex.posEnd(),

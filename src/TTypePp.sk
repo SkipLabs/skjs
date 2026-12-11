@@ -1693,9 +1693,10 @@ fun prettyPrintSType(
   subst: mutable Subst,
   tenv: TEnv,
   stype: SType,
+){
   compact: Bool = false,
   max_depth: Int = kDefaultMaxDepth,
-): String {
+}: String {
   prettyPrint(subst, tenv, compact, pp -> pp.stype(0, Margin{max_depth}, stype))
 }
 
@@ -1703,9 +1704,10 @@ fun prettyPrintSTypes(
   subst: mutable Subst,
   tenv: TEnv,
   sTypes: STypes,
+){
   compact: Bool = false,
   max_depth: Int = kDefaultMaxDepth,
-): String {
+}: String {
   prettyPrint(subst, tenv, compact, pp ->
     pp.sTypes(0, Margin{max_depth}, sTypes)
   )
@@ -1715,9 +1717,10 @@ fun prettyPrintClause(
   subst: mutable Subst,
   tenv: TEnv,
   clause: Clause,
+){
   compact: Bool = false,
   max_depth: Int = kDefaultMaxDepth,
-): String {
+}: String {
   if (clause.isTop()) {
     prettyPrint(subst, tenv, compact, pp ->
       pp.out(0, Margin{max_depth}, "unknown")
@@ -1733,9 +1736,10 @@ fun prettyPrintClauses(
   subst: mutable Subst,
   tenv: TEnv,
   clauses: Clauses,
+){
   compact: Bool = false,
   max_depth: Int = kDefaultMaxDepth,
-): String {
+}: String {
   prettyPrint(subst, tenv, compact, pp ->
     pp.clauses(0, Margin{max_depth}, clauses)
   )
@@ -1745,9 +1749,10 @@ fun prettyPrintTInsts(
   subst: mutable Subst,
   tenv: TEnv,
   insts: TInsts,
+){
   compact: Bool = false,
   max_depth: Int = kDefaultMaxDepth,
-): String {
+}: String {
   prettyPrint(subst, tenv, compact, pp -> pp.insts(0, Margin{max_depth}, insts))
 }
 
@@ -1755,9 +1760,10 @@ fun prettyPrintTFun(
   subst: mutable Subst,
   tenv: TEnv,
   tFun: TFun,
+){
   compact: Bool = false,
   max_depth: Int = kDefaultMaxDepth,
-): String {
+}: String {
   prettyPrint(subst, tenv, compact, pp ->
     pp.tfun(0, Margin{max_depth}, (false, tFun))
   )
@@ -1767,9 +1773,10 @@ fun prettyPrintFields(
   subst: mutable Subst,
   tenv: TEnv,
   fields: TFields,
+){
   compact: Bool = false,
   max_depth: Int = kDefaultMaxDepth,
-): String {
+}: String {
   prettyPrint(subst, tenv, compact, pp ->
     pp.object(0, Margin{max_depth}, fields)
   )

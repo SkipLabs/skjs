@@ -18,7 +18,7 @@ extension class TypeChecker {
       // identical type parameters. class_ runs once per declaration (the
       // DefKey occurrence), so each offending declaration reports its own
       // error here.
-      for (def in this.defMap.getAll(tcenvl, c.name, true)) {
+      for (def in this.defMap.getAll(tcenvl, c.name){typeOnly => true}) {
         def match {
         | other @ Class{kind => CKInterface()} if (
           other.bodyRef != c.bodyRef
@@ -83,7 +83,7 @@ extension class TypeChecker {
     implMethodKeys = mutable Set<String>[];
     ctorGroupHasImpl = false;
     groupDecls = mutable Vector[c];
-    for (def in this.defMap.getAll(tcenvl, c.name, true)) {
+    for (def in this.defMap.getAll(tcenvl, c.name){typeOnly => true}) {
       def match {
       | other @ Class _ if (
         !groupDecls.any(existing -> existing.name.pos == other.name.pos)
@@ -1055,15 +1055,9 @@ extension class TypeChecker {
             _,
           ) if (decl.kind is CKInterface() && fd.optional is None()) ->
             cgNode = CGNode::create(Method(fd.name, c.name, false));
-            sigFuns = this.funDecl(
-              tcenvl,
-              None(),
-              fd,
-              cgNode,
-              false,
-              true,
-              false,
-            );
+            sigFuns = this.funDecl(tcenvl, None(), fd, cgNode){
+              allowPredicates => true,
+            };
             for (tf in sigFuns.allFuns()) {
               declCallSigs.push((fd.name.getPos(), tf))
             }
@@ -1071,15 +1065,9 @@ extension class TypeChecker {
             Name(_, "new"),
           ) if (decl.kind is CKInterface() && fd.optional is None()) ->
             cgNode = CGNode::create(Method(fd.name, c.name, false));
-            sigFuns = this.funDecl(
-              tcenvl,
-              None(),
-              fd,
-              cgNode,
-              false,
-              false,
-              true,
-            );
+            sigFuns = this.funDecl(tcenvl, None(), fd, cgNode){
+              forbidThisParam => true,
+            };
             for (tf in sigFuns.allFuns()) {
               declNewSigs.push((fd.name.getPos(), tf))
             }

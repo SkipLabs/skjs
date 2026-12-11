@@ -541,10 +541,11 @@ mutable class Scope{
   mutable fun initializeReservedBinding(
     name: Name,
     ty: TType,
+  ){
     hasDeclaredContract: Bool = true,
     isInitialized: Bool = true,
     isLiteralConst: Bool = false,
-  ): void {
+  }: void {
     ref = this.refs.get(name.value);
     this.!refs[name.value] = ref with {
       type => ty,
