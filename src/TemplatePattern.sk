@@ -152,20 +152,21 @@ class TemplatePattern(
     chars: mutable Vector<Char>,
     s: String,
   ): void {
+    sChars = s.chars();
+    n = sChars.size();
     i = 0;
-    n = s.length();
     while (i < n) {
-      c = s.chars()[i];
+      c = sChars[i];
       if (c == '\\') {
         chars.push('\\');
         chars.push('\\')
       } else if (c == '`') {
         chars.push('\\');
         chars.push('`')
-      } else if (c == '$' && i + 1 < n && s.chars()[i + 1] == '{') {
+      } else if (c == '$' && i + 1 < n && sChars[i + 1] == '{') {
         chars.push('\\');
         chars.push('$')
-      } else {
+      } else if (!TypePp::appendControlEscape(chars, c)) {
         chars.push(c)
       };
       !i = i + 1

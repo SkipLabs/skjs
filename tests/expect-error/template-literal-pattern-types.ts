@@ -220,3 +220,13 @@ function index(o: { [k: string]: number }, k: Hex): void {
 // result would be a pattern mentioning the type variable itself.
 // @skjs-expect-error Template literal types are only supported when every interpolation has finitely many values, which this one does not
 type Deferred<T extends string> = `a${T}b`;
+
+// --- Control characters in template pattern diagnostics ---
+
+type ControlCharPattern = `a\n${string}\tb`;
+function controlCharPatternBad(): void {
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
+  // @skjs-expect-error-line2 Type '1'
+  // @skjs-expect-error-line3 is not assignable to type '`a\n${string}\tb`'
+  const bad: ControlCharPattern = 1;
+}

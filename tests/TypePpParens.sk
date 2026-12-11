@@ -376,16 +376,29 @@ fun testBrandEntriesOrderIndependentOfHash(): void {
   );
 }
 
-// TemplatePattern::render currently leaves control characters (\n, \r, \t, \0)
-// unescaped, which causes TypePp::out to crash with "unexpected character"
-// whenever such a template pattern is pretty-printed in a diagnostic.
+// TemplatePattern::render escapes control characters (\n, \r, \t, \0, etc.)
+// via TypePp::appendControlEscape so pretty-printing such patterns never
+// triggers TypePp::out's unexpected-character guard, while remaining injective
+// against literal backslash sequences (`\n` vs `\\n`).
 @test
 fun testTemplatePatternRenderControlChars(): void {
+  pos = SKJS.PosRange::none;
   patNlTab = SKJS.TemplatePattern(Array["a\n", "\tb"], Array[SKJS.PHString()]);
   patCrNul = SKJS.TemplatePattern(Array["a\r\0", ""], Array[SKJS.PHNumber()]);
-  // FIXME: raw control characters are not escaped by TemplatePattern::render.
-  SKTest.expectEq("`a\n${string}\tb`", patNlTab.render());
-  SKTest.expectEq("`a\r\0${number}`", patCrNul.render());
+  patLiteralBsN = SKJS.TemplatePattern(
+    Array["a\\n", "\tb"],
+    Array[SKJS.PHString()],
+  );
+  SKTest.expectEq("`a\\n${string}\\tb`", patNlTab.render());
+  SKTest.expectEq("`a\\r\\0${number}`", patCrNul.render());
+  SKTest.expectEq("`a\\\\n${string}\\tb`", patLiteralBsN.render());
+  ty = SKJS.TType::single(
+    SKJS.TPrimString(
+      SKJS.PDMixed(None(), SKJS.TemplatePats::single(patNlTab)),
+      pos,
+    ),
+  );
+  SKTest.expectEq("`a\\n${string}\\tb`", renderType(ty));
 }
 
 module end;
