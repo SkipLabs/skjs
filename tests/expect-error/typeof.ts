@@ -874,6 +874,7 @@ function testTupleVsArray(
   x: [number, string] | number[],
   arr: number[],
 ): [number, string] | number[] {
+  // @skjs-expect-warning This comparison is always true because 'typeof' always returns 'object' here
   if (typeof x === "object") {
     // Both tuples and arrays are typeof "object"
     return x;

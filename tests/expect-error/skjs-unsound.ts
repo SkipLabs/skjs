@@ -16,6 +16,7 @@ export const typeofSetPrototypeOf = typeof Object.setPrototypeOf;
 export function keepRefs(): boolean {
   const refCreate = Object.create;
   const refFreeze = Object.freeze;
+  // @skjs-expect-warning This comparison is always true because 'typeof' always returns 'function' here
   return typeof refCreate === "function" && typeof refFreeze === "function";
 }
 
