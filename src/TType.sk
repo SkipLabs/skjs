@@ -1677,6 +1677,25 @@ class TType private {
     )
   }
 
+  // Expand only instances that may expand to `undefined` (type aliases,
+  // deferred operators like `Awaited`, intersections, TVars, array literals)
+  // while leaving class/tuple/array/enum `TSInst`s intact so stripping
+  // `undefined` does not flatten tuples/arrays into raw structural objects.
+  fun expandForUndefinedRemoval(subst: mutable Subst, tenv: TEnv): TType {
+    this.expandWith((inst, useSitePos) ->
+      inst match {
+      | TSInst(name, targs) ->
+        if (tenv.maybeGetTypeDef(subst.context, name).isSome()) {
+          Some(tenv.expandNamed(subst, name, targs))
+        } else {
+          None()
+        }
+      | _ ->
+        this.expandInstance(subst, tenv, Some(Covariant()), inst, useSitePos)
+      }
+    )
+  }
+
   fun expandWith(expandInst: (TInst, ?PosRange) -> ?TType): TType {
     this.expandGraph(expandInst) match {
     | None() -> TType::top(this.pos)

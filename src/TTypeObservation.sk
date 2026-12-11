@@ -748,6 +748,27 @@ mutable class TypeReadContext private {
     )
   }
 
+  // Expand only instances that may expand to `undefined` (type aliases,
+  // deferred operators like `Awaited`, intersections, TVars, array literals)
+  // while leaving class/tuple/array/enum `TSInst`s intact so stripping
+  // `undefined` does not flatten tuples/arrays into raw structural objects.
+  mutable fun expandForUndefinedRemoval(type: TType): TType {
+    this.lifetime.checkActive();
+    type.expandWith((inst, useSitePos) ->
+      inst match {
+      | TSInst(name, targs) ->
+        if (
+          this.tenv.maybeGetTypeDef(this.declaration().context, name).isSome()
+        ) {
+          Some(this.expandNamed(name, targs))
+        } else {
+          None()
+        }
+      | _ -> this.expandInstance(inst, Some(Covariant()), useSitePos)
+      }
+    )
+  }
+
   mutable fun closedObject(pos: PosRange, type: TType): TType {
     this.lifetime.checkActive();
     this.tenv.closedObjectFrom(

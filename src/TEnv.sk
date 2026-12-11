@@ -194,16 +194,13 @@ base class TEnv{
 
   // When normalizing the top-level value template of a homomorphic mapped
   // property (e.g. `T[P]` or `T[P] | boolean` inside `{ [P in K]: ... }` or
-  // `{ [P in keyof T]: ... }`), omit synthetic `undefined` from optional
-  // property reads in `TAGet` so SKJS's exact optional property semantics
-  // (Rule 28) match `tsc --exactOptionalPropertyTypes` for both preserved `?`
-  // and `-?`. Cleared inside compound type constructors (`{ x: T[P] }`,
-  // `[T[P]]`, `() => T[P]`, etc.).
-  exactHomomorphicValue: Bool = false,
-
-  // When `Some(boundKey)`, `exactHomomorphicValue` only applies to `TAGet`
-  // whose key AST is that bare bound mapped-type key parameter (`K`), so
-  // unrelated literal-key lookups like `T["a"]` keep their `| undefined`.
+  // `{ [P in keyof T]: ... }`), carries `Some(boundKey)` when synthetic
+  // `undefined` should be omitted from optional property reads in `TAGet`
+  // whose key AST is that bare mapped-type key parameter (`K`). Matches
+  // `tsc --exactOptionalPropertyTypes` and SKJS Rule 28 while keeping
+  // `| undefined` on unrelated literal-key lookups (`T["a"]`) and required
+  // non-optional mappings. Cleared inside compound type constructors
+  // (`{ x: T[P] }`, `[T[P]]`, `() => T[P]`, `${T[P]}`, etc.).
   exactHomomorphicKey: ?String = None(),
 
   // When expanding a type definition, we don't want to recursively
@@ -2977,11 +2974,11 @@ base class TEnv{
         SKJSCode(9032),
       )
     | TAKeyOf(ty) ->
-      innerEnv = this with {exactHomomorphicValue => false};
+      innerEnv = this with {exactHomomorphicKey => None()};
       targetType = innerEnv.normalize(tcenvb, ty);
       innerEnv.keyOfType(tcenvb, targetType, pos)
     | tafun @ TAFun _ ->
-      tfuns = (this with {exactHomomorphicValue => false}).normalizeFun(
+      tfuns = (this with {exactHomomorphicKey => None()}).normalizeFun(
         tcenvb,
         pos,
         tafun,
@@ -2995,7 +2992,7 @@ base class TEnv{
     | TANew(Type(tyPos, tafun @ TAFun _)) ->
       // The inner function type comes only from ParserType.typeFun, which
       // always sets isMethod=false, so it can be normalized as-is.
-      tfuns = (this with {exactHomomorphicValue => false}).normalizeFun(
+      tfuns = (this with {exactHomomorphicKey => None()}).normalizeFun(
         tcenvb,
         tyPos,
         tafun,
@@ -3033,7 +3030,7 @@ base class TEnv{
         SKJSCode(9019),
       )
     | TAReadonly(ro) ->
-      innerEnv = this with {exactHomomorphicValue => false};
+      innerEnv = this with {exactHomomorphicKey => None()};
       ro.value match {
       | TAArray(ty) ->
         TType::inst(
@@ -3103,7 +3100,7 @@ base class TEnv{
         },
       )
     | TAObject(fields) ->
-      innerEnv = this with {exactHomomorphicValue => false};
+      innerEnv = this with {exactHomomorphicKey => None()};
       innerEnv.tryNormalizeHomomorphicMapped(tcenvb, pos, fields) match {
       | Some(mappedTy) -> mappedTy
       | None() ->
@@ -3122,7 +3119,7 @@ base class TEnv{
       TType::single(TObject::createNonPrimitive(pos))
 
     | TAArray(ty) ->
-      innerEnv = this with {exactHomomorphicValue => false};
+      innerEnv = this with {exactHomomorphicKey => None()};
       TType::inst(
         Name(pos, "Array"),
         TArgs(Array[innerEnv.normalize(tcenvb, ty)]),
@@ -3314,7 +3311,7 @@ base class TEnv{
         };
 
         normTargs = targs.map(x ->
-          (this with {exactHomomorphicValue => false}).normalize(tcenvb, x)
+          (this with {exactHomomorphicKey => None()}).normalize(tcenvb, x)
         );
         // Check the type arguments against the parameters' constraints at the
         // reference site, the same obligation enforced when the definition is
@@ -3376,7 +3373,7 @@ base class TEnv{
       right = this.normalize(tcenvb, ty2);
       TType::unionStructural(left, right).withPos(pos)
     | TAInter(ty1, ty2) ->
-      innerEnv = this with {exactHomomorphicValue => false};
+      innerEnv = this with {exactHomomorphicKey => None()};
       left = innerEnv.normalize(tcenvb, ty1);
       right = innerEnv.normalize(tcenvb, ty2);
       if (left.getSingleVar().isSome() || right.getSingleVar().isSome()) {
@@ -3398,28 +3395,24 @@ base class TEnv{
           .withPos(pos)
       }
     | taTuple @ TATuple _ ->
-      (this with {exactHomomorphicValue => false}).normalizeTuple(
+      (this with {exactHomomorphicKey => None()}).normalizeTuple(
         tcenvb,
         pos,
         taTuple,
         false,
       )
     | TAGet(tyObj, tyKey) ->
-      innerEnv = this with {
-        exactHomomorphicValue => false,
-        exactHomomorphicKey => None(),
-      };
+      innerEnv = this with {exactHomomorphicKey => None()};
       objType = innerEnv.normalize(tcenvb, tyObj);
       keyType = innerEnv.normalize(tcenvb, tyKey);
-      keyMatchesMapped = this.exactHomomorphicKey match {
-      | None() -> true
+      omitOptionalUndefined = this.exactHomomorphicKey match {
+      | None() -> false
       | Some(boundKey) ->
         tyKey.value match {
         | TAInst(n, targs) -> targs.isEmpty() && n.value == boundKey
         | _ -> false
         }
       };
-      omitOptionalUndefined = this.exactHomomorphicValue && keyMatchesMapped;
       this.materializeReadContext<TType>(
         tcenvb,
         pos,
@@ -3457,10 +3450,7 @@ base class TEnv{
     types: Array<Type>,
   ): TType {
     invariant(strings.size() == types.size() + 1);
-    innerEnv = this with {
-      exactHomomorphicValue => false,
-      exactHomomorphicKey => None(),
-    };
+    innerEnv = this with {exactHomomorphicKey => None()};
     holeTypes = types.map(ty -> innerEnv.normalize(tcenvb, ty));
     holes = this.materializeReadContext<Array<TemplateHole>>(
       tcenvb,
@@ -5524,16 +5514,17 @@ base class TEnv{
       (outRo, outOpt)
     };
 
-    // Build list of (sourceKeyAtom, srcReadonly, srcOptional) entries.
+    // Build list of (sourceKeyAtom, srcReadonly, srcOptional, isIndexKey) entries.
     // Note: in SKJS, `keyof { 0: T }` emits BOTH string literal `"0"` and
     // number literal `0` (see `keyof.ts`), both mapping to named field `"0"`.
-    sourceKeys = mutable Vector<(TType, Bool, Bool)>[];
+    sourceKeys = mutable Vector<(TType, Bool, Bool, Bool)>[];
     if (shape.hasString) {
       sourceKeys.push(
         (
           TType::single(TPrimString::full(boundName.pos)),
           homMods.stringIndexReadonly,
           false,
+          true,
         ),
       )
     };
@@ -5543,6 +5534,7 @@ base class TEnv{
           TType::single(TPrimNum::full(boundName.pos)),
           homMods.numberIndexReadonly || homMods.stringIndexReadonly,
           false,
+          true,
         ),
       )
     };
@@ -5552,6 +5544,7 @@ base class TEnv{
           TType::single(TPrimSymbol::full(boundName.pos)),
           homMods.symbolIndexReadonly,
           false,
+          true,
         ),
       )
     };
@@ -5564,6 +5557,7 @@ base class TEnv{
           TType::single(TPrimString::single(s, boundName.pos)),
           mod.isReadonly,
           mod.isOptional,
+          false,
         ),
       )
     };
@@ -5576,6 +5570,7 @@ base class TEnv{
           TType::single(TPrimNum::single(n, boundName.pos)),
           mod.isReadonly,
           mod.isOptional,
+          false,
         ),
       )
     };
@@ -5588,6 +5583,7 @@ base class TEnv{
           TType::single(TPrimSymbol::single(sym, boundName.pos)),
           mod.isReadonly,
           mod.isOptional,
+          false,
         ),
       )
     };
@@ -5600,7 +5596,7 @@ base class TEnv{
     remappedSymIdx: ?(TType, ?PosRange) = None();
 
     for (entry in sourceKeys) {
-      (srcKeyTy, srcRo, srcOpt) = entry;
+      (srcKeyTy, srcRo, srcOpt, isIndexKey) = entry;
       envForKey = this with {
         bindings => this.bindings.set(boundName.value, srcKeyTy),
         tparamKeyOfTargets => this.tparamKeyOfTargets.remove(boundName.value),
@@ -5661,14 +5657,15 @@ base class TEnv{
       // In TypeScript, `ValueType` still sees the original `P`, NOT the
       // remapped key name. Preserve exact optionality on homomorphic `T[P]`
       // lookups just like `createTFields` does without `as`.
+      (outRo, outOpt) = resolveModifiers(srcRo, srcOpt);
+      useExact = isHomomorphic && (isIndexKey || srcOpt || outOpt);
       valEnv = envForKey with {
-        exactHomomorphicValue => isHomomorphic,
+        exactHomomorphicKey => if (useExact) Some(boundName.value) else None(),
         tparamKeyOfTargets => envForKey.tparamKeyOfTargets.remove(
           boundName.value,
         ),
       };
       valType = valEnv.normalize(tcenvb, fieldTy);
-      (outRo, outOpt) = resolveModifiers(srcRo, srcOpt);
 
       if (remappedShape.hasString) {
         !remappedStrIdx = Some(
@@ -6013,7 +6010,6 @@ base class TEnv{
                       isHomomorphic &&
                       (srcIsOptional || resolveOptional(srcIsOptional));
                     keyEnv = this with {
-                      exactHomomorphicValue => useExact,
                       exactHomomorphicKey => if (useExact) {
                         Some(boundName.value)
                       } else {
@@ -7911,6 +7907,9 @@ base class TEnv{
       mapAsObjectBranch = (branchTy: TType) -> {
         branchEnv = this;
         !branchEnv.bindings[targetName.value] = branchTy;
+        !branchEnv.tparamKeyOfTargets = branchEnv.tparamKeyOfTargets.remove(
+          targetName.value,
+        );
         tFields = branchEnv.createTFields(tcenvb, fieldTypes, false);
         TType::single(TObject::createSingleBranch(tFields, None(), pos))
       };
@@ -7942,6 +7941,9 @@ base class TEnv{
             };
             branchEnv = this;
             !branchEnv.bindings[targetName.value] = branchTy;
+            !branchEnv.tparamKeyOfTargets = branchEnv.tparamKeyOfTargets
+              .remove(targetName.value)
+              .remove(boundName.value);
             mappedElts = Array::fillBy(elts.size(), i -> {
               eltEnv = branchEnv;
               !eltEnv.bindings[boundName.value] = TType::single(
@@ -7966,6 +7968,9 @@ base class TEnv{
             !branchEnv.bindings[boundName.value] = TType::single(
               TPrimNum::full(boundName.pos),
             );
+            !branchEnv.tparamKeyOfTargets = branchEnv.tparamKeyOfTargets
+              .remove(targetName.value)
+              .remove(boundName.value);
             mappedElem = branchEnv.normalize(tcenvb, fieldTy);
             !mappedElem = op match {
             | Some(FNQuestion _)
@@ -7975,18 +7980,42 @@ base class TEnv{
                 TType::single(TPrimUnit(TUndefined(), pos)),
               )
             | Some(FNRemove _) ->
-              TType::removeConstantFromExpanded(
-                pos,
-                this.materializeReadContext<TType>(
-                  tcenvb,
+              expandedElem = this.materializeReadContext<TType>(
+                tcenvb,
+                errPos,
+                context -> context.expandForUndefinedRemoval(mappedElem),
+                (scratch, readEnv) ->
+                  mappedElem.expandForUndefinedRemoval(scratch, readEnv)
+                ,
+              );
+              // An unconstrained abstract type parameter (`vars` non-empty and
+              // `stypes` is `None()`) can be instantiated to a type containing
+              // `undefined` (e.g. `number | undefined`), so leaving it unchanged
+              // as `E` while concrete instantiations strip `undefined` is unsound.
+              if (
+                expandedElem.clauses.any(c ->
+                  !c.vars.isEmpty() && c.stypes is None()
+                )
+              ) {
+                if (!this.inTypeDefValidation) {
+                  tcenvb.error(
+                    Array[
+                      (
+                        errPos,
+                        "Removing 'undefined' via '-?' on an array with an unconstrained abstract element type is not yet supported by SKJS; constrain the type parameter or use a concrete element type",
+                      ),
+                    ],
+                    SKJSCode(9034),
+                  )
+                };
+                mappedElem
+              } else {
+                TType::removeConstantFromExpanded(
                   pos,
-                  context -> context.expand(mappedElem, Some(Covariant())),
-                  (scratch, readEnv) ->
-                    mappedElem.expand(scratch, readEnv, Some(Covariant()))
-                  ,
-                ),
-                TPrimUnit(TUndefined(), pos),
-              )
+                  expandedElem,
+                  TPrimUnit(TUndefined(), pos),
+                )
+              }
             | None() -> mappedElem
             };
             results.push(
