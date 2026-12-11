@@ -163,7 +163,7 @@ YAML
       bin/ci_clone_skip.sh
       make check-sh
       mkdir -p test-results
-      make test JUNITXML="$PWD/test-results/skjs.xml"
+      make test SKARGO_TEST_FLAGS=--one-shot JUNITXML="$PWD/test-results/skjs.xml"
 YAML
     KEYS+=(build-amd64)
 
@@ -186,7 +186,7 @@ YAML
     command: |
       set -euo pipefail
       bin/ci_clone_skip.sh
-      make test
+      make test SKARGO_TEST_FLAGS=--one-shot
 YAML
       KEYS+=(test-arm64)
     fi

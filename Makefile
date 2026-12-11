@@ -20,6 +20,9 @@ JUNITXML_FLAGS_BIN=$(if $(JUNITXML),--junitxml=$(JUNITXML))
 
 SKJS_DEV_TEST=target/host/dev/test
 SKJS_JOBS?=$(shell bin/effective_nproc.sh)
+# Extra flags forwarded to `skargo test` (e.g. `--one-shot` in CI to skip
+# building persistent `state.db` files that ephemeral runners discard).
+SKARGO_TEST_FLAGS?=
 
 # SKJS_PREBUILT=1 is set by CI when the dev binaries were restored from the
 # build cache (see bin/ci_build_cache.sh); skip the skargo build and run the
@@ -29,7 +32,7 @@ test:
 ifeq ($(SKJS_PREBUILT),1)
 	SKARGO_BIN=test $(SKJS_DEV_TEST) $(JUNITXML_FLAGS_BIN) -j$(SKJS_JOBS)
 else
-	skargo test -j$(SKJS_JOBS) $(JUNITXML_FLAGS)
+	skargo test $(SKARGO_TEST_FLAGS) -j$(SKJS_JOBS) $(JUNITXML_FLAGS)
 endif
 	parallel --halt now,fail=1 ::: \
 		./tests/test_incremental.sh \

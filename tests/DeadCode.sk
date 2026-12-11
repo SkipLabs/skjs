@@ -91,11 +91,12 @@ fun testDeadCode(): void {
   invariant(!srcFiles.isEmpty(), "No dead-code test fixtures found");
   testFiles(
     srcFiles,
-    Array["./import-stubs"],
+    Array[kBuiltinsStubDir],
     validateDeadCode,
     UpdateMode::fromEnv(),
     true,
     SKJS.TsCompilerOptions{allowUnreachableCode => true},
+    builtinsOnlyOverlayFs(),
   )
 }
 

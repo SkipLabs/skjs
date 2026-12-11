@@ -9,7 +9,12 @@ SKJS="${SKJS:-./target/host/dev/skjs}"
 SKJS_ABS="$(realpath "$SKJS")"
 TMPDIR="$(mktemp -d)"
 CACHE="$TMPDIR/cache"
-STUBS="./import-stubs"
+# Builtins-only stub dir: none of these tests import external packages from
+# ./import-stubs, so omit unrelated third-party stubs to avoid re-parsing them
+# on every invocation.
+STUBS="$TMPDIR/builtins-stubs"
+mkdir -p "$STUBS/@types"
+ln -s "$(realpath ./import-stubs/@types/skjs)" "$STUBS/@types/skjs"
 
 trap 'rm -rf "$TMPDIR"' EXIT
 

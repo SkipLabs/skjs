@@ -91,10 +91,12 @@ fun testCFG(): void {
   invariant(!srcFiles.isEmpty(), "No CFG test fixtures found");
   testFiles(
     srcFiles,
-    Array["./import-stubs"],
+    Array[kBuiltinsStubDir],
     validateCFG,
     UpdateMode::fromEnv(),
     true,
+    SKJS.TsCompilerOptions{},
+    builtinsOnlyOverlayFs(),
   )
 }
 

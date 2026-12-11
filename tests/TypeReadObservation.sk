@@ -835,14 +835,14 @@ fun testFrozenObservedReadCannotMemoize(): void {
 // exposes memo lifetime directly; it is not a source-program counterexample.
 fun observationTypeEnv(subst: mutable SKJS.Subst): SKJS.TEnv {
   context = subst.context;
-  fs = SKJS.Fs::disk();
+  fs = builtinsOnlyOverlayFs();
   files =
     SKJS.Files::create(
       context,
       fs,
       ".",
       Array["tests/expect-error/type-query-memo-stability.ts"],
-      Array["./import-stubs"],
+      Array[kBuiltinsStubDir],
     ) |> expectFilesSuccess;
   SKJS.writeConfig(
     context,

@@ -137,6 +137,7 @@ stage_deps() {
   find target/host/dev/deps -maxdepth 1 \( -name '*skjs*' -o -name '*__merged*' \) -exec rm -rf {} + 2>/dev/null || true
   find target/host/dev/build -maxdepth 1 -name '*skjs*' -exec rm -rf {} + 2>/dev/null || true
   find target/.fingerprints -maxdepth 1 \( -name '*skjs*' -o -name '*__merged*' \) -exec rm -rf {} + 2>/dev/null || true
+  find target/.fingerprints -type f \( -name 'state.db' -o -name 'state.db.*' \) -delete 2>/dev/null || true
   mv target "$DEPS_CACHE_DIR"
 }
 

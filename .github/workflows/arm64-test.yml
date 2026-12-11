@@ -57,7 +57,7 @@ jobs:
           path: |
             target/host/dev/skjs
             target/host/dev/test
-          key: skjs-dev-bin-v1-${{ steps.build-cache-key.outputs.key }}
+          key: skjs-dev-bin-v2-${{ steps.build-cache-key.outputs.key }}
 
       - name: Detect dev binary build cache hit
         run: |
@@ -69,7 +69,7 @@ jobs:
           fi
 
       - name: Test
-        run: make test
+        run: make test SKARGO_TEST_FLAGS=--one-shot
 
       # Runs only when the tests passed, so a broken binary is never cached.
       - name: Save dev binary build cache
@@ -79,4 +79,4 @@ jobs:
           path: |
             target/host/dev/skjs
             target/host/dev/test
-          key: skjs-dev-bin-v1-${{ steps.build-cache-key.outputs.key }}
+          key: skjs-dev-bin-v2-${{ steps.build-cache-key.outputs.key }}
