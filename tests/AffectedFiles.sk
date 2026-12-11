@@ -30,7 +30,7 @@ fun findDefsByName(defs: Array<SKJS.Def>, targetName: String): Array<SKJS.Def> {
 
 @test
 fun testAffectedFiles(): void {
-  fs = SKJS.Fs::disk();
+  fs = builtinsOnlyOverlayFs();
   projectDir = Path.resolve("./tests/projects/callgraph-affected");
   configPath = Path.join(projectDir, "tsconfig.json");
   (config, diagnostics) = SKJS.loadTsConfig(fs, configPath);
@@ -48,7 +48,7 @@ fun testAffectedFiles(): void {
       fs,
       projectDir,
       srcFiles,
-      Array["./import-stubs"],
+      Array[kBuiltinsStubDir],
     ) |> expectFilesSuccess;
 
   SKJS.writeConfig(

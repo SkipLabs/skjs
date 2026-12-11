@@ -510,7 +510,13 @@ fun testDirectory(
   | Some(shard) -> shard.sliceBy(allSrcFiles, fileGroupKey)
   | None() -> allSrcFiles
   };
-  importStubs = Array["./import-stubs"];
+  useSharedStubs = projectUsesSharedStubs(srcFiles);
+  importStubs = if (useSharedStubs) {
+    Array["./import-stubs"]
+  } else {
+    Array[kBuiltinsStubDir]
+  };
+  fs = if (useSharedStubs) SKJS.Fs::disk() else builtinsOnlyOverlayFs();
   testFiles(
     srcFiles,
     importStubs,
@@ -518,6 +524,7 @@ fun testDirectory(
     update,
     false,
     compilerOptions,
+    fs,
   )
 }
 

@@ -96,10 +96,12 @@ fun testConstantProp(): void {
   invariant(!srcFiles.isEmpty(), "No constant-prop test fixtures found");
   testFiles(
     srcFiles,
-    Array["./import-stubs"],
+    Array[kBuiltinsStubDir],
     validateConstantProp,
     UpdateMode::fromEnv(),
     true,
+    SKJS.TsCompilerOptions{},
+    builtinsOnlyOverlayFs(),
   )
 }
 
@@ -206,10 +208,7 @@ fun testConstantPropBareVarRedecl(): void {
     "const _r1: number = bareAfterInit();\n" +
     "const _r2: number = bareParam(1);\n";
   virtualPath = "/virtual/constprop-bare-var-test.ts";
-  fs = SKJS.OverlayFs{
-    underlying => SKJS.DiskFs(),
-    overlay => mkMem(Array[(virtualPath, source)]),
-  };
+  fs = builtinsOnlyMemFs(Array[(virtualPath, source)]);
   context = SKStore.Context::mcreate{};
   files =
     SKJS.Files::create(
@@ -217,7 +216,7 @@ fun testConstantPropBareVarRedecl(): void {
       fs,
       "/virtual",
       Array[virtualPath],
-      Array[Path.resolve("./import-stubs")],
+      Array[kBuiltinsStubDir],
     ) |> expectFilesSuccess;
   SKJS.writeConfig(
     context,

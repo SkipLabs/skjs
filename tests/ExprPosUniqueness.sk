@@ -340,10 +340,7 @@ fun findDuplicateExprPosInSource(
 
 fun buildCfgJsonForSource(source: String): String {
   virtualPath = "/virtual/expr-pos-test.ts";
-  fs = SKJS.OverlayFs{
-    underlying => SKJS.DiskFs(),
-    overlay => mkMem(Array[(virtualPath, source)]),
-  };
+  fs = builtinsOnlyMemFs(Array[(virtualPath, source)]);
   context = SKStore.Context::mcreate{};
   files =
     SKJS.Files::create(
@@ -351,7 +348,7 @@ fun buildCfgJsonForSource(source: String): String {
       fs,
       "/virtual",
       Array[virtualPath],
-      Array[Path.resolve("./import-stubs")],
+      Array[kBuiltinsStubDir],
     ) |> expectFilesSuccess;
   SKJS.writeConfig(
     context,
