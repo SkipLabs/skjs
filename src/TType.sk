@@ -2090,6 +2090,27 @@ class TObject private (
     TObject(this.branches.mapToSet(f), unexpandedType, this.pos)
   }
 
+  fun mapPreservingUnexpanded(
+    f: TFields -> TFields,
+    mapUnexpanded: TSInst -> TSInst,
+  ): TObject {
+    newBranches = this.branches.mapToSet(f);
+    if (newBranches == this.branches) {
+      this.unexpandedType match {
+      | None() -> this
+      | Some(tsinst) ->
+        newTsinst = mapUnexpanded(tsinst);
+        if (newTsinst == tsinst) {
+          this
+        } else {
+          TObject(this.branches, Some(newTsinst), this.pos)
+        }
+      }
+    } else {
+      TObject(newBranches, None(), this.pos)
+    }
+  }
+
   fun mapOpt(f: TFields -> ?TFields): ?TObject {
     branches = this.branches.filterMap(f);
     if (branches.isEmpty()) None() else Some(this with {branches})

@@ -1228,10 +1228,25 @@ extension class TypeChecker {
       if (isUnsettledVar) {
         // First declaration of an unannotated hoisted `var` establishes its
         // contract (for both later redeclarations and writes across branches).
-        newHasContract = hasDeclaredContract || type.isConcretePrimitive();
-        tcenv.setHoistedVarContract(declName.pos, type, newHasContract);
-        tcenv.scope.refineVarContract(local, type, newHasContract);
-        if (isLocalObject && !tcenv.scope.isThroughLoop(local)) {
+        trackedLocal = isLocalObject && !tcenv.scope.isThroughLoop(local);
+        storedVarType = if (trackedLocal) {
+          type
+        } else {
+          (mutable StripSyntheticIndexes(None(), mutable Set[], false)).type(
+            (tcenv.subst, this),
+            type,
+          )
+        };
+        newHasContract =
+          hasDeclaredContract ||
+          storedVarType.isConcretePrimitive();
+        tcenv.setHoistedVarContract(
+          declName.pos,
+          storedVarType,
+          newHasContract,
+        );
+        tcenv.scope.refineVarContract(local, storedVarType, newHasContract);
+        if (trackedLocal) {
           tcenv.setLocalObject(declName.pos, LOCanGrow(None()))
         }
       } else if (isFirstDeclAfterPreWrite) {
@@ -1253,9 +1268,24 @@ extension class TypeChecker {
             ) &&
             this.materializeSubtypeDecision(tcenv, local.pos, matDecl, matType)
           ) {
-            newHasContract = hasDeclaredContract || type.isConcretePrimitive();
-            tcenv.setHoistedVarContract(declName.pos, type, newHasContract);
-            tcenv.scope.refineVarContract(local, type, newHasContract)
+            strippedVarType = (mutable StripSyntheticIndexes(
+              None(),
+              mutable Set[],
+              false,
+            )).type((tcenv.subst, this), type);
+            newHasContract =
+              hasDeclaredContract ||
+              strippedVarType.isConcretePrimitive();
+            tcenv.setHoistedVarContract(
+              declName.pos,
+              strippedVarType,
+              newHasContract,
+            );
+            tcenv.scope.refineVarContract(
+              local,
+              strippedVarType,
+              newHasContract,
+            )
           } else {
             // Establish the concrete type already inferred from the
             // pre-declaration assignment so `writeVar` below diagnoses the
@@ -1362,15 +1392,29 @@ extension class TypeChecker {
           isVarInit,
         )
       } else {
-        if (isLocalObject && !tcenv.scope.isThroughLoop(local)) {
+        trackedLocal = isLocalObject && !tcenv.scope.isThroughLoop(local);
+        if (trackedLocal) {
           // Key by this binding's own declaration position; distinct same-name
           // bindings get distinct entries (no stale reuse).
           tcenv.setLocalObject(local.pos, LOCanGrow(None()))
         };
+        // Only bindings tracked in `localObjects` may retain synthetic
+        // object-literal indexes; untracked bindings (e.g. `const x = mk()`,
+        // `const p = asyncMk()`, `const x = c ? {} : {}`, `for (const el of ...)`,
+        // destructuring leaves) strip them so they cannot bypass the second-view
+        // gate.
+        storedType = if (trackedLocal) {
+          type
+        } else {
+          (mutable StripSyntheticIndexes(None(), mutable Set[], false)).type(
+            (tcenv.subst, this),
+            type,
+          )
+        };
         if (tcenv.state.pendingBindings.contains(local.pos)) {
           tcenv.scope.initializeReservedBinding(
             local,
-            type,
+            storedType,
             hasDeclaredContract,
             isInitialized,
             isLiteralConst,
@@ -1380,7 +1424,7 @@ extension class TypeChecker {
           tcenv.scope.bind(
             tcenv,
             local,
-            type,
+            storedType,
             hasDeclaredContract,
             isInitialized,
             !(kind is BKConst()),

@@ -1116,7 +1116,9 @@ function testTrackedLocalExistingFieldReadsPreserved(): void {
 function testUntrackedArrowReturnEscape(): number {
   const mk = () => ({});
   const x = mk();
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const f: { a?: number } = x;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const g: { [k: string]: string } = x;
   g["a"] = "boom";
   return f.a !== undefined ? f.a.toFixed().length : 0;
@@ -1125,7 +1127,9 @@ function testUntrackedArrowReturnEscape(): number {
 async function testUntrackedAsyncReturnEscape(): Promise<number> {
   const mk = async () => ({});
   const x = await mk();
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const f: { a?: number } = x;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const g: { [k: string]: string } = x;
   g["a"] = "boom";
   return f.a !== undefined ? f.a.toFixed().length : 0;
@@ -1134,7 +1138,9 @@ async function testUntrackedAsyncReturnEscape(): Promise<number> {
 async function testUntrackedSharedPromiseEscape(): Promise<number> {
   const mk = async () => ({});
   const p = mk();
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const f: { a?: number } = await p;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const g: { [k: string]: string } = await p;
   g["a"] = "boom";
   return f.a !== undefined ? f.a.toFixed().length : 0;
@@ -1142,7 +1148,9 @@ async function testUntrackedSharedPromiseEscape(): Promise<number> {
 
 function testUntrackedTernaryEscape(c: boolean): number {
   const x = c ? {} : {};
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const f: { a?: number } = x;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const g: { [k: string]: string } = x;
   g["a"] = "boom";
   return f.a !== undefined ? f.a.toFixed().length : 0;
@@ -1151,7 +1159,9 @@ function testUntrackedTernaryEscape(c: boolean): number {
 function testUntrackedLogicalOrEscape(c: boolean): number {
   const x = c || {};
   if (typeof x === "object") {
+    // @skjs-expect-error Type of value is not assignable to the variable's type annotation
     const f: { a?: number } = x;
+    // @skjs-expect-error Type of value is not assignable to the variable's type annotation
     const g: { [k: string]: string } = x;
     g["a"] = "boom";
     return f.a !== undefined ? f.a.toFixed().length : 0;
@@ -1162,7 +1172,9 @@ function testUntrackedLogicalOrEscape(c: boolean): number {
 function testUntrackedNullishCoalescingEscape(c: number | null): number {
   const x = c ?? {};
   if (typeof x === "object") {
+    // @skjs-expect-error Type of value is not assignable to the variable's type annotation
     const f: { a?: number } = x;
+    // @skjs-expect-error Type of value is not assignable to the variable's type annotation
     const g: { [k: string]: string } = x;
     g["a"] = "boom";
     return f.a !== undefined ? f.a.toFixed().length : 0;
@@ -1173,7 +1185,9 @@ function testUntrackedNullishCoalescingEscape(c: number | null): number {
 function testUntrackedForOfBindingEscape(c: boolean): number {
   let out = 0;
   for (const el of [c ? {} : {}]) {
+    // @skjs-expect-error Type of value is not assignable to the variable's type annotation
     const f: { a?: number } = el;
+    // @skjs-expect-error Type of value is not assignable to the variable's type annotation
     const g: { [k: string]: string } = el;
     g["a"] = "boom";
     out = f.a !== undefined ? f.a.toFixed().length : 0;
@@ -1184,7 +1198,9 @@ function testUntrackedForOfBindingEscape(c: boolean): number {
 function testUntrackedLetNullReassignEscape(): number {
   let x = null;
   x = {};
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const f: { a?: number } = x;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const g: { [k: string]: string } = x;
   g["a"] = "boom";
   return f.a !== undefined ? f.a.toFixed().length : 0;
@@ -1193,7 +1209,9 @@ function testUntrackedLetNullReassignEscape(): number {
 function testUntrackedLetUndefinedReassignEscape(): number {
   let x = undefined;
   x = {};
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const f: { a?: number } = x;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const g: { [k: string]: string } = x;
   g["a"] = "boom";
   return f.a !== undefined ? f.a.toFixed().length : 0;
@@ -1202,7 +1220,9 @@ function testUntrackedLetUndefinedReassignEscape(): number {
 function testUntrackedLetUnionNarrowEscape(): number {
   let x: number | {} = 1;
   x = {};
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const f: { a?: number } = x;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const g: { [k: string]: string } = x;
   g["a"] = "boom";
   return f.a !== undefined ? f.a.toFixed().length : 0;
@@ -1211,7 +1231,9 @@ function testUntrackedLetUnionNarrowEscape(): number {
 function testUntrackedLetUnknownNarrowEscape(): number {
   let x: unknown = 1;
   x = {};
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const f: { a?: number } = x;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const g: { [k: string]: string } = x;
   g["a"] = "boom";
   return f.a !== undefined ? f.a.toFixed().length : 0;
@@ -1221,6 +1243,7 @@ function testUntrackedLetOptionalNarrowEscape(): number {
   let x: { a?: number } = {};
   x = {};
   const f: { a?: number } = x;
+  // @skjs-expect-error Type of value is not assignable to the variable's type annotation
   const g: { [k: string]: string } = x;
   g["a"] = "boom";
   return f.a !== undefined ? f.a.toFixed().length : 0;

@@ -278,6 +278,13 @@ mutable class StripSyntheticIndexes(
 ) extends ApplyType {
   type Env = (mutable Subst, TEnv);
 
+  mutable fun object(env: this::Env, object: TObject): TObject {
+    object.mapPreservingUnexpanded(
+      fields -> this.fields(env, fields),
+      tsinst -> TSInst(tsinst.name, this.targs(env, tsinst.targs)),
+    )
+  }
+
   mutable fun fields(env: this::Env, fields: TFields): TFields {
     (subst, _) = env;
     fields
