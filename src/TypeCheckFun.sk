@@ -770,6 +770,12 @@ extension class TypeChecker {
         defaultType = this.bindingDefaultType(tcenv, defaultExpr, true, true);
         TType::isSub(tcenv.subst, this, defaultType, paramTypes[i]) match {
         | STOk() ->
+          this.checkMisusedPromiseReturn(
+            tcenv,
+            defaultExpr.pos,
+            defaultType,
+            paramTypes[i],
+          );
           // A supplied non-undefined argument or the initializer's result.
           // The initializer may itself return undefined; retain that possibility.
           this.defaultedValueType(tcenv, paramTypes[i], defaultType)

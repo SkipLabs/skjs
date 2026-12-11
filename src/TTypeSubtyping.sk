@@ -2426,7 +2426,7 @@ extension class TType {
     result
   }
 
-  private static fun isPureVoidReturn(
+  static fun isPureVoidReturn(
     subst: mutable Subst,
     tenv: TEnv,
     ty: TType,
