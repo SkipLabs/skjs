@@ -302,12 +302,26 @@ mutable class Scope{
   readonly private fun captureView(name: String, ref: LocalRef): LocalRef {
     // Stable binding identity does not stabilize mutable properties. Recover
     // only field-free facts (primitive values and callable signatures).
+    reassigned = ref.isMutable && !this.captureNeverWritten(name);
+    nextExcluded = if (reassigned) {
+      Array[]
+    } else {
+      ref.excludedTypes.filter(t -> t.isFieldFree())
+    };
     if (
       this.hasCaptureContract(name, ref) &&
-      (!ref.type.isFieldFree() ||
-        (ref.isMutable && !this.captureNeverWritten(name)))
+      (!ref.type.isFieldFree() || reassigned)
     ) {
-      ref with {type => ref.declaredType, provenTruthy => false}
+      ref with {
+        type => ref.declaredType,
+        provenTruthy => false,
+        excludedTypes => nextExcluded,
+      }
+    } else if (nextExcluded.size() != ref.excludedTypes.size()) {
+      ref with {
+        provenTruthy => if (reassigned) false else ref.provenTruthy,
+        excludedTypes => nextExcluded,
+      }
     } else {
       ref
     }
@@ -788,29 +802,40 @@ mutable class Scope{
     for (entry in this.visibleRefs().items()) {
       ref = entry.i1;
       name = Name(ref.type.pos, entry.i0);
-      if (
+      restored = if (
         ref.hasDeclaredContract &&
         hasStableContents(name) &&
         ref.type != ref.declaredType &&
         !ref.type.isFieldFree()
       ) {
-        restored = ref.stableContentsType(subst, tenv, true);
-        if (restored != ref.type) {
-          nextInvalidation = invalidation match {
+        ref.stableContentsType(subst, tenv, true)
+      } else {
+        ref.type
+      };
+      // Field mutations can invalidate field-based exclusions (e.g.
+      // `!(isReady(b))` where `ReadyBox` constrains mutable fields) even when
+      // the binding's positive type equals its declared type, so always drop
+      // non-field-free excluded types while keeping primitive / nominal-class
+      // exclusions that field writes cannot falsify.
+      nextExcluded = ref.excludedTypes.filter(t -> t.isFieldFree());
+      if (
+        restored != ref.type ||
+        nextExcluded.size() != ref.excludedTypes.size()
+      ) {
+        nextInvalidation = if (restored != ref.type) {
+          invalidation match {
           | Some _ -> invalidation
           | None() -> ref.invalidation
-          };
-          this.!refs[entry.i0] = ref with {
-            type => restored,
-            invalidation => nextInvalidation,
-            // Field mutations can invalidate field-based exclusions (e.g.
-            // `!(this.isReady())` where `ReadyBox` constrains mutable fields),
-            // so drop non-field-free excluded types while keeping primitive /
-            // nominal-class exclusions that field writes cannot falsify.
-            excludedTypes => ref.excludedTypes.filter(t -> t.isFieldFree()),
-          };
-          onForget(name, restored)
-        }
+          }
+        } else {
+          ref.invalidation
+        };
+        this.!refs[entry.i0] = ref with {
+          type => restored,
+          invalidation => nextInvalidation,
+          excludedTypes => nextExcluded,
+        };
+        onForget(name, restored)
       }
     }
   }

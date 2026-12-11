@@ -387,3 +387,82 @@ function badReturnNonBool(x: unknown): x is string {
   // @ts-expect-error Type of returned value is not assignable to the function's return type
   return 42;
 }
+
+// 4j. Field-based negative exclusions (`excludedTypes`) must be invalidated by
+// alias writes, calls, loops, and try/catch writes even when the binding's
+// positive type equals its declared type.
+type ExcludedNumBox = { x: number };
+type ExcludedOneBox = { x: 1 };
+function isExcludedOneBox(b: ExcludedNumBox): b is ExcludedOneBox {
+  return b.x === 1;
+}
+
+function badExcludedAliasWrite(
+  b: ExcludedNumBox,
+  alias: ExcludedNumBox,
+): b is ExcludedOneBox {
+  if (!isExcludedOneBox(b)) {
+    alias.x = 1;
+    // @skjs-expect-error Cannot prove 'b' is not 'ExcludedOneBox' when returning 'false': a value of type '{ get x(): ... & ...; set x(v: number); }' may still reach this return
+    return false;
+  }
+  return true;
+}
+
+function badExcludedCall(b: ExcludedNumBox): b is ExcludedOneBox {
+  if (!isExcludedOneBox(b)) {
+    sideEffect();
+    // @skjs-expect-error Cannot prove 'b' is not 'ExcludedOneBox' when returning 'false': a value of type '{ get x(): ... & ...; set x(v: number); }' may still reach this return
+    return false;
+  }
+  return true;
+}
+
+function badExcludedLoopAliasWrite(
+  b: ExcludedNumBox,
+  alias: ExcludedNumBox,
+): b is ExcludedOneBox {
+  if (!isExcludedOneBox(b)) {
+    for (let i = 0; i < 2; i++) {
+      // @skjs-expect-error Cannot prove 'b' is not 'ExcludedOneBox' when returning 'false': a value of type '{ get x(): ... & ...; set x(v: number); }' may still reach this return
+      if (i === 1) return false;
+      alias.x = 1;
+    }
+    return b.x === 1;
+  }
+  return true;
+}
+
+function badExcludedTryCatchAliasWrite(
+  b: ExcludedNumBox,
+  alias: ExcludedNumBox,
+  c: boolean,
+): b is ExcludedOneBox {
+  if (!isExcludedOneBox(b)) {
+    try {
+      if (c) {
+        alias.x = 1;
+        throw "boom";
+      }
+    } catch {
+      // @skjs-expect-error Cannot prove 'b' is not 'ExcludedOneBox' when returning 'false': a value of type '{ get x(): ... & ...; set x(v: number); }' may still reach this return
+      return false;
+    }
+    return b.x === 1;
+  }
+  return true;
+}
+
+// Preservation: a primitive exclusion (field-free) survives property writes
+// and calls on unrelated objects.
+function preservedPrimitiveExclusionAcrossWrite(
+  x: unknown,
+  box: ExcludedNumBox,
+): x is string {
+  if (typeof x !== "string") {
+    box.x = 1;
+    sideEffect();
+    return false;
+  }
+  return true;
+}
