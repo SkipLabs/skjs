@@ -380,3 +380,21 @@ function voidNarrowingSoundness(
   assertNumberPred(xAssert);
   __SKJS_show(xAssert, `number`);
 }
+
+// Pinning test for #1228: `void !== void` must not treat `void` as a singleton
+// constant and narrow to `never` (or drop `void` from `string | void`).
+function testVoidNeqVoid(v1: void, v2: void, u: string | void): void {
+  // @skjs-expect-warning An expression of type 'void' cannot be used here
+  // @skjs-expect-warning An expression of type 'void' cannot be used here
+  if (v1 !== v2) {
+    // Currently unsoundly narrows to `never` because `getSingleConstant()`
+    // treats `void` as a singleton constant.
+    __SKJS_show(v1, `never`);
+  }
+  // @skjs-expect-warning An expression of type 'void' cannot be used here
+  // @skjs-expect-warning An expression of type 'void' cannot be used here
+  if (u !== v2) {
+    // Currently unsoundly drops `void` and narrows to `string`.
+    __SKJS_show(u, `string`);
+  }
+}
