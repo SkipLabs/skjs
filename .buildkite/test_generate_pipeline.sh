@@ -54,37 +54,35 @@ if $has_pyyaml; then
 fi
 
 check_case "PR docs-only" "" \
-  BUILDKITE_BRANCH=feature BUILDKITE_TAG="" BUILDKITE_SOURCE=webhook _PIPELINE_RUNTYPE="" SKJS_CI_CLASS_OVERRIDE=docs-only
+  BUILDKITE_BRANCH=feature BUILDKITE_TAG="" _PIPELINE_RUNTYPE="" SKJS_CI_CLASS_OVERRIDE=docs-only
 check_case "PR infra-only" "fast-checks" \
-  BUILDKITE_BRANCH=feature BUILDKITE_TAG="" BUILDKITE_SOURCE=webhook _PIPELINE_RUNTYPE="" SKJS_CI_CLASS_OVERRIDE=infra-only
+  BUILDKITE_BRANCH=feature BUILDKITE_TAG="" _PIPELINE_RUNTYPE="" SKJS_CI_CLASS_OVERRIDE=infra-only
 check_case "PR full" "build-amd64" \
-  BUILDKITE_BRANCH=feature BUILDKITE_TAG="" BUILDKITE_SOURCE=webhook _PIPELINE_RUNTYPE="" SKJS_CI_CLASS_OVERRIDE=full
-check_case "main push runs amd64 + arm64 + sync" "build-amd64 sync-to-upstream test-arm64" \
-  BUILDKITE_BRANCH=main BUILDKITE_PULL_REQUEST=false BUILDKITE_TAG="" BUILDKITE_SOURCE=webhook _PIPELINE_RUNTYPE="" SKJS_CI_CLASS_OVERRIDE=full
-check_case "fork PR from branch main skips sync and arm64" "build-amd64" \
-  BUILDKITE_BRANCH=main BUILDKITE_PULL_REQUEST=123 BUILDKITE_TAG="" BUILDKITE_SOURCE=webhook _PIPELINE_RUNTYPE="" SKJS_CI_CLASS_OVERRIDE=full
-check_case "release tag runs amd64 + arm64 without sync" "build-amd64 test-arm64" \
-  BUILDKITE_BRANCH="" BUILDKITE_TAG="v0.5.0" BUILDKITE_SOURCE=webhook _PIPELINE_RUNTYPE="" SKJS_CI_CLASS_OVERRIDE=full
-check_case "scheduled sync emits sync-from-upstream" "sync-from-upstream" \
-  BUILDKITE_BRANCH=main BUILDKITE_TAG="" BUILDKITE_SOURCE=schedule _PIPELINE_RUNTYPE=sync SKJS_CI_CLASS_OVERRIDE=""
+  BUILDKITE_BRANCH=feature BUILDKITE_TAG="" _PIPELINE_RUNTYPE="" SKJS_CI_CLASS_OVERRIDE=full
+check_case "main push runs amd64 + arm64" "build-amd64 test-arm64" \
+  BUILDKITE_BRANCH=main BUILDKITE_PULL_REQUEST=false BUILDKITE_TAG="" _PIPELINE_RUNTYPE="" SKJS_CI_CLASS_OVERRIDE=full
+check_case "fork PR from branch main skips arm64" "build-amd64" \
+  BUILDKITE_BRANCH=main BUILDKITE_PULL_REQUEST=123 BUILDKITE_TAG="" _PIPELINE_RUNTYPE="" SKJS_CI_CLASS_OVERRIDE=full
+check_case "release tag runs amd64 + arm64" "build-amd64 test-arm64" \
+  BUILDKITE_BRANCH="" BUILDKITE_TAG="v0.5.0" _PIPELINE_RUNTYPE="" SKJS_CI_CLASS_OVERRIDE=full
 
-# Verify sync-to-upstream depends on both build-amd64 and test-arm64 on main,
+# Verify all-checks depends on both build-amd64 and test-arm64 on main,
 # and special characters in env vars produce valid quoted YAML.
 if $has_pyyaml; then
   main_yaml=$(BUILDKITE_BRANCH=main BUILDKITE_PULL_REQUEST=false BUILDKITE_TAG="" \
-    BUILDKITE_SOURCE=webhook _PIPELINE_RUNTYPE="" SKJS_CI_CLASS_OVERRIDE=full \
+    _PIPELINE_RUNTYPE="" SKJS_CI_CLASS_OVERRIDE=full \
     BUILDKITE_QUEUE_K8S='q:with:colons' SKIP_REPO_URL='https://example.com/skip?a=1&b="2"' \
     .buildkite/generate_pipeline.sh)
   python3 -c '
 import sys, yaml
 doc = yaml.safe_load(sys.stdin)
 by_key = {s["key"]: s for s in doc["steps"]}
-deps = by_key["sync-to-upstream"]["depends_on"]
+deps = by_key["all-checks"]["depends_on"]
 assert "build-amd64" in deps and "test-arm64" in deps, deps
 assert by_key["build-amd64"]["agents"]["queue"] == "q:with:colons"
 assert by_key["build-amd64"]["env"]["SKIP_REPO_URL"] == "https://example.com/skip?a=1&b=\"2\""
 ' <<< "$main_yaml"
-  echo "ok   main push sync-to-upstream depends_on and YAML quoting"
+  echo "ok   main push all-checks depends_on and YAML quoting"
 fi
 
 if [ "$failures" -ne 0 ]; then
