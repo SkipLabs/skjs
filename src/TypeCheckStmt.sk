@@ -1000,38 +1000,65 @@ extension class TypeChecker {
       caseStatements.extend(branch.block)
     };
     reservations = caseStatements.toArray();
-    noCaseMatched = tcenv.withPendingBindings(() ->
-      tcenv.withScope(tcenv.mcreateSubScope{isLoop => false}, () -> {
-        this.reserveBlockBindings(tcenv, reservations);
-        accNoCase: ?Expr = None();
-        for (branch in branches) {
-          branch match {
-          | SwitchBranch(Case(v), _, _) ->
-            _ = this.expr(tcenv, v, true);
-            if (this.isNaNExpr(tcenv, v)) {
-              tcenv.warning(
-                Array[
-                  (
-                    v.pos,
-                    "'case NaN' can never match. Use 'Number.isNaN' instead.",
-                  ),
-                ],
-                ESLintCode("use-isnan"),
-              )
-            };
-            ne = Expr(e.pos, (Binop(BOStrictInequality(), e, v)));
-            !accNoCase = Some(
-              accNoCase match {
-              | None() -> ne
-              | Some(acc) -> Expr(e.pos, (Binop(BOLogicalAnd(), acc, ne)))
-              },
-            )
-          | SwitchBranch(Default(), _, _) -> void
-          }
+    // Each `case` label runs only if none of the preceding cases matched.
+    // Evaluating each label in a subscope and merging it back with `popScope`
+    // (union) preserves both the pre-label state (when an earlier case matched)
+    // and every intermediate write (when this case matches and stops label
+    // evaluation before later cases run). Also track cumulative label writes so
+    // a clause does not re-narrow from a scrutinee mutated by a case label.
+    accNoCase: ?Expr = None();
+    caseLabelWrites = mutable CaptureWrites{};
+    branchCaseStale = mutable Vector<Bool>[];
+    scrutineeReads = mutable CaptureWrites{depth => 1};
+    scrutineeReads.expr(e);
+    scrutineeReadNames = scrutineeReads.capturedNames();
+    anyCaseStale = false;
+    for (branch in branches) {
+      branch match {
+      | SwitchBranch(Case(v), _, _) ->
+        stepScope = tcenv.mcreateSubScope{isLoop => false};
+        tcenv.withPendingBindings(() ->
+          tcenv.withScope(stepScope, () -> {
+            this.reserveBlockBindings(tcenv, reservations);
+            _ = this.expr(tcenv, v, true)
+          })
+        );
+        tcenv.popScope(this, stepScope);
+        if (this.isNaNExpr(tcenv, v)) {
+          tcenv.warning(
+            Array[
+              (
+                v.pos,
+                "'case NaN' can never match. Use 'Number.isNaN' instead.",
+              ),
+            ],
+            ESLintCode("use-isnan"),
+          )
         };
-        accNoCase
-      })
-    );
+        caseLabelWrites.expr(v);
+        staleByLabelWrite = caseLabelWrites.result() match {
+        | None() -> true
+        | Some(written) ->
+          !written.isEmpty() &&
+            scrutineeReadNames
+              .map(refs -> refs.any(name -> written.contains(name)))
+              .default(true)
+        };
+        if (staleByLabelWrite) {
+          !anyCaseStale = true
+        };
+        branchCaseStale.push(staleByLabelWrite);
+        ne = Expr(e.pos, (Binop(BOStrictInequality(), e, v)));
+        !accNoCase = Some(
+          accNoCase match {
+          | None() -> ne
+          | Some(acc) -> Expr(e.pos, (Binop(BOLogicalAnd(), acc, ne)))
+          },
+        )
+      | SwitchBranch(Default(), _, _) -> branchCaseStale.push(false)
+      }
+    };
+    noCaseMatched = accNoCase;
     // Two `default` positions, which differ only in a switch that has more
     // than one (already an error): the first names the clause a duplicate
     // conflicts with, and answers whether the switch has a `default` at all;
@@ -1156,11 +1183,16 @@ extension class TypeChecker {
             | None() -> void
             }
           };
-          // The own-label entry narrows the scrutinee to this label; the entries
-          // by fallthrough are unioned in through `fallenFrom`, each already
-          // carrying whatever the falling clause left the scrutinee at.
-          eq = Expr(e.pos, (Binop(BOStrictEquality(), e, v)));
-          Some((eq, true))
+          // The own-label entry narrows the scrutinee to this label unless an
+          // earlier (or this) case label wrote a binding read by the scrutinee;
+          // entries by fallthrough are unioned in through `fallenFrom`, each
+          // already carrying whatever the falling clause left the scrutinee at.
+          if (branchCaseStale[i]) {
+            None()
+          } else {
+            eq = Expr(e.pos, (Binop(BOStrictEquality(), e, v)));
+            Some((eq, true))
+          }
         | SwitchBranch(Default(), _, pos) ->
           // A switch may contain at most one `default` clause; a second one is a
           // JavaScript SyntaxError (tsc reports TS1113). Reject every `default`
@@ -1198,10 +1230,14 @@ extension class TypeChecker {
           // The `default`'s own entry is every value no `case` matched; the
           // entries by fallthrough are unioned in through `fallenFrom`, as for a
           // `case`.
-          noCaseMatched match {
-          // No case to rule out: the `default` runs whatever the scrutinee is.
-          | None() -> None()
-          | Some(noCase) -> Some((noCase, true))
+          if (anyCaseStale) {
+            None()
+          } else {
+            noCaseMatched match {
+            // No case to rule out: the `default` runs whatever the scrutinee is.
+            | None() -> None()
+            | Some(noCase) -> Some((noCase, true))
+            }
           }
         };
         tcenv.setEffectEpoch(guardEpoch);

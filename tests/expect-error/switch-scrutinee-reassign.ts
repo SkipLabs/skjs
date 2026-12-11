@@ -56,7 +56,6 @@ function unionOfLabelAndCarried(y: "a" | "b" | "c", c: "c"): void {
 }
 
 // ——— #869 follow-up: case-label writes & scrutinee staleness ———
-// Currently unsoundly accepted (fixed in the next commit).
 
 // An earlier case label reassigns the scrutinee variable `x` after the switch
 // already evaluated `x`. When `case 1` matches, `x` is 2 at runtime, not 1.
@@ -65,6 +64,7 @@ function switchCaseMutatesScrutineeVar(x: 1 | 2): void {
     case (x = 2):
       break;
     case 1: {
+      // @skjs-expect-error Type of value is not assignable to the variable's type annotation
       const z: 1 = x;
       break;
     }
@@ -80,6 +80,7 @@ function switchCaseMutatesOuterNarrowedVar(tag: number): void {
       case (x = 99):
         break;
       case 2: {
+        // @skjs-expect-error Type of value is not assignable to the variable's type annotation
         const z: 1 = x;
         break;
       }
@@ -100,6 +101,7 @@ function switchCaseIntermediateWritePreserved(
   x = a;
   switch (tag) {
     case (x = b): {
+      // @skjs-expect-error Type of value is not assignable to the variable's type annotation
       const z: "a" | "c" = x;
       break;
     }
@@ -118,6 +120,7 @@ function switchCaseWriteVisibleAfterSwitch(tag: number): void {
       case 2:
         break;
     }
+    // @skjs-expect-error Type of value is not assignable to the variable's type annotation
     const z: 1 = x;
   }
 }
@@ -132,6 +135,7 @@ function switchCaseReassignsScrutineeBase(
     case (o = o2) === o1 ? 2 : 2:
       break;
     case 1: {
+      // @skjs-expect-error Type of value is not assignable to the variable's type annotation
       const z: 1 = o.a;
       break;
     }
