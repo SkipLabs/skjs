@@ -38,14 +38,15 @@ if [ ! -x "$BOT" ]; then
 fi
 
 # skjs changed-paths CI heuristic (jq body for path_est; $p = changed paths).
+# Calibrated after #1341 brought full CircleCI builds down to ~3-4 min (~200s).
 # Docs-only PRs skip the build in CI (see .circleci/config.yml); src/ changes
 # pay for a full build + test suite.
 # shellcheck disable=SC2016 # single quotes intentional: jq program, not shell
-export MERGE_BOT_PATH_EST=${MERGE_BOT_PATH_EST:-'if ($p | length) == 0 then 600
-   elif ($p | all(test("\\.md$|^docs/|^LICENSE|^\\.github/|^\\.circleci/|^CHANGELOG"))) then 120
-   elif ($p | any(test("^src/"))) then 1500
-   elif ($p | any(test("^tests/|^examples/|^generated-examples/|^scripts/|^bin/|^import-stubs/|^Makefile|^build\\.sk|^Skargo\\.toml|^runtime\\.(cpp|h)$"))) then 900
-   else 300 end'}
+export MERGE_BOT_PATH_EST=${MERGE_BOT_PATH_EST:-'if ($p | length) == 0 then 200
+   elif ($p | all(test("\\.md$|^docs/|^LICENSE|^\\.github/|^\\.circleci/|^CHANGELOG"))) then 60
+   elif ($p | any(test("^src/"))) then 240
+   elif ($p | any(test("^tests/|^examples/|^generated-examples/|^scripts/|^bin/|^import-stubs/|^Makefile|^build\\.sk|^Skargo\\.toml|^runtime\\.(cpp|h)$"))) then 180
+   else 120 end'}
 
 export MERGE_BOT_REFERENCES_DIR=${MERGE_BOT_REFERENCES_DIR:-$SKJS_ROOT/.vibe/skills/merge-bot/references}
 
