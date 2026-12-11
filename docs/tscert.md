@@ -49,9 +49,9 @@ Raw disagreement between SKJS and TScert is an **input to triage**, not an autom
 | Any | `unsupported` (`phase: source` / `proposal`) | Out of TScert's fragment | Ignore (e.g., `any`, getters/setters, computed class keys, `__SKJS_show*` intrinsics). |
 | Any | `exhausted` / `error` (timeout) | Inconclusive | Record as timeout; ignore. |
 
-### Baseline Manifest Design (for Future Corpus Runs)
+### Baseline Manifest Design
 
-When corpus sweeps are added in Phase 2, store a sorted JSON manifest (e.g., `tests/tscert-baseline.json`) keyed by relative file path (or `file::unit`):
+Corpus sweeps diff against a sorted JSON manifest at `devtools/tscert-baseline.json` (kept under `devtools/` rather than `tests/` so baseline updates stay `infra-only` in CI and do not interact with `testNoLostTest`), keyed by relative file path:
 
 ```json
 {
@@ -118,10 +118,10 @@ Key environment variables:
 
 ### Phase 2 — Corpus Runner & Advisory Scheduled CI (In Progress)
 
-- Added `devtools/run-tscert.mjs` (`make tscert-examples`) and the weekly/manual GitHub Actions workflow `.github/workflows/tscert-audit.yml` (`ubuntu-24.04`, Node `26.13.0`, `bwrap`, cached binary + `TSCERT_STAGE_STORE`).
-- Next: trigger a manual `workflow_dispatch` audit run over `examples/src` and `tests/expect-error`, triage initial findings with concrete Node.js repros, and seed a categorized `tests/tscert-baseline.json` passed via `--baseline`.
+- Added `devtools/run-tscert.mjs` (`make tscert-examples`), seeded `devtools/tscert-baseline.json` from the audited `examples/src` run, and wired the weekly/manual GitHub Actions workflow `.github/workflows/tscert-audit.yml` (`ubuntu-24.04`, Node `26.13.0`, `bwrap`, cached binary + `TSCERT_STAGE_STORE`).
+- Next: run a full `tests/expect-error` sweep via `workflow_dispatch`, triage `soundness-audit-candidate` findings with concrete Node.js repros, fix any confirmed soundness holes, and extend `devtools/tscert-baseline.json` for verified non-bugs.
 
 ### Phase 3 — Advisory PR Signal & Ongoing Triage
 
-- Once `tests/tscert-baseline.json` is seeded and signal-to-noise is validated, optionally add a **non-blocking** GitHub Actions PR job that runs `devtools/run-tscert.mjs --baseline tests/tscert-baseline.json` only on modified `.ts` files in `examples/`, `generated-examples/`, and `tests/expect-error/`.
-- Maintain a lightweight triage cadence: investigate new `SKJS=accept, tscert=unverified` entries with concrete Node.js repros; file/fix confirmed soundness holes and record verified non-bugs in `tests/tscert-baseline.json`.
+- Once `devtools/tscert-baseline.json` covers `tests/expect-error` and signal-to-noise is validated, optionally add a **non-blocking** GitHub Actions PR job that runs `devtools/run-tscert.mjs --baseline devtools/tscert-baseline.json` only on modified `.ts` files in `examples/`, `generated-examples/`, and `tests/expect-error/`.
+- Maintain a lightweight triage cadence: investigate new `SKJS=accept, tscert=unverified` entries with concrete Node.js repros; file/fix confirmed soundness holes and record verified non-bugs in `devtools/tscert-baseline.json`.

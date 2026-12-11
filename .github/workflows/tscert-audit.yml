@@ -100,8 +100,14 @@ jobs:
               ;;
           esac
 
+          baseline_args=()
+          if [ -f devtools/tscert-baseline.json ]; then
+            baseline_args=(--baseline devtools/tscert-baseline.json)
+          fi
+
           node devtools/run-tscert.mjs \
             --step-limit "$STEP_LIMIT" \
+            "${baseline_args[@]}" \
             --write-json artifacts/tscert-report.json \
             --write-markdown artifacts/tscert-summary.md \
             "${targets[@]}"

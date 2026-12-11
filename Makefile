@@ -138,7 +138,7 @@ tscert-file:
 # Run the advisory TScert differential audit over examples/src (or TARGETS=...).
 .PHONY: tscert-examples
 tscert-examples:
-	node devtools/run-tscert.mjs $(if $(TARGETS),$(TARGETS),examples/src)
+	node devtools/run-tscert.mjs --baseline devtools/tscert-baseline.json $(if $(TARGETS),$(TARGETS),examples/src)
 
 .PHONY: clean
 clean:
