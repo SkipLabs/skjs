@@ -1,0 +1,29 @@
+{
+  "tscert_version": "1.1.0",
+  "entries": {
+    "examples/src/constructor-signature-types.ts": {
+      "skjs": "accept",
+      "tscert": "unverified",
+      "category": "tscert-requires-annotation",
+      "reason": "TScert's reviewed console.log overlay refuses array arguments (line 77: console.log(animals.map(...))); all 5 other units verify and the call is safe in JS."
+    },
+    "examples/src/deck.ts": {
+      "skjs": "accept",
+      "tscert": "unverified",
+      "category": "different-sound-discipline",
+      "reason": "TScert does not prove 0 <= Math.floor(Math.random() * i) <= deck.length for deck[j] = temp; SKJS types array reads as T | undefined and guards reads with !== undefined."
+    },
+    "examples/src/tree.ts": {
+      "skjs": "accept",
+      "tscert": "unverified",
+      "category": "different-sound-discipline",
+      "reason": "Uses SKJS's sound flow-sensitive object-literal field growth on unaliased `let obj = {}` in Node() and AVLTree(); all 9 other units verify."
+    },
+    "examples/src/unique.ts": {
+      "skjs": "accept",
+      "tscert": "unverified",
+      "category": "tscert-requires-annotation",
+      "reason": "TScert's reviewed console.log overlay refuses array arguments (line 18: console.log(getUnique(...))); getUnique itself verifies and the call is safe in JS."
+    }
+  }
+}

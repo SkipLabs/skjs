@@ -78,7 +78,7 @@ check-sh:
 	.buildkite/test_generate_pipeline.sh
 	bin/effective_nproc.sh --selftest
 	devtools/tscert.sh --selftest
-	node devtools/run-tscert.mjs --selftest
+	node devtools/run-tscert.ts --selftest
 	scripts/check-generated-examples.sh --selftest
 
 # Docker targets: run skargo commands inside the Skip Docker image.
@@ -138,7 +138,7 @@ tscert-file:
 # Run the advisory TScert differential audit over examples/src (or TARGETS=...).
 .PHONY: tscert-examples
 tscert-examples:
-	node devtools/run-tscert.mjs $(if $(TARGETS),$(TARGETS),examples/src)
+	node devtools/run-tscert.ts --baseline devtools/tscert-baseline.json $(if $(TARGETS),$(TARGETS),examples/src)
 
 .PHONY: clean
 clean:

@@ -76,7 +76,7 @@ jobs:
       - name: Run TScert helper selftests
         run: |
           devtools/tscert.sh --selftest
-          node devtools/run-tscert.mjs --selftest
+          node devtools/run-tscert.ts --selftest
 
       - name: Run TScert advisory audit
         env:
@@ -100,8 +100,15 @@ jobs:
               ;;
           esac
 
-          node devtools/run-tscert.mjs \
+          baseline_args=()
+          if [ -f devtools/tscert-baseline.json ]; then
+            baseline_args=(--baseline devtools/tscert-baseline.json)
+          fi
+
+          node devtools/run-tscert.ts \
             --step-limit "$STEP_LIMIT" \
+            --repo-blob-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}" \
+            "${baseline_args[@]}" \
             --write-json artifacts/tscert-report.json \
             --write-markdown artifacts/tscert-summary.md \
             "${targets[@]}"

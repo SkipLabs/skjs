@@ -49,9 +49,9 @@ Raw disagreement between SKJS and TScert is an **input to triage**, not an autom
 | Any | `unsupported` (`phase: source` / `proposal`) | Out of TScert's fragment | Ignore (e.g., `any`, getters/setters, computed class keys, `__SKJS_show*` intrinsics). |
 | Any | `exhausted` / `error` (timeout) | Inconclusive | Record as timeout; ignore. |
 
-### Baseline Manifest Design (for Future Corpus Runs)
+### Baseline Manifest Design
 
-When corpus sweeps are added in Phase 2, store a sorted JSON manifest (e.g., `tests/tscert-baseline.json`) keyed by relative file path (or `file::unit`):
+Corpus sweeps diff against a sorted JSON manifest at `devtools/tscert-baseline.json` (kept under `devtools/` rather than `tests/` so baseline updates stay `infra-only` in CI and do not interact with `testNoLostTest`), keyed by relative file path:
 
 ```json
 {
@@ -88,7 +88,7 @@ make tscert-file FILE=path/to/file.ts
 
 # Run the advisory differential corpus runner over examples/src (or TARGETS=...)
 make tscert-examples
-node devtools/run-tscert.mjs --write-json /tmp/report.json tests/expect-error
+node devtools/run-tscert.ts --write-json /tmp/report.json tests/expect-error
 
 # Direct invocation (e.g., batch mode or custom flags)
 devtools/tscert.sh --batch file1.ts file2.ts --project path/to/dir
@@ -98,7 +98,7 @@ Key environment variables:
 
 - `TSCERT_BIN` — path to an existing `tscert` binary (skips tarball download in `devtools/tscert.sh`).
 - `TSCERT_STAGE_STORE=<dir|off>` — content-addressed cache directory (default `~/.cache/tscert/stages`); persist this locally and in CI cache to keep repeat runs fast.
-- `TSCERT_STEP_LIMIT=<seconds>` — per-stage timeout (default `60`; `devtools/run-tscert.mjs` defaults to `30` via `--step-limit`).
+- `TSCERT_STEP_LIMIT=<seconds>` — per-stage timeout (default `60`; `devtools/run-tscert.ts` defaults to `30` via `--step-limit`).
 
 ### Platform & Packaging Considerations
 
@@ -106,7 +106,7 @@ Key environment variables:
 - **macOS `sandbox-exec` caveat**: TScert confines its bundled `tsc` child process using macOS Seatbelt (`sandbox-exec`). On some macOS versions/sandboxed environments this profile can terminate `tsc` with `SIGKILL` (returning `status: "error", phase: "source"`). The Linux x64 GitHub Actions workflow (`.github/workflows/tscert-audit.yml`) with `bubblewrap` is the canonical execution environment.
 - **CI host choice**: CircleCI's `skiplabs/skip:latest` Docker executor is a poor fit (Node version and unprivileged user namespaces / `bwrap`). `.github/workflows/tscert-audit.yml` runs on **GitHub Actions `ubuntu-24.04`** on a weekly schedule and via manual `workflow_dispatch`, comparing TScert verdicts against SKJS's static annotations (`@skjs-expect-error` / `@ts-expect-error`), uploading JSON + Markdown summary reports, and posting weekly results to a single rolling GitHub issue (`TScert weekly advisory audit`, labeled `soundness`) so subscribers receive notifications without touching `ci/circleci: build`.
 - **Installation**: `devtools/tscert.sh` downloads the pinned GitHub Release tarball (`tscert-<ver>-darwin-arm64.tgz` / `tscert-<ver>-linux-x64.tgz`), verifies its SHA-256 digest, and installs into the user cache (`~/.cache/skjs-tscert/`). This avoids adding native binaries to root `package.json` (keeping `make fmt` and contributors unaffected) and remains usable even when npm cooldown policies (such as Socket Firewall) hold back newly published `@cristianoc/tscert` versions.
-- **Corpus filtering for `tests/expect-error/*.ts`**: Many files mix positive and negative functions in one file, contain parse-error fixtures (`*-prettier-ignore.ts`), or use SKJS-only intrinsics (`__SKJS_show*`). `devtools/run-tscert.mjs` skips `.d.ts`, `*-prettier-ignore.ts`, and `__SKJS_show*` files and records per-unit `units[]` summaries alongside file-level verdicts.
+- **Corpus filtering for `tests/expect-error/*.ts`**: Many files mix positive and negative functions in one file, contain parse-error fixtures (`*-prettier-ignore.ts`), or use SKJS-only intrinsics (`__SKJS_show*`). `devtools/run-tscert.ts` skips `.d.ts`, `*-prettier-ignore.ts`, and `__SKJS_show*` files and records per-unit `units[]` summaries alongside file-level verdicts.
 - **License note**: `cristianoc/TScert` is licensed under the **NON-AI MIT License** (MIT terms excluding use in training or improving ML systems/datasets, with TDM rights reserved). Running the CLI as a static-analysis tool in local dev or CI is distinct from model training, but TScert's source code and artifacts must not be ingested into training datasets.
 
 ## Phased Rollout
@@ -118,10 +118,10 @@ Key environment variables:
 
 ### Phase 2 — Corpus Runner & Advisory Scheduled CI (In Progress)
 
-- Added `devtools/run-tscert.mjs` (`make tscert-examples`) and the weekly/manual GitHub Actions workflow `.github/workflows/tscert-audit.yml` (`ubuntu-24.04`, Node `26.13.0`, `bwrap`, cached binary + `TSCERT_STAGE_STORE`).
-- Next: trigger a manual `workflow_dispatch` audit run over `examples/src` and `tests/expect-error`, triage initial findings with concrete Node.js repros, and seed a categorized `tests/tscert-baseline.json` passed via `--baseline`.
+- Added `devtools/run-tscert.ts` (`make tscert-examples`), seeded `devtools/tscert-baseline.json` from the audited `examples/src` run, and wired the weekly/manual GitHub Actions workflow `.github/workflows/tscert-audit.yml` (`ubuntu-24.04`, Node `26.13.0`, `bwrap`, cached binary + `TSCERT_STAGE_STORE`).
+- Next: run a full `tests/expect-error` sweep via `workflow_dispatch`, triage `soundness-audit-candidate` findings with concrete Node.js repros, fix any confirmed soundness holes, and extend `devtools/tscert-baseline.json` for verified non-bugs.
 
 ### Phase 3 — Advisory PR Signal & Ongoing Triage
 
-- Once `tests/tscert-baseline.json` is seeded and signal-to-noise is validated, optionally add a **non-blocking** GitHub Actions PR job that runs `devtools/run-tscert.mjs --baseline tests/tscert-baseline.json` only on modified `.ts` files in `examples/`, `generated-examples/`, and `tests/expect-error/`.
-- Maintain a lightweight triage cadence: investigate new `SKJS=accept, tscert=unverified` entries with concrete Node.js repros; file/fix confirmed soundness holes and record verified non-bugs in `tests/tscert-baseline.json`.
+- Once `devtools/tscert-baseline.json` covers `tests/expect-error` and signal-to-noise is validated, optionally add a **non-blocking** GitHub Actions PR job that runs `devtools/run-tscert.ts --baseline devtools/tscert-baseline.json` only on modified `.ts` files in `examples/`, `generated-examples/`, and `tests/expect-error/`.
+- Maintain a lightweight triage cadence: investigate new `SKJS=accept, tscert=unverified` entries with concrete Node.js repros; file/fix confirmed soundness holes and record verified non-bugs in `devtools/tscert-baseline.json`.
