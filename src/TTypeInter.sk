@@ -1257,6 +1257,35 @@ extension class TFields {
     | None() -> return None()
     | Some(m) -> m
     };
+    // Preserve `acceptsAnyClosedNamedField` only when intersecting with another
+    // `acceptsAnyClosedNamedField` branch or a pure constraint / key-exclusion
+    // modifier (such as `SKJS_NonCallable` or `{ readonly toJSON?: never }`),
+    // never when intersecting with a concrete shape like `{ a: 1 }`.
+    isPureConstraint = (f: TFields) ->
+      f.stringIndex.isNone() &&
+        f.numberIndex.isNone() &&
+        f.symbolIndex.isNone() &&
+        f.fields.values().all(field ->
+          field.isOptional && field.get.isBottom()
+        ) &&
+        f.symbolFields.values().all(field ->
+          field.isOptional && field.get.isBottom()
+        );
+    acceptsAnyClosedNamedField =
+      (fields1.acceptsAnyClosedNamedField &&
+        (fields2.acceptsAnyClosedNamedField || isPureConstraint(fields2))) ||
+      (fields2.acceptsAnyClosedNamedField && isPureConstraint(fields1));
+    requiresProvablyNonCallable =
+      fields1.requiresProvablyNonCallable ||
+      fields2.requiresProvablyNonCallable;
+    // `SKJS_NonCallable` requires provably absent call/construct modes;
+    // intersecting it with a callable or constructible branch is uninhabited.
+    if (
+      requiresProvablyNonCallable &&
+      (!(call is CAbsent()) || !(new is CAbsent()))
+    ) {
+      return None()
+    };
     Some(
       TFields{
         fields,
@@ -1268,9 +1297,9 @@ extension class TFields {
         new,
         isArray,
         classIds,
-        acceptsAnyClosedNamedField => fields1.acceptsAnyClosedNamedField &&
-          fields2.acceptsAnyClosedNamedField,
+        acceptsAnyClosedNamedField,
         isNonPrimitive => fields1.isNonPrimitive || fields2.isNonPrimitive,
+        requiresProvablyNonCallable,
       },
     )
   }

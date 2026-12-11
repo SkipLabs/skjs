@@ -2313,6 +2313,19 @@ extension class TFields {
     | err @ STError _ -> return err
     | STOk() -> void
     };
+    // `SKJS_NonCallable` (`requiresProvablyNonCallable`) requires the source to
+    // be *provably* non-callable/non-constructible (`CAbsent`), rejecting
+    // `CUnknown` too (`Closed<{ a: number }>` can still be inhabited by a
+    // callable function via `Object.assign(fn, { a: 1 })`, for which
+    // `JSON.stringify` returns `undefined`).
+    if (fields2.requiresProvablyNonCallable) {
+      if (!(fields1.call is CAbsent())) {
+        return STRecFieldsCall(None(), fields1, fields2)
+      };
+      if (!(fields1.new is CAbsent())) {
+        return STRecFieldsNew(None(), fields1, fields2)
+      }
+    };
     TFields::isSubCallabilityWith(fields1.call, fields2.call, funsSub) match {
     | None() -> return STRecFieldsCall(None(), fields1, fields2)
     | Some(STOk()) -> void

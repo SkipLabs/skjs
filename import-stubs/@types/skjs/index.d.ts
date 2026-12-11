@@ -311,12 +311,15 @@ type Closed<T> = SKJS_Closed<T>;
 //   type SKJS_WritablePatch<T> = Partial<T>;
 type WritablePatch<T> = SKJS_WritablePatch<T>;
 
-// SKJS_Fresh<T>, SKJS_AssignSource<T>, and SKJS_AssignMerge<T, S> are
-// checker-intercepted markers used to type fresh-target Object.assign calls
+// SKJS_Fresh<T>, SKJS_AssignSource<T>, SKJS_AssignMerge<T, S>,
+// SKJS_ClosedObject, and SKJS_NonCallable are checker-intercepted markers used
+// to type fresh-target Object.assign and safe-domain JSON.stringify calls
 // soundly. For tsc compatibility, declare in a tsc-only .d.ts:
-//   type SKJS_Fresh<T> = T;
+//   type SKJS_Fresh<T, _Kind extends string = string> = T;
 //   type SKJS_AssignSource<T> = object;
 //   type SKJS_AssignMerge<T, S extends ReadonlyArray<unknown>> = unknown;
+//   type SKJS_ClosedObject = object;
+//   type SKJS_NonCallable = object;
 
 declare class Object {
   // Existing methods
@@ -616,26 +619,42 @@ declare class Date {
   ): number;
 }
 
+// Any provably non-callable closed object without `toJSON` or `__proto__`
+// is guaranteed by ECMA-262 §25.5.2 to serialize to a `string`.
+type SKJS_JsonSafeObject = SKJS_ClosedObject &
+  SKJS_NonCallable & {
+    readonly toJSON?: never;
+    readonly __proto__?: never;
+  };
+
 declare const JSON: {
-  parse<T>(text: string): T;
-  stringify(
-    value:
-      | string
-      | number
-      | boolean
-      | null
-      | { toJSON(key: string): string | number | boolean | null },
-    replacer?: ReadonlyArray<string | number> | null,
-    space?: string | number,
-  ): string;
-  stringify(
-    value: unknown,
-    replacer?:
-      | ((key: string, value: unknown) => unknown)
-      | ReadonlyArray<string | number>
-      | null,
-    space?: string | number,
-  ): string | undefined;
+  parse: <T>(text: string) => T;
+  stringify: {
+    (
+      value:
+        | string
+        | number
+        | boolean
+        | null
+        | { toJSON(key: string): string | number | boolean | null }
+        | SKJS_JsonSafeObject,
+      replacer?: ReadonlyArray<string | number> | null,
+      space?: string | number,
+    ): string;
+    (
+      value: SKJS_Fresh<ReadonlyArray<unknown>, "array">,
+      replacer?: ReadonlyArray<string | number> | null,
+      space?: string | number,
+    ): string;
+    (
+      value: unknown,
+      replacer?:
+        | ((key: string, value: unknown) => unknown)
+        | ReadonlyArray<string | number>
+        | null,
+      space?: string | number,
+    ): string | undefined;
+  };
 };
 
 declare class RegExp {

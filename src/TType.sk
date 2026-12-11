@@ -4425,6 +4425,10 @@ class TFields protected {
   // primitives; non-empty / nominal / array / callable branches exclude
   // primitives structurally via `admitsPrimitives()`.
   isNonPrimitive: Bool = false,
+  // When true, this branch represents `SKJS_NonCallable`: subtyping requires
+  // the source's call and construct modes to be provably `CAbsent()` (rejecting
+  // `CUnknown()` too, unlike ordinary structural `CAbsent()`).
+  requiresProvablyNonCallable: Bool = false,
 } extends TIndexesBase uses XXHashable, Orderable {
   static fun empty(): TFields {
     TFields{}
@@ -4444,6 +4448,7 @@ class TFields protected {
     classIds: ?ClassIdentity = None(),
     acceptsAnyClosedNamedField: Bool = false,
     isNonPrimitive: Bool = false,
+    requiresProvablyNonCallable: Bool = false,
   }: TFields {
     // Array-branded objects (arrays, tuples) are never callable or
     // constructible, so an unconstrained mode is lowered to CAbsent. As
@@ -4475,6 +4480,7 @@ class TFields protected {
       classIds,
       acceptsAnyClosedNamedField,
       isNonPrimitive,
+      requiresProvablyNonCallable,
     }
   }
 
@@ -4509,6 +4515,7 @@ class TFields protected {
     classIds: ?ClassIdentity = None(),
     acceptsAnyClosedNamedField: Bool = false,
     isNonPrimitive: Bool = false,
+    requiresProvablyNonCallable: Bool = false,
   }: TFields {
     brandKey = FieldNameString(kArrayBrandFieldName);
     fields.maybeGet(brandKey) match {
@@ -4578,6 +4585,7 @@ class TFields protected {
       classIds,
       acceptsAnyClosedNamedField,
       isNonPrimitive,
+      requiresProvablyNonCallable,
     }
   }
 
@@ -4863,6 +4871,7 @@ class TFields protected {
       classIds => this.classIds,
       acceptsAnyClosedNamedField => this.acceptsAnyClosedNamedField,
       isNonPrimitive => this.isNonPrimitive,
+      requiresProvablyNonCallable => this.requiresProvablyNonCallable,
     }
   }
 
