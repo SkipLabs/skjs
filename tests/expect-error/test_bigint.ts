@@ -22,6 +22,7 @@ const lte: boolean = a <= 123n;
 const gte: boolean = b >= a;
 
 // Test type checking
+// @skjs-expect-warning This comparison is always true because 'typeof' always returns 'bigint' here
 const isBigInt: boolean = typeof a === "bigint";
 
 // Test conversions
