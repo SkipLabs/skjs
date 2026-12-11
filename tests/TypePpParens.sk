@@ -401,4 +401,73 @@ fun testTemplatePatternRenderControlChars(): void {
   SKTest.expectEq("`a\\n${string}\\tb`", renderType(ty));
 }
 
+fun symbolField(
+  displayName: String,
+  get: SKJS.TType,
+  set: SKJS.TType,
+  isOptional: Bool = false,
+): SKJS.TField {
+  pos = SKJS.PosRange::none;
+  id = `unique_symbol:test.ts:constant(${displayName}):0:${displayName}`;
+  SKJS.TField{
+    pos,
+    name => SKJS.FieldNameString(id),
+    isOptional,
+    get,
+    set,
+    access => SKJS.FAPublic(),
+    mayBeOmittedByCopy => false,
+  }
+}
+
+fun objectWithFields(fields: SKJS.TFields): SKJS.TType {
+  SKJS.TType::single(
+    SKJS.TObject::createSingleBranch(fields, None(), SKJS.PosRange::none),
+  )
+}
+
+fun nullaryCallFuns(ret: SKJS.TType): SKJS.TFuns {
+  SKJS.TFuns::singleFun(
+    SKJS.TFun(
+      Array[],
+      SKJS.NoThis(),
+      Array[],
+      Array[],
+      None(),
+      ret,
+      SKJS.CGNodes(SortedSet::create()),
+    ),
+    SKJS.PosRange::none,
+  )
+}
+
+// TypePp::bareSignature currently checks fields and indexes, but not
+// symbolFields, so callable/constructible objects carrying symbol properties
+// render as bare function/constructor types and silently drop the symbols.
+@test
+fun testBareSignaturePreservesSymbolFields(): void {
+  num = numberType();
+  sym = symbolField("tag", num, num);
+  symMap = Map[sym.name => sym];
+  callObj = objectWithFields(
+    SKJS.TFields::create{
+      symbolFields => symMap,
+      call => SKJS.CPresent(nullaryCallFuns(namedInst("A"))),
+    },
+  );
+  newObj = objectWithFields(
+    SKJS.TFields::create{
+      symbolFields => symMap,
+      new => SKJS.CPresent(nullaryCallFuns(namedInst("A"))),
+    },
+  );
+  // FIXME: symbol property is silently dropped by TypePp::bareSignature.
+  SKTest.expectEq("() => A", renderType(callObj));
+  SKTest.expectEq("new () => A", renderType(newObj));
+  SKTest.expectEq(
+    "(() => A)[]",
+    renderTypeWithDepth(arrayOf("Array", callObj), 3),
+  );
+}
+
 module end;
