@@ -3,7 +3,7 @@ version: 2.1
 executors:
   skip-executor:
     docker:
-      - image: skiplabs/skip:latest
+      - image: skiplabs/ci:latest
     resource_class: large.gen2
 
 jobs:
