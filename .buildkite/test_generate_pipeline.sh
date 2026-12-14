@@ -83,7 +83,7 @@ assert "build-amd64" in deps and "test-arm64" in deps, deps
 assert by_key["build-amd64"]["agents"]["queue"] == "q:with:colons"
 assert by_key["build-amd64"]["env"]["SKIP_REPO_URL"] == "https://example.com/skip?a=1&b=\"2\""
 for key in ("build-amd64", "test-arm64", "all-checks"):
-    assert by_key[key]["image"] == "mirror.example/hub/skiplabs/skip:20261214-abcdef012345", by_key[key]
+    assert by_key[key]["image"] == "mirror.example/hub/skiplabs/ci:20261214-abcdef012345", by_key[key]
 ' <<< "$main_yaml"
   echo "ok   main push all-checks depends_on, CI_IMAGE_TAG, and YAML quoting"
 fi
