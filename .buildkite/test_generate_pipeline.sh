@@ -71,6 +71,7 @@ check_case "release tag runs amd64 + arm64" "build-amd64 test-arm64" \
 if $has_pyyaml; then
   main_yaml=$(BUILDKITE_BRANCH=main BUILDKITE_PULL_REQUEST=false BUILDKITE_TAG="" \
     _PIPELINE_RUNTYPE="" SKJS_CI_CLASS_OVERRIDE=full \
+    CI_IMAGE_PREFIX='mirror.example/hub' CI_IMAGE_TAG='20261214-abcdef012345' \
     BUILDKITE_QUEUE_K8S='q:with:colons' SKIP_REPO_URL='https://example.com/skip?a=1&b="2"' \
     .buildkite/generate_pipeline.sh)
   python3 -c '
@@ -81,8 +82,10 @@ deps = by_key["all-checks"]["depends_on"]
 assert "build-amd64" in deps and "test-arm64" in deps, deps
 assert by_key["build-amd64"]["agents"]["queue"] == "q:with:colons"
 assert by_key["build-amd64"]["env"]["SKIP_REPO_URL"] == "https://example.com/skip?a=1&b=\"2\""
+for key in ("build-amd64", "test-arm64", "all-checks"):
+    assert by_key[key]["image"] == "mirror.example/hub/skiplabs/skip:20261214-abcdef012345", by_key[key]
 ' <<< "$main_yaml"
-  echo "ok   main push all-checks depends_on and YAML quoting"
+  echo "ok   main push all-checks depends_on, CI_IMAGE_TAG, and YAML quoting"
 fi
 
 if [ "$failures" -ne 0 ]; then
