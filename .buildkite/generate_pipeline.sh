@@ -5,6 +5,7 @@
 #
 # Optional environment variables (injected by the pipeline bootstrap):
 #   CI_IMAGE_PREFIX          Registry mirror prefix (empty defaults to Docker Hub)
+#   CI_IMAGE_TAG             Tag for skiplabs/skip (default: latest)
 #   SKIP_REPO_URL            Companion skip repo URL (default: https://github.com/SkipLabs/skip)
 #   BUILDKITE_QUEUE_K8S      Queue for Linux container jobs (default: default)
 #   BUILDKITE_QUEUE_ARM64    Queue for ARM64 jobs (default: BUILDKITE_QUEUE_K8S)
@@ -17,10 +18,11 @@
 
 set -euo pipefail
 
+IMG_TAG="${CI_IMAGE_TAG:-latest}"
 if [ -n "${CI_IMAGE_PREFIX:-}" ]; then
-  IMG_SKIP="${CI_IMAGE_PREFIX%/}/skiplabs/skip:latest"
+  IMG_SKIP="${CI_IMAGE_PREFIX%/}/skiplabs/skip:${IMG_TAG}"
 else
-  IMG_SKIP="skiplabs/skip:latest"
+  IMG_SKIP="skiplabs/skip:${IMG_TAG}"
 fi
 SKIP_URL="${SKIP_REPO_URL:-https://github.com/SkipLabs/skip}"
 
